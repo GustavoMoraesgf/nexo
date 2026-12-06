@@ -1,0 +1,8 @@
+{
+  "name": "ENEM Hub",
+  "description": "Sistema local completo de organização, cronômetro de estudos, redações, simulados e backup para preparação do ENEM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

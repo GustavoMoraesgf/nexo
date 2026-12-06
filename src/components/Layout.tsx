@@ -1,0 +1,1472 @@
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  LayoutDashboard,
+  Settings,
+  Search,
+  Plus,
+  Sun,
+  Moon,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Filter,
+  HelpCircle,
+  Smartphone,
+  SlidersHorizontal,
+  X,
+  HardDrive,
+  Play,
+  Pause,
+  ChevronUp,
+  ChevronDown,
+  BellOff,
+  Eye,
+  EyeOff,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import type { Subject } from '../shared/types';
+import { useAppStore } from '../stores/useAppStore';
+import {
+  ALL_APP_ROUTES_META,
+  MAX_QUICK_DOCK_ITEMS,
+  computePomodoroPhase,
+  computeStudyDay,
+  formatHMS,
+  normalizeDockScrollMode,
+  normalizeQuickDock,
+} from '../shared/rules';
+import { DayDetailDrawer } from './DayDetailDrawer';
+import { GlobalSearchModal } from './GlobalSearchModal';
+import { PracticeLogModal } from './PracticeLogModal';
+import { BackupReminderModal } from './BackupReminderModal';
+import { DOCK_ICON_MAP, DockCustomizerModal } from './DockCustomizerModal';
+import { OfflineIndicator, PWAInstallButton, PWAInstallModal } from './PWAInstallUI';
+import { StudiconDisplay } from './StudiconDisplay';
+import { MilestoneBadgeArt } from './MilestoneBadgeArt';
+import { StopActionIcon, TactileBackButton } from './MotionPrimitives';
+import {
+  type DockScrollTracker,
+  type PopoverPositionResult,
+  IOS_DOCK_HIDE_EXIT,
+  IOS_DOCK_HIDE_SPRING,
+  IOS_DOCK_MORPH_SPRING,
+  IOS_ICON_SPRING,
+  IOS_PILL_SPRING,
+  IOS_ROUTE_EASE,
+  IOS_SHEET_SPRING,
+  computePopoverPosition,
+  createDockScrollTracker,
+  expandDockManually,
+  updateDockScrollTracker,
+} from './motionConfig';
+
+export function Layout({ children }: { children: React.ReactNode }) {
+  const {
+    route,
+    navigate,
+    canGoBack,
+    goBack,
+    setTheme,
+    isDark,
+    settings,
+    pomodoroConfig,
+    dockCustomizerOpen,
+    setDockCustomizerOpen,
+    runningTimer,
+    elapsedSec,
+    continuousElapsedSec,
+    startTimer,
+    pauseTimer,
+    resumeTimer,
+    stopTimer,
+    focusModeOpen,
+    setFocusModeOpen,
+    isNativeFullscreen,
+    requestNativeFullscreen,
+    suppressedNotificationsCount,
+    setSearchOpen,
+    toasts,
+    dismissToast,
+    backupStatus,
+    milestoneSummary,
+    gamificationSummary,
+    studyStreak,
+  } = useAppStore();
+
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [newMenuPos, setNewMenuPos] = useState<PopoverPositionResult | null>(null);
+  const newBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [pwaModalOpen, setPwaModalOpen] = useState(false);
+  const [focusPureMode, setFocusPureMode] = useState(false);
+  const [focusSubjects, setFocusSubjects] = useState<Subject[]>([]);
+
+  React.useEffect(() => {
+    if (!focusModeOpen || runningTimer) return;
+    api
+      .get<Subject[]>('/subjects')
+      .then((list) => setFocusSubjects(list))
+      .catch(() => {});
+  }, [focusModeOpen, runningTimer]);
+
+  const toggleNewMenu = () => {
+    setNewMenuOpen((prev) => {
+      const next = !prev;
+      if (next && newBtnRef.current) {
+        setNewMenuPos(
+          computePopoverPosition(
+            newBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            280,
+            210,
+            'right'
+          )
+        );
+      }
+      return next;
+    });
+  };
+
+  React.useEffect(() => {
+    const onOpenPwa = () => setPwaModalOpen(true);
+    window.addEventListener('enemhub:open-pwa-modal', onOpenPwa);
+    return () => window.removeEventListener('enemhub:open-pwa-modal', onOpenPwa);
+  }, []);
+
+  React.useEffect(() => {
+    if (!newMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setNewMenuOpen(false);
+      }
+    };
+    const onReposition = () => {
+      if (newBtnRef.current) {
+        setNewMenuPos(
+          computePopoverPosition(
+            newBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            280,
+            210,
+            'right'
+          )
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onReposition);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onReposition);
+    };
+  }, [newMenuOpen]);
+
+  React.useEffect(() => {
+    if (!moreSheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMoreSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreSheetOpen]);
+
+  React.useEffect(() => {
+    if (!focusModeOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFocusModeOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusModeOpen, setFocusModeOpen]);
+
+  const currentPath = route.split('?')[0];
+  const isHomePage = currentPath === '/' || currentPath === '';
+  const todayIso = computeStudyDay(Date.now(), Number(settings.rolloverHour ?? 5));
+  const todayDayNum = Number(todayIso.slice(8, 10));
+
+  const isActive = (p: string) => (p === '/' ? currentPath === '/' : currentPath.startsWith(p));
+
+  const dockItems = useMemo(() => normalizeQuickDock(settings.quickDockItems), [settings.quickDockItems]);
+  const dockScrollMode = normalizeDockScrollMode(settings.dockScrollMode);
+  const dockForceExpanded = dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen;
+
+  const [dockTracker, setDockTracker] = useState<DockScrollTracker>(() =>
+    createDockScrollTracker(typeof window !== 'undefined' ? window.scrollY : 0)
+  );
+
+  // Reset dock smoothly on route switch or mode switch
+  React.useEffect(() => {
+    const y = typeof window !== 'undefined' ? window.scrollY : 0;
+    setDockTracker(createDockScrollTracker(y));
+  }, [currentPath, dockScrollMode]);
+
+  // Force expanded immediately if a sheet/modal opens
+  React.useEffect(() => {
+    if (dockForceExpanded) {
+      const y = typeof window !== 'undefined' ? window.scrollY : 0;
+      setDockTracker((prev) => updateDockScrollTracker(prev, y, dockScrollMode, true));
+    }
+  }, [dockForceExpanded, dockScrollMode]);
+
+  // Passive requestAnimationFrame-throttled scroll listener for iOS-smooth dock behavior
+  React.useEffect(() => {
+    if (dockScrollMode === 'static') return;
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const y = window.scrollY || document.documentElement.scrollTop || 0;
+        setDockTracker((prev) => updateDockScrollTracker(prev, y, dockScrollMode, dockForceExpanded));
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [dockScrollMode, dockForceExpanded]);
+
+  const handleExpandCompactDock = () => {
+    const y = typeof window !== 'undefined' ? window.scrollY || 0 : 0;
+    setDockTracker((prev) => expandDockManually(prev, y));
+  };
+
+  const activeDockMeta = useMemo(() => {
+    const matchedDock = dockItems.find((d) => (d.path === '/' ? currentPath === '/' : currentPath.startsWith(d.path)));
+    if (matchedDock) return matchedDock;
+    const matchedRoute = ALL_APP_ROUTES_META.find((m) =>
+      m.path === '/' ? currentPath === '/' : currentPath.startsWith(m.path)
+    );
+    return matchedRoute ?? dockItems[0] ?? ALL_APP_ROUTES_META[0];
+  }, [dockItems, currentPath]);
+
+  const isCompactDock = dockTracker.visualState === 'compact';
+  const isHiddenDock = dockTracker.visualState === 'hidden';
+
+  const [isSmViewport, setIsSmViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 640 : true
+  );
+
+  const topExpandedInnerRef = useRef<HTMLDivElement | null>(null);
+  const topCompactMirrorRef = useRef<HTMLDivElement | null>(null);
+  const bottomScrollRowRef = useRef<HTMLDivElement | null>(null);
+  const bottomItemsContentRef = useRef<HTMLDivElement | null>(null);
+  const bottomRightControlsRef = useRef<HTMLDivElement | null>(null);
+  const bottomCompactMirrorRef = useRef<HTMLDivElement | null>(null);
+
+  const [topDims, setTopDims] = useState<{ expandedW: number; compactW: number }>({
+    expandedW: 0,
+    compactW: 0,
+  });
+  const [bottomDims, setBottomDims] = useState<{ expandedW: number; compactW: number }>({
+    expandedW: 0,
+    compactW: 0,
+  });
+
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const measure = () => {
+      const vw = window.innerWidth;
+      const sm = vw >= 640;
+      setIsSmViewport(sm);
+
+      const nextTopCompact = topCompactMirrorRef.current?.offsetWidth ?? 0;
+      const nextTopExpandedRaw = topExpandedInnerRef.current
+        ? topExpandedInnerRef.current.offsetWidth + 2
+        : 0;
+      const nextTopExpanded = nextTopExpandedRaw > 0 ? Math.min(nextTopExpandedRaw, vw - (sm ? 64 : 32)) : 0;
+
+      if (nextTopCompact > 0 || nextTopExpanded > 0) {
+        setTopDims((prev) => {
+          const compactW = nextTopCompact || prev.compactW;
+          const expandedW = nextTopExpanded || prev.expandedW;
+          if (prev.compactW === compactW && prev.expandedW === expandedW) return prev;
+          return { compactW, expandedW };
+        });
+      }
+
+      const nextBottomCompact = bottomCompactMirrorRef.current?.offsetWidth ?? 0;
+      const itemsW = bottomItemsContentRef.current?.offsetWidth ?? 0;
+      const rightW = bottomRightControlsRef.current?.offsetWidth ?? 0;
+      // Container horizontal padding (px-1.5 sm:px-2.5 => 12/20) + gap-1 (4) + 2px hairline border
+      const chromePad = sm ? 26 : 18;
+      const nextBottomExpandedRaw = itemsW > 0 ? itemsW + rightW + chromePad : 0;
+      const maxNavW = vw - (sm ? 92 : 68);
+      const nextBottomExpanded = nextBottomExpandedRaw > 0 ? Math.min(nextBottomExpandedRaw, maxNavW) : 0;
+
+      if (nextBottomCompact > 0 || nextBottomExpanded > 0) {
+        setBottomDims((prev) => {
+          const compactW = nextBottomCompact || prev.compactW;
+          const expandedW = nextBottomExpanded || prev.expandedW;
+          if (prev.compactW === compactW && prev.expandedW === expandedW) return prev;
+          return { compactW, expandedW };
+        });
+      }
+    };
+
+    measure();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) {
+      if (topExpandedInnerRef.current) ro.observe(topExpandedInnerRef.current);
+      if (topCompactMirrorRef.current) ro.observe(topCompactMirrorRef.current);
+      if (bottomItemsContentRef.current) ro.observe(bottomItemsContentRef.current);
+      if (bottomRightControlsRef.current) ro.observe(bottomRightControlsRef.current);
+      if (bottomCompactMirrorRef.current) ro.observe(bottomCompactMirrorRef.current);
+    }
+
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage]);
+
+  const backupDotColor =
+    backupStatus?.level === 'overdue'
+      ? 'bg-[var(--semantic-error)]'
+      : backupStatus?.level === 'warning'
+        ? 'bg-[var(--semantic-warning)]'
+        : 'bg-[var(--semantic-success)]';
+
+  const backupStatusText =
+    backupStatus?.level === 'overdue' ? 'Atrasado' : backupStatus?.level === 'warning' ? 'Pendente' : 'Em dia';
+
+  const pomState =
+    runningTimer?.mode === 'pomodoro' ? computePomodoroPhase(elapsedSec, pomodoroConfig) : null;
+
+  const renderContextButton = () => {
+    if (currentPath.startsWith('/todo')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => navigate('/todo?view=dia')}
+          aria-label="Alternar para visão Dia"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full liquid-dock flex flex-col items-center justify-center text-[11px] font-semibold shrink-0"
+        >
+          Dia
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/calendario')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.06 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:toggle-cal-filter'))}
+          aria-label="Filtros do calendário"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full liquid-dock flex items-center justify-center shrink-0"
+        >
+          <Filter className="w-5 h-5" />
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/redacoes')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.07, rotate: 90 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:new-essay'))}
+          aria-label="Nova redação"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5 sm:w-6 sm:h-6" />
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/simulados')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.07, rotate: 90 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:new-exam'))}
+          aria-label="Novo simulado"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5 sm:w-6 sm:h-6" />
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/leituras')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.07, rotate: 90 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:new-book'))}
+          aria-label="Novo livro"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5 sm:w-6 sm:h-6" />
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/repertorios')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.07, rotate: 90 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:new-repertoire'))}
+          aria-label="Novo repertório"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5 sm:w-6 sm:h-6" />
+        </motion.button>
+      );
+    }
+    if (currentPath.startsWith('/cronograma')) {
+      return (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.07, rotate: 90 }}
+          whileTap={{ scale: 0.9 }}
+          transition={IOS_ICON_SPRING}
+          onClick={() => window.dispatchEvent(new CustomEvent('enemhub:new-schedule-block'))}
+          aria-label="Novo bloco no cronograma"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] shadow-lg flex items-center justify-center shrink-0"
+        >
+          <Plus className="w-5 h-5 sm:w-6 sm:h-6" />
+        </motion.button>
+      );
+    }
+    if (isHomePage) {
+      return null;
+    }
+    return (
+      <motion.button
+        type="button"
+        whileHover={{ scale: 1.06 }}
+        whileTap={{ scale: 0.9 }}
+        transition={IOS_ICON_SPRING}
+        onClick={() => setSearchOpen(true)}
+        aria-label="Busca rápida"
+        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full liquid-dock flex items-center justify-center shrink-0"
+      >
+        <HelpCircle className="w-5 h-5" />
+      </motion.button>
+    );
+  };
+
+  const contextButton = renderContextButton();
+  const hasContextButton = contextButton !== null;
+
+  const dockCount = dockItems.length;
+  const dockTabPaddingClass =
+    dockCount <= 1
+      ? 'px-4 sm:px-6 py-1.5 sm:py-2'
+      : dockCount <= 3
+        ? 'px-3 sm:px-4 py-1.5 sm:py-2'
+        : dockCount <= 6
+          ? 'px-2 sm:px-3.5 py-1.5 sm:py-2'
+          : dockCount <= 10
+            ? 'px-1.5 sm:px-2.5 py-1.5 sm:py-2'
+            : 'px-1.5 sm:px-2 py-1.5 sm:py-2';
+
+  return (
+    <div className="min-h-screen text-[var(--text-primary)] flex flex-col">
+      {/* Main Content Area (hidden while Focus Mode is active so all other system UI is concealed) */}
+      <div
+        aria-hidden={focusModeOpen}
+        className={focusModeOpen ? 'hidden' : 'flex-1 min-w-0 flex flex-col overflow-x-clip'}
+      >
+        {/* Hidden non-interactive layout sizers so compact <-> expanded pill morphing knows exact widths */}
+        <div
+          ref={topCompactMirrorRef}
+          aria-hidden="true"
+          className="fixed -left-[9999px] top-0 pointer-events-none invisible h-9 sm:h-10 px-3.5 border border-transparent inline-flex items-center gap-2 whitespace-nowrap"
+        >
+          <span className="w-6 h-6 shrink-0" />
+          <span className="text-[11px] sm:text-xs font-semibold">Atalhos</span>
+          <span className="w-3.5 h-3.5 shrink-0" />
+        </div>
+        <div
+          ref={bottomCompactMirrorRef}
+          aria-hidden="true"
+          className="fixed -left-[9999px] top-0 pointer-events-none invisible h-11 sm:h-12 px-4 sm:px-5 border border-transparent inline-flex items-center gap-2.5 whitespace-nowrap"
+        >
+          <span className="w-7 h-7 shrink-0" />
+          <span className="text-xs sm:text-[13px] font-semibold">{activeDockMeta.label}</span>
+          <span className="w-3.5 h-3.5 shrink-0" />
+        </div>
+
+        {/* Floating Compact Liquid Glass Top Pill (Top-Right Aligned, Synchronized with Bottom Dock Scroll Behavior) */}
+        <motion.header
+          data-topbar-scroll-mode={dockScrollMode}
+          data-topbar-visual-state={dockTracker.visualState}
+          initial={false}
+          animate={isHiddenDock ? { y: -88, scale: 0.94 } : { y: 0, scale: 1 }}
+          transition={isHiddenDock ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_HIDE_SPRING}
+          style={{ transformOrigin: 'top right' }}
+          className={`no-print fixed top-3 inset-x-0 z-30 pointer-events-none ${
+            isHiddenDock ? 'select-none' : ''
+          }`}
+        >
+          <div className="w-full max-w-[1320px] mx-auto px-4 lg:px-8 flex justify-end">
+            <motion.div
+              initial={false}
+              animate={{
+                ...(topDims.expandedW > 0 && topDims.compactW > 0
+                  ? { width: isCompactDock ? topDims.compactW : topDims.expandedW }
+                  : {}),
+                height: isCompactDock ? (isSmViewport ? 40 : 36) : isSmViewport ? 44 : 40,
+              }}
+              transition={IOS_DOCK_MORPH_SPRING}
+              className={`rounded-full liquid-dock shadow-lg relative overflow-hidden inline-flex items-center justify-end max-w-full ${
+                isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'
+              }`}
+            >
+              <AnimatePresence mode="sync" initial={false}>
+                {isCompactDock ? (
+                  <motion.button
+                    key="topbar-compact-inner"
+                    type="button"
+                    data-topbar-compact-pill="true"
+                    aria-label="Expandir barra superior"
+                    initial={{ opacity: 0, scale: 0.9, y: -6 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.9, y: -6 }}
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={IOS_DOCK_MORPH_SPRING}
+                    onClick={handleExpandCompactDock}
+                    className="group absolute inset-0 w-full h-full px-3.5 flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                      <Search className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                      Atalhos
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:translate-y-0.5 transition-all shrink-0" />
+                  </motion.button>
+                ) : (
+                  <motion.div
+                    key="topbar-expanded-inner"
+                    ref={topExpandedInnerRef}
+                    initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.96, y: 4 }}
+                    transition={IOS_DOCK_MORPH_SPRING}
+                    className="h-full px-1.5 sm:px-2 inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <AnimatePresence initial={false}>
+                      {canGoBack && (
+                        <motion.div
+                          key="topbar-back"
+                          initial={{ opacity: 0, width: 0, x: -8 }}
+                          animate={{ opacity: 1, width: 'auto', x: 0 }}
+                          exit={{ opacity: 0, width: 0, x: -8 }}
+                          transition={IOS_ICON_SPRING}
+                          className="overflow-hidden shrink-0 flex items-center"
+                        >
+                          <TactileBackButton
+                            onClick={goBack}
+                            ariaLabel="Voltar para tela anterior"
+                            variant="chevron"
+                            className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/70"
+                          />
+                          <span className="h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0" />
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                {!isHomePage && (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={IOS_ICON_SPRING}
+                    onClick={() => setSearchOpen(true)}
+                    aria-label="Buscar (Ctrl+K)"
+                    title="Buscar (Ctrl+K)"
+                    className="group flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1 rounded-full text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-6" />
+                    <kbd className="hidden md:inline text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-2)]/70 font-mono text-[var(--text-tertiary)]">
+                      Ctrl+K
+                    </kbd>
+                  </motion.button>
+                )}
+
+                <PWAInstallButton compact onOpenModal={() => setPwaModalOpen(true)} />
+
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => navigate('/backup')}
+                  aria-label={`Backup: ${backupStatusText}`}
+                  title={`Backup: ${backupStatusText}`}
+                  className="flex relative p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
+                >
+                  <HardDrive className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span className={`absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-1.5 h-1.5 rounded-full ${backupDotColor}`} />
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  aria-label="Alternar tema"
+                  title={isDark ? 'Modo claro' : 'Modo escuro'}
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.88 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                  style={{ width: '32px', height: '40px' }}
+                  className="p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors overflow-hidden shrink-0"
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    {isDark ? (
+                      <motion.span
+                        key="sun"
+                        initial={{ rotate: -65, scale: 0.5, opacity: 0 }}
+                        animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                        exit={{ rotate: 65, scale: 0.5, opacity: 0 }}
+                        transition={IOS_ICON_SPRING}
+                        className="inline-flex"
+                      >
+                        <Sun
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                          style={{
+                            marginLeft: '0px',
+                            paddingLeft: '0px',
+                            paddingTop: '0px',
+                            paddingRight: '0px',
+                            paddingBottom: '0px',
+                            marginRight: '0px',
+                            marginTop: '4px',
+                          }}
+                        />
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key="moon"
+                        initial={{ rotate: 65, scale: 0.5, opacity: 0 }}
+                        animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                        exit={{ rotate: -65, scale: 0.5, opacity: 0 }}
+                        transition={IOS_ICON_SPRING}
+                        className="inline-flex"
+                      >
+                        <Moon
+                          className="w-3.5 h-3.5 sm:w-4 sm:h-4"
+                          style={{
+                            marginLeft: '0px',
+                            paddingLeft: '0px',
+                            paddingTop: '0px',
+                            paddingRight: '0px',
+                            paddingBottom: '0px',
+                            marginRight: '0px',
+                            marginTop: '4px',
+                          }}
+                        />
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  aria-label="Ajustes"
+                  title="Ajustes"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => navigate('/ajustes')}
+                  className="group flex p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
+                >
+                  <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:rotate-45" />
+                </motion.button>
+
+                <span className="h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0" />
+
+                <div className="relative shrink-0">
+                  <motion.button
+                    ref={newBtnRef}
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={IOS_ICON_SPRING}
+                    onClick={toggleNewMenu}
+                    aria-expanded={newMenuOpen}
+                    aria-haspopup="menu"
+                    className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] sm:text-xs font-semibold flex items-center gap-1 hover:opacity-95 whitespace-nowrap"
+                  >
+                    <motion.span
+                      animate={{ rotate: newMenuOpen ? 45 : 0 }}
+                      transition={IOS_ICON_SPRING}
+                      className="inline-flex"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </motion.span>
+                    <span>Novo</span>
+                  </motion.button>
+
+                  {typeof document !== 'undefined' &&
+                    createPortal(
+                      <AnimatePresence>
+                        {newMenuOpen && newMenuPos && (
+                          <div
+                            key="new-menu-dismiss"
+                            className="fixed inset-0 z-[89]"
+                            onClick={() => setNewMenuOpen(false)}
+                          />
+                        )}
+                        {newMenuOpen && newMenuPos && (
+                          <motion.div
+                            key="new-menu-popover"
+                            role="menu"
+                            aria-label="Ações rápidas de criação"
+                            data-liquid-popover="new-menu"
+                            initial={{ opacity: 0, scale: 0.93, y: -6 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                            transition={IOS_SHEET_SPRING}
+                            style={{
+                              position: 'fixed',
+                              top: newMenuPos.top,
+                              left: newMenuPos.left,
+                              width: newMenuPos.minWidth,
+                              transformOrigin: 'top right',
+                              zIndex: 90,
+                            }}
+                            className="rounded-2xl liquid-popover p-1.5 space-y-0.5"
+                          >
+                            {[
+                              { label: 'Novo livro', action: () => { navigate('/leituras'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-book')), 60); } },
+                              { label: 'Novo repertório', action: () => { navigate('/repertorios'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-repertoire')), 60); } },
+                              { label: 'Nova redação', action: () => { navigate('/redacoes'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-essay')), 60); } },
+                              { label: 'Novo corretor', action: () => { navigate('/redacoes'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-grader')), 60); } },
+                              { label: 'Novo simulado', action: () => { navigate('/simulados'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-exam')), 60); } },
+                              { label: 'Registrar questões', action: () => window.dispatchEvent(new CustomEvent('nexo:open-practice-log')) },
+                              { label: 'Nova tarefa', action: () => navigate('/todo') },
+                              { label: 'Novo evento', action: () => navigate('/calendario') },
+                              { label: 'Novo bloco semanal', action: () => { navigate('/cronograma'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-schedule-block')), 60); } },
+                              { label: 'Nova contagem regressiva', action: () => { navigate('/contagem'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-dday')), 60); } },
+                              { label: 'Iniciar timer', action: () => navigate('/timer') },
+                              { label: 'Fazer backup agora', action: () => navigate('/backup') },
+                            ].map((opt) => (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setNewMenuOpen(false);
+                                  opt.action();
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors"
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </motion.div>
+                        )}
+                      </AnimatePresence>,
+                      document.body
+                    )}
+                </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          </div>
+        </motion.header>
+
+        {/* Page Container */}
+        <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 lg:px-8 pt-[66px] sm:pt-[74px] pb-28 print:max-w-none print:px-0 print:pt-0 print:pb-0">
+          {/* Intelligent volume / overdue backup top banner */}
+          {backupStatus && backupStatus.level !== 'ok' && currentPath === '/' && (
+            <div className="no-print mb-4 rounded-2xl border border-[var(--semantic-warning)]/40 liquid-glass px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className={`w-2 h-2 rounded-full ${backupDotColor}`} />
+                <span>
+                  {backupStatus.reason === 'volume'
+                    ? `Você registrou ${backupStatus.changesSince} alterações novas desde o último backup. Que tal salvar uma cópia preventiva?`
+                    : 'Seu backup semanal de prevenção está pendente.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/backup')}
+                className="px-3 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] font-semibold whitespace-nowrap"
+              >
+                Fazer backup
+              </button>
+            </div>
+          )}
+
+          {children}
+        </main>
+      </div>
+
+      {/* Global Mini Player */}
+      <AnimatePresence>
+        {runningTimer && !focusModeOpen && (
+          <motion.div
+            key="global-mini-player"
+            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            animate={{
+              opacity: 1,
+              y: dockTracker.visualState === 'hidden' ? 68 : dockTracker.visualState === 'compact' ? 8 : 0,
+              scale: 1,
+            }}
+            exit={{ opacity: 0, y: 20, scale: 0.94 }}
+            transition={IOS_SHEET_SPRING}
+            className="no-print fixed z-40 bottom-24 right-4 left-4 sm:left-auto sm:right-6 sm:w-80 rounded-2xl liquid-popover px-4 py-3 flex items-center justify-between gap-3"
+          >
+            <button type="button" onClick={() => setFocusModeOpen(true)} className="flex items-center gap-3 min-w-0 text-left flex-1">
+              <span className="relative flex items-center justify-center shrink-0">
+                {!runningTimer.paused_at && (
+                  <span
+                    className="absolute inset-0 rounded-full ios-pulse-ring"
+                    style={{ backgroundColor: runningTimer.subject_color || '#FF7A1F' }}
+                  />
+                )}
+                <span className="relative w-3 h-3 rounded-full block" style={{ backgroundColor: runningTimer.subject_color || '#FF7A1F' }} />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                  <span className="truncate">
+                    {runningTimer.book_title ? `${runningTimer.subject_name} · ${runningTimer.book_title}` : runningTimer.subject_name}
+                  </span>
+                  {pomState && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px]">
+                      {pomState.phaseLabel} {pomState.cycleIndex}/{pomState.totalCycles}
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm font-mono-tabular font-semibold text-[var(--accent)]">
+                  {pomState ? formatHMS(pomState.phaseRemainingSec) : formatHMS(elapsedSec)}
+                </div>
+              </div>
+            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.06 }}
+                whileTap={{ scale: 0.9 }}
+                transition={IOS_ICON_SPRING}
+                aria-label={runningTimer.paused_at ? 'Retomar timer' : 'Pausar timer'}
+                onClick={() => (runningTimer.paused_at ? resumeTimer() : pauseTimer())}
+                className="p-2 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
+              >
+                {runningTimer.paused_at ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.88 }}
+                transition={IOS_ICON_SPRING}
+                aria-label="Parar timer"
+                onClick={() => stopTimer()}
+                className="p-2 rounded-full bg-[var(--surface-2)] hover:text-[var(--semantic-error)]"
+              >
+                <StopActionIcon className="w-4 h-4" />
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.88 }}
+                transition={IOS_ICON_SPRING}
+                aria-label="Modo foco"
+                onClick={() => setFocusModeOpen(true)}
+                className="p-2 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </motion.button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Focus Mode Overlay (Tela Cheia Minimalista + Bloqueio de Notificações) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {focusModeOpen && (
+              <motion.div
+                key="focus-mode-overlay"
+                initial={{ opacity: 0, scale: 0.985 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.985 }}
+                transition={{ duration: 0.22, ease: IOS_ROUTE_EASE }}
+                className="fixed inset-0 z-[100] bg-[#050507] text-white flex flex-col items-center justify-between p-6 lg:p-12 overflow-y-auto"
+                data-focus-mode="active"
+                data-notifications-blocked="true"
+              >
+                <div className="w-full max-w-5xl flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {runningTimer ? (
+                      <>
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0"
+                          style={{ backgroundColor: runningTimer.subject_color || '#FF7A1F' }}
+                        />
+                        <span className="text-base sm:text-lg font-semibold truncate">
+                          {runningTimer.book_title
+                            ? `${runningTimer.subject_name} · ${runningTimer.book_title}`
+                            : runningTimer.subject_name}
+                        </span>
+                        {pomState && (
+                          <span className="text-xs font-medium text-white/60 shrink-0">
+                            · Pomodoro {pomState.phaseLabel} ({pomState.cycleIndex}/{pomState.totalCycles})
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-base sm:text-lg font-semibold text-white/90">Modo Foco</span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="inline-flex items-center gap-1.5 text-xs text-white/50 pr-1"
+                      title="Notificações visuais bloqueadas durante o Modo Foco"
+                    >
+                      <BellOff className="w-3.5 h-3.5 text-white/60" />
+                      <span>
+                        Notificações bloqueadas
+                        {suppressedNotificationsCount > 0 ? ` (${suppressedNotificationsCount})` : ''}
+                      </span>
+                    </span>
+
+                    {runningTimer && (
+                      <button
+                        type="button"
+                        onClick={() => setFocusPureMode((v) => !v)}
+                        aria-label={focusPureMode ? 'Mostrar Studicon' : 'Cronômetro minimalista puro'}
+                        className="px-3 py-1.5 rounded-full border border-white/15 text-xs text-white/75 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        {focusPureMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        <span className="hidden sm:inline">{focusPureMode ? 'Mostrar Studicon' : 'Minimalista'}</span>
+                      </button>
+                    )}
+
+                    {!isNativeFullscreen && typeof document !== 'undefined' && document.fullscreenEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => void requestNativeFullscreen()}
+                        className="px-3 py-1.5 rounded-full border border-white/15 text-xs text-white/75 hover:text-white hover:bg-white/10 inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Tela cheia</span>
+                      </button>
+                    )}
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => setFocusModeOpen(false)}
+                      className="px-3.5 py-1.5 rounded-full border border-white/15 text-xs text-white/85 hover:text-white hover:bg-white/10 flex items-center gap-1.5 shrink-0"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" /> Sair do modo foco
+                    </motion.button>
+                  </div>
+                </div>
+
+                {runningTimer ? (
+                  <div
+                    className={`w-full max-w-4xl flex flex-col ${
+                      focusPureMode ? 'items-center' : 'md:flex-row items-center'
+                    } justify-center gap-8 md:gap-14 my-auto py-4`}
+                  >
+                    <div className="text-center space-y-5 w-full max-w-xl">
+                      <div className="text-xs uppercase tracking-widest text-white/45">
+                        {runningTimer.paused_at
+                          ? 'Cronômetro pausado'
+                          : pomState
+                            ? `${pomState.phaseLabel} em andamento`
+                            : 'Foco absoluto'}
+                      </div>
+                      <div className="text-6xl sm:text-8xl lg:text-[7.5rem] leading-none font-mono-tabular font-medium tracking-tight text-white">
+                        {pomState ? formatHMS(pomState.phaseRemainingSec) : formatHMS(elapsedSec)}
+                      </div>
+                      {continuousElapsedSec > elapsedSec && (
+                        <div className="text-xs text-white/55 font-mono-tabular">
+                          Sessão contínua: <span className="text-white/90 font-semibold">{formatHMS(continuousElapsedSec)}</span>
+                        </div>
+                      )}
+                      {pomState && (
+                        <div className="space-y-1.5 max-w-md mx-auto">
+                          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all"
+                              style={{ width: `${pomState.progressPct}%` }}
+                            />
+                          </div>
+                          <div className="text-xs text-white/50 font-mono-tabular">
+                            Tempo na matéria: {formatHMS(elapsedSec)}
+                          </div>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-center gap-4 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => (runningTimer.paused_at ? resumeTimer() : pauseTimer())}
+                          className="px-6 py-3 rounded-full bg-white/10 border border-white/15 text-white hover:bg-white/15 text-sm font-medium flex items-center gap-2 transition-colors active:scale-95"
+                        >
+                          {runningTimer.paused_at ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+                          <span>{runningTimer.paused_at ? 'Retomar' : 'Pausar'}</span>
+                        </button>
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.93 }}
+                          transition={IOS_ICON_SPRING}
+                          onClick={() => stopTimer()}
+                          className="px-6 py-3 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-sm font-semibold flex items-center gap-2 hover:opacity-95 transition-opacity"
+                        >
+                          <StopActionIcon className="w-4 h-4" />
+                          <span>Finalizar e salvar</span>
+                        </motion.button>
+                      </div>
+                    </div>
+
+                    {!focusPureMode && (
+                      <StudiconDisplay
+                        continuousSec={continuousElapsedSec}
+                        variant="focus"
+                        isRunning={Boolean(runningTimer)}
+                        isPaused={Boolean(runningTimer.paused_at)}
+                        streakDays={studyStreak?.currentStreak ?? gamificationSummary?.streakDays ?? 0}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="w-full max-w-2xl my-auto text-center space-y-6 py-4">
+                    <div className="space-y-2">
+                      <div className="text-xs uppercase tracking-widest text-white/45">Cronômetro minimalista</div>
+                      <div className="text-6xl sm:text-8xl leading-none font-mono-tabular font-medium tracking-tight text-white/90">
+                        00:00:00
+                      </div>
+                      <p className="text-sm text-white/60 pt-2">
+                        Escolha uma matéria para iniciar agora em tela cheia:
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2.5">
+                      {focusSubjects.map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => startTimer(sub.id, null, null, 'stopwatch')}
+                          className="px-4 py-2.5 rounded-full bg-white/8 hover:bg-white/15 border border-white/15 text-sm font-medium inline-flex items-center gap-2 transition-colors"
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: sub.color }} />
+                          <span>{sub.name}</span>
+                          <Play className="w-3.5 h-3.5 text-white/70" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 text-xs text-white/45 tabular-nums">
+                  <span>Agora: {new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Pressione Esc para sair</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Responsive Proportional Liquid Glass Bottom Dock (hidden during Focus Mode) */}
+      {!focusModeOpen && (
+      <motion.div
+        data-dock-scroll-mode={dockScrollMode}
+        data-dock-visual-state={dockTracker.visualState}
+        initial={false}
+        animate={isHiddenDock ? { y: 104, scale: 0.94 } : { y: 0, scale: 1 }}
+        transition={isHiddenDock ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_HIDE_SPRING}
+        style={{ transformOrigin: 'bottom center' }}
+        className={`no-print fixed bottom-3.5 left-2 right-2 sm:left-4 sm:right-4 z-30 flex justify-center pointer-events-none ${
+          isHiddenDock ? 'select-none' : ''
+        }`}
+      >
+        <div
+          className={`w-auto max-w-full flex items-center justify-center ${
+            isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
+        >
+          <motion.nav
+            aria-label="Barra de acesso rápido"
+            data-dock-count={dockCount}
+            data-dock-max={MAX_QUICK_DOCK_ITEMS}
+            initial={false}
+            animate={{
+              ...(bottomDims.expandedW > 0 && bottomDims.compactW > 0
+                ? { width: isCompactDock ? bottomDims.compactW : bottomDims.expandedW }
+                : {}),
+              height: isCompactDock ? (isSmViewport ? 48 : 44) : isSmViewport ? 60 : 56,
+            }}
+            transition={IOS_DOCK_MORPH_SPRING}
+            className="max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-92px)] rounded-full liquid-dock relative overflow-hidden inline-flex items-center justify-center"
+          >
+            <AnimatePresence mode="sync" initial={false}>
+              {isCompactDock ? (
+                <motion.button
+                  key="dock-compact-inner"
+                  type="button"
+                  data-dock-compact-pill="true"
+                  aria-label={`Expandir barra inferior (${activeDockMeta.label})`}
+                  initial={{ opacity: 0, scale: 0.9, y: 6 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.9, y: 6 }}
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={IOS_DOCK_MORPH_SPRING}
+                  onClick={handleExpandCompactDock}
+                  className="group absolute inset-0 w-full h-full px-4 sm:px-5 flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap"
+                >
+                  {(() => {
+                    const ActiveIcon = DOCK_ICON_MAP[activeDockMeta.iconKey] ?? LayoutDashboard;
+                    const isCal = activeDockMeta.path === '/calendario';
+                    const isTimerActive = Boolean(runningTimer && !runningTimer.paused_at);
+                    return (
+                      <>
+                        <span className="relative inline-flex items-center justify-center w-7 h-7 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                          {isCal ? (
+                            <span className="w-4 h-4 rounded border border-current text-[9px] font-bold flex items-center justify-center leading-none">
+                              {todayDayNum}
+                            </span>
+                          ) : (
+                            <ActiveIcon className="w-4 h-4 shrink-0" />
+                          )}
+                          {isTimerActive && activeDockMeta.path === '/timer' && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--accent)] ios-pulse-ring"
+                            />
+                          )}
+                        </span>
+                        <span className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                          {activeDockMeta.label}
+                        </span>
+                        <ChevronUp className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:-translate-y-0.5 transition-all shrink-0" />
+                      </>
+                    );
+                  })()}
+                </motion.button>
+              ) : (
+                <motion.div
+                  key="dock-expanded-inner"
+                  initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                  transition={IOS_DOCK_MORPH_SPRING}
+                  className="w-full h-full px-1.5 sm:px-2.5 inline-flex items-center gap-1"
+                >
+                  <div
+                    ref={bottomScrollRowRef}
+                    className="flex items-center min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  >
+                    <div
+                      ref={bottomItemsContentRef}
+                      className="inline-flex items-center gap-0.5 sm:gap-1 w-max shrink-0"
+                    >
+                    {dockItems.map((item) => {
+                      const Icon = DOCK_ICON_MAP[item.iconKey] ?? LayoutDashboard;
+                      const active = isActive(item.path);
+                      const isCalendar = item.path === '/calendario';
+                      const isTimerCountingHere = item.path === '/timer' && Boolean(runningTimer && !runningTimer.paused_at);
+                      return (
+                        <motion.button
+                          key={item.id}
+                          type="button"
+                          whileHover={{ y: -1.5 }}
+                          whileTap={{ scale: 0.93 }}
+                          transition={IOS_ICON_SPRING}
+                          onClick={() => navigate(item.path)}
+                          className={`relative flex flex-col lg:flex-row ${dockCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} items-center justify-center ${dockTabPaddingClass} rounded-full shrink-0 transition-colors whitespace-nowrap ${
+                            active
+                              ? 'text-[var(--accent)] font-semibold'
+                              : 'text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/55 hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="ios-bottom-dock-pill"
+                              transition={IOS_PILL_SPRING}
+                              aria-hidden="true"
+                              className="absolute inset-0 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/20"
+                            />
+                          )}
+                          <motion.span
+                            animate={active ? { scale: [1, 1.14, 1] } : { scale: 1 }}
+                            transition={{ duration: 0.28, ease: IOS_ROUTE_EASE }}
+                            className="relative z-10 inline-flex items-center justify-center shrink-0"
+                          >
+                            {isCalendar ? (
+                              <span className="w-5 h-5 rounded-md border border-current text-[10px] font-bold flex items-center justify-center leading-none shrink-0">
+                                {todayDayNum}
+                              </span>
+                            ) : (
+                              <Icon className="w-[18px] h-[18px] shrink-0" />
+                            )}
+                            {isTimerCountingHere && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[var(--accent)] ios-pulse-ring"
+                              />
+                            )}
+                          </motion.span>
+                          <span
+                            className={`relative z-10 text-[9.5px] sm:text-[10px] ${
+                              dockCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'
+                            } font-medium mt-0.5 lg:mt-0 truncate ${dockCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`}
+                          >
+                            {item.label}
+                          </span>
+                        </motion.button>
+                      );
+                    })}
+                    </div>
+                  </div>
+
+                  <div
+                    ref={bottomRightControlsRef}
+                    className="flex items-center gap-0.5 sm:gap-1 shrink-0 pl-1 border-l border-[var(--border-hairline)]/60"
+                  >
+                    <motion.button
+                      type="button"
+                      whileHover={{ y: -1.5 }}
+                      whileTap={{ scale: 0.92 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => setMoreSheetOpen(true)}
+                      aria-label="Mais módulos"
+                      className="flex flex-col lg:flex-row lg:gap-1.5 items-center justify-center px-1.5 sm:px-3 py-1.5 lg:py-2 rounded-full shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/65 hover:text-[var(--text-primary)] whitespace-nowrap"
+                    >
+                      <MoreHorizontal className="w-[18px] h-[18px] shrink-0" />
+                      <span className="text-[9.5px] sm:text-[10px] lg:text-xs font-medium mt-0.5 lg:mt-0">Mais</span>
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.08, rotate: 18 }}
+                      whileTap={{ scale: 0.9 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => setDockCustomizerOpen(true)}
+                      aria-label="Editar barra rápida"
+                      title="Editar barra de acesso rápido"
+                      className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/70 hover:text-[var(--accent)]"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </motion.button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.nav>
+
+          <motion.div
+            initial={false}
+            animate={{
+              width: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 56 : 48,
+              marginLeft: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 8 : 6,
+            }}
+            transition={IOS_DOCK_MORPH_SPRING}
+            className="shrink-0 flex items-center justify-center"
+          >
+            <motion.div
+              initial={false}
+              animate={{ y: isCompactDock || !hasContextButton ? 96 : 0 }}
+              transition={isCompactDock || !hasContextButton ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_MORPH_SPRING}
+              className={isCompactDock || !hasContextButton ? 'pointer-events-none select-none' : 'pointer-events-auto'}
+            >
+              {contextButton}
+            </motion.div>
+          </motion.div>
+        </div>
+      </motion.div>
+      )}
+
+      {/* Unified "Mais" Drawer / Modal (PC + Mobile) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {moreSheetOpen && (
+              <motion.div
+                key="more-modules-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                className="fixed inset-0 z-[80] liquid-backdrop flex items-end lg:items-center justify-center lg:p-4"
+                onClick={() => setMoreSheetOpen(false)}
+              >
+                <motion.div
+                  key="more-modules-sheet"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Todos os módulos"
+                  initial={{ opacity: 0, y: 40, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 36, scale: 0.97 }}
+                  transition={IOS_SHEET_SPRING}
+                  className="w-full lg:max-w-xl rounded-t-[28px] lg:rounded-[28px] liquid-modal p-5 sm:p-6 space-y-4 max-h-[85vh] overflow-y-auto"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-base font-display font-bold">Todos os módulos</span>
+                      <p className="text-xs text-[var(--text-secondary)]">Acesse qualquer ferramenta ou personalize sua barra rápida</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreSheetOpen(false);
+                          setDockCustomizerOpen(true);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" /> Editar barra
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Fechar menu"
+                        onClick={() => setMoreSheetOpen(false)}
+                        className="p-2 rounded-full hover:bg-[var(--surface-2)]"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    {ALL_APP_ROUTES_META.map((m) => {
+                      const Icon = DOCK_ICON_MAP[m.iconKey] ?? LayoutDashboard;
+                      const active = isActive(m.path);
+                      return (
+                        <motion.button
+                          key={m.path}
+                          type="button"
+                          whileHover={{ scale: 1.02 }}
+                          whileTap={{ scale: 0.96 }}
+                          transition={IOS_ICON_SPRING}
+                          onClick={() => {
+                            setMoreSheetOpen(false);
+                            navigate(m.path);
+                          }}
+                          className={`flex items-center gap-2.5 p-3 rounded-2xl border text-xs font-medium text-left transition-colors ${
+                            active
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                              : 'bg-[var(--surface-2)]/75 border-[var(--border-hairline)] hover:bg-[var(--surface-3)]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                          <span className="truncate">{m.label}</span>
+                        </motion.button>
+                      );
+                    })}
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => {
+                        setMoreSheetOpen(false);
+                        setPwaModalOpen(true);
+                      }}
+                      className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
+                    >
+                      <Smartphone className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Instalar no celular</span>
+                    </motion.button>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Toasts & Non-Focus Overlays (completely blocked/hidden while Focus Mode is active) */}
+      {!focusModeOpen && (
+        <>
+          <div className="no-print fixed top-16 sm:top-[72px] right-4 z-[96] space-y-2 max-w-sm w-full pointer-events-none">
+            <AnimatePresence initial={false}>
+              {toasts.map((t) => (
+                <motion.div
+                  key={t.id}
+                  layout
+                  initial={{ opacity: 0, x: 36, scale: 0.95 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  exit={{ opacity: 0, x: 36, scale: 0.94 }}
+                  transition={IOS_SHEET_SPRING}
+                  className="pointer-events-auto rounded-2xl liquid-popover px-4 py-3 flex items-center justify-between gap-3 text-sm"
+                >
+                  <span>{t.message}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {t.undoAction && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await t.undoAction!();
+                          dismissToast(t.id);
+                        }}
+                        className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                      >
+                        Desfazer
+                      </button>
+                    )}
+                    {t.actionLabel && t.onAction && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          t.onAction!();
+                          dismissToast(t.id);
+                        }}
+                        className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                      >
+                        {t.actionLabel}
+                      </button>
+                    )}
+                    <button type="button" aria-label="Dispensar aviso" onClick={() => dismissToast(t.id)} className="text-[var(--text-tertiary)]">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+
+          <DockCustomizerModal open={dockCustomizerOpen} onClose={() => setDockCustomizerOpen(false)} />
+          <DayDetailDrawer />
+          <GlobalSearchModal />
+          <PracticeLogModal />
+          <BackupReminderModal />
+          <PWAInstallModal open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
+          <OfflineIndicator />
+        </>
+      )}
+    </div>
+  );
+}

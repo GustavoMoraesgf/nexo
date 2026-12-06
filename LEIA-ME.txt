@@ -1,0 +1,22 @@
+ENEM Hub — Sistema Local de Estudos para o ENEM
+===================================================
+
+Como abrir no computador (Windows — sem instalar Node.js):
+1. De dois cliques no arquivo "iniciar.bat".
+2. O navegador padrao abrira automaticamente em http://localhost:3000.
+3. Para encerrar o sistema com seguranca, feche a janela aberta pelo iniciar.bat.
+
+Como funciona sem Node.js:
+- O iniciar.bat usa apenas o PowerShell nativo do Windows para servir os arquivos
+  da pasta "local-app/" (ou "dist/") e sincronizar seus dados com o disco.
+- Todo o banco SQLite roda diretamente no navegador em WebAssembly (IndexedDB)
+  e tambem fica salvo automaticamente na pasta "data/".
+
+Onde ficam seus dados:
+- Banco de dados e anexos (PDFs/imagens): pasta "data/" (e cache no navegador)
+- Backups automaticos e manuais: pasta "Backups ENEM/"
+
+Importante:
+- Nunca apague a pasta "local-app/", "data/" ou "Backups ENEM/".
+- Use a aba "Backup" dentro do sistema para gerar arquivos .enembackup e restaurar
+  seus estudos sempre que precisar.

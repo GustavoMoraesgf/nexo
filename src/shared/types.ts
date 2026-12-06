@@ -1,0 +1,1878 @@
+export type EnemArea = 'LC' | 'CH' | 'CN' | 'MT' | 'RED' | 'OUTRA';
+export type ExamBoard = 'ENEM' | 'UNIRV' | 'UFG';
+export type UfgShift = 'completo' | 'matutino' | 'vespertino';
+export type UfgBookletType = 'Tipo A' | 'Tipo B';
+export type ForeignLanguageChoice = 'Inglês' | 'Espanhol' | 'Francês';
+export type EnemExamArea = 'LC' | 'CH' | 'CN' | 'MT';
+export type UniRvExamArea =
+  | 'UNIRV_BIO'
+  | 'UNIRV_QUI'
+  | 'UNIRV_FIS'
+  | 'UNIRV_POR'
+  | 'UNIRV_LIT'
+  | 'UNIRV_MAT'
+  | 'UNIRV_ING'
+  | 'UNIRV_GEO'
+  | 'UNIRV_HIS';
+export type UfgExamArea = 'UFG_L' | 'UFG_M' | 'UFG_CN' | 'UFG_CH';
+export type ExamArea = EnemExamArea | UniRvExamArea | UfgExamArea;
+
+export type ThemeMode = 'dark' | 'light' | 'auto';
+export type DockScrollMode = 'static' | 'hide' | 'compact';
+
+export type RepeatType = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval';
+
+export interface RepeatRule {
+  type: RepeatType;
+  weekdays?: number[]; // 0=Dom, 1=Seg .. 6=Sab
+  intervalDays?: number;
+  endDate?: string | null; // YYYY-MM-DD
+}
+
+export interface Cycle {
+  id: number;
+  name: string;
+  start_date: string;
+  end_date: string;
+  enem_day1: string;
+  enem_day2: string;
+  active: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Subject {
+  id: number;
+  name: string;
+  color: string;
+  icon: string | null;
+  area: EnemArea;
+  daily_goal_min: number | null;
+  weekly_goal_min: number;
+  position: number;
+  archived: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+  today_sec?: number;
+}
+
+export type ReadingMedium = 'fisico' | 'celular' | 'tablet' | 'ereader' | 'computador' | 'audiobook';
+export type BookStatus = 'want' | 'reading' | 'paused' | 'done' | 'abandoned';
+export type BookProgressUnit = 'pages' | 'chapters' | 'percent';
+
+export interface ReadingPurposePreset {
+  id: number;
+  name: string;
+  color: string;
+  icon: string | null;
+  is_system: number;
+  position: number;
+  created_at: number;
+}
+
+export interface Book {
+  id: number;
+  title: string;
+  subtitle?: string | null;
+  author: string | null;
+  publisher?: string | null;
+  pub_year?: number | null;
+  isbn?: string | null;
+  genre?: string | null;
+  language?: string | null;
+  cover_path: string | null;
+  subject_id: number;
+  subject_name?: string;
+  subject_color?: string;
+  total_pages: number;
+  current_page: number;
+  progress_unit?: BookProgressUnit;
+  status: BookStatus;
+  purpose?: string | null;
+  purposes?: string[];
+  medium?: ReadingMedium;
+  axes?: number[];
+  deadline?: string | null;
+  daily_goal_pages?: number | null;
+  is_required?: number | boolean;
+  loan_from?: string | null;
+  loan_due?: string | null;
+  rating?: number | null;
+  review?: string | null;
+  abandon_reason?: string | null;
+  color: string | null;
+  notes: string | null;
+  archived: number;
+  deleted_at: number | null;
+  total_sec?: number;
+  total_highlights?: number;
+  last_read_at?: number | null;
+  reading_sessions_count?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BookProgressEvent {
+  id: number;
+  book_id: number;
+  date: string;
+  from_page: number;
+  to_page: number;
+  delta_pages: number;
+  duration_sec: number;
+  medium: ReadingMedium;
+  source: 'manual' | 'timer' | 'quick';
+  note: string | null;
+  created_at: number;
+}
+
+export interface BookHighlight {
+  id: number;
+  book_id: number;
+  book_title?: string;
+  book_author?: string | null;
+  page: number | null;
+  chapter: string | null;
+  quote: string;
+  note: string | null;
+  tags: string[];
+  axis_id: number | null;
+  axis_name?: string | null;
+  repertoire_id: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ReadingSessionDetail {
+  id: number;
+  session_id: number | null;
+  book_id: number;
+  study_day: string;
+  duration_sec: number;
+  start_page: number | null;
+  end_page: number | null;
+  pages_read: number;
+  medium: ReadingMedium;
+  place: string | null;
+  focus_rating: number | null;
+  note: string | null;
+  counts_for_study_goal: number;
+  created_at: number;
+}
+
+export interface Axis {
+  id: number;
+  name: string;
+  slug: string;
+  color: string;
+  icon: string | null;
+  description: string | null;
+  keywords: string[];
+  is_system: number;
+  position: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+  repertoire_count?: number;
+  essay_count?: number;
+  topics?: AxisTopic[];
+}
+
+export interface AxisTopic {
+  id: number;
+  axis_id: number;
+  title: string;
+  board_hint: string | null;
+  created_at: number;
+}
+
+export type RepertoireCategory =
+  | 'livro'
+  | 'filosofo'
+  | 'sociologo'
+  | 'constituicao'
+  | 'filme_serie'
+  | 'dado_estatistico'
+  | 'fato_historico'
+  | 'arte_musica'
+  | 'citacao'
+  | 'outro';
+
+export interface Repertoire {
+  id: number;
+  axis_id: number;
+  axis_name?: string;
+  axis_color?: string;
+  title: string;
+  author_source: string | null;
+  category: RepertoireCategory;
+  summary: string;
+  ready_quote: string | null;
+  how_to_apply: string | null;
+  tags: string[];
+  book_id: number | null;
+  book_title?: string | null;
+  highlight_id: number | null;
+  next_review_date: string | null;
+  review_interval_days: number;
+  review_count: number;
+  usage_count?: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EssayRepertoire {
+  id: number;
+  essay_id: number;
+  repertoire_id: number;
+  role: 'intro' | 'd1' | 'd2' | 'conclusao';
+  title?: string;
+  author_source?: string | null;
+  category?: RepertoireCategory;
+  axis_id?: number;
+  axis_name?: string;
+  created_at: number;
+}
+
+export interface StudySession {
+  id: number;
+  subject_id: number;
+  subject_name?: string;
+  subject_color?: string;
+  book_id: number | null;
+  book_title?: string | null;
+  task_id: number | null;
+  syllabus_key?: string | null;
+  started_at: number;
+  ended_at: number;
+  duration_sec: number;
+  study_day: string;
+  note: string | null;
+  source: 'timer' | 'manual' | 'exam' | 'essay';
+  exam_id: number | null;
+  essay_id: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface RunningTimer {
+  id: number;
+  subject_id: number;
+  subject_name?: string;
+  subject_color?: string;
+  book_id: number | null;
+  book_title?: string | null;
+  book_current_page?: number | null;
+  book_total_pages?: number | null;
+  book_medium?: ReadingMedium | null;
+  task_id: number | null;
+  syllabus_key?: string | null;
+  started_at: number;
+  paused_total_sec: number;
+  paused_at: number | null;
+  mode: 'stopwatch' | 'pomodoro';
+  pomodoro_state: string | null;
+  continuous_base_sec?: number;
+  updated_at: number;
+}
+
+export interface ContinuousGraceState {
+  accumulatedSec: number;
+  expiresAt: number;
+  lastSubjectName?: string | null;
+  updatedAt: number;
+}
+
+export interface Task {
+  id: number;
+  subject_id: number;
+  subject_name?: string;
+  subject_color?: string;
+  title: string;
+  date: string;
+  start_time: string | null;
+  duration_min: number | null;
+  done: number;
+  done_at: number | null;
+  repeat_rule: RepeatRule | null;
+  parent_id: number | null;
+  notes: string | null;
+  priority: 'low' | 'medium' | 'high';
+  position: number;
+  linked_type: 'exam' | 'essay' | 'book' | null;
+  linked_id: number | null;
+  syllabus_key?: string | null;
+  planned_start: string | null;
+  occurrence_done?: boolean;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CalendarEvent {
+  id: number;
+  title: string;
+  start_date: string;
+  end_date: string;
+  all_day: number;
+  start_time: string | null;
+  end_time: string | null;
+  color: string;
+  category: 'feriados' | 'enem' | 'simulados' | 'redacoes' | 'tarefas' | 'leituras' | 'pessoal';
+  reminder_min: number | null;
+  repeat_rule: RepeatRule | null;
+  notes: string | null;
+  linked_type: 'exam' | 'essay' | 'task' | 'book' | null;
+  linked_id: number | null;
+  google_event_id?: string | null;
+  google_calendar_id?: string | null;
+  google_calendar_name?: string | null;
+  synced_at?: number | null;
+  readonly?: boolean;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface DayOff {
+  date: string;
+  note: string | null;
+  created_at: number;
+}
+
+export interface DDay {
+  id: number;
+  title: string;
+  date: string;
+  color: string;
+  pinned: number;
+  archived: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EssayGrader {
+  id: number;
+  name: string;
+  type: 'professor' | 'plataforma' | 'cursinho' | 'colega' | 'autocorrecao' | 'ia' | 'outro';
+  notes: string | null;
+  color: string;
+  archived: number;
+  deleted_at: number | null;
+  essay_count?: number;
+  avg_total?: number | null;
+  last_graded_date?: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EssayFile {
+  id: number;
+  essay_id: number;
+  kind: 'essay' | 'feedback';
+  path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  position: number;
+  created_at: number;
+}
+
+export interface UniRvEssayRubric {
+  board: 'UNIRV';
+  theme_option?: 'A' | 'B';
+  fuga_tema_proposta_plagio?: boolean;
+  menos_20_linhas?: boolean;
+  i_c_adequacao_tema: number;
+  i_d_letra_legivel: number;
+  i_e_margens: number;
+  i_f_rasuras: number;
+  ii_error_bracket: '0-3' | '4-7' | '8-10' | '11+';
+  ii_error_count?: number | null;
+  iii_a_titulo: number;
+  iii_b_coesao: number;
+  iii_c_norma_vocabulario: number;
+  iii_d_coerencia: number;
+  iii_e_consistencia: number;
+  vi_penalidade_citacao_copia: boolean;
+}
+
+export interface UfgEssayCriteria {
+  tema: number;
+  genero: number;
+  modalidade: number;
+  coesao_coerencia: number;
+}
+
+export interface UfgEssayRubric {
+  board: 'UFG';
+  use_two_graders?: boolean;
+  criteria_1: UfgEssayCriteria;
+  criteria_2?: UfgEssayCriteria | null;
+  elimination_reason?: 'fuga_tema' | 'letra_ilegivel' | 'nao_prosa' | 'em_branco' | null;
+}
+
+export type EssayRubricData = UniRvEssayRubric | UfgEssayRubric | null;
+
+export interface Essay {
+  id: number;
+  exam_board?: ExamBoard;
+  max_score?: number;
+  line_count?: number | null;
+  essay_title?: string | null;
+  theme_option?: string | null;
+  rubric_data?: EssayRubricData;
+  theme: string;
+  done_date: string;
+  graded_date: string | null;
+  grader_id: number | null;
+  grader_name?: string | null;
+  grader_color?: string | null;
+  c1: number | null;
+  c2: number | null;
+  c3: number | null;
+  c4: number | null;
+  c5: number | null;
+  c1_comment?: string | null;
+  c2_comment?: string | null;
+  c3_comment?: string | null;
+  c4_comment?: string | null;
+  c5_comment?: string | null;
+  total: number | null;
+  status: 'draft' | 'waiting' | 'graded' | 'zero';
+  zero_reason: string | null;
+  comment: string | null;
+  tags: string[];
+  time_spent_sec: number | null;
+  origin: 'free' | 'exam' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'course';
+  exam_id: number | null;
+  exam_name?: string | null;
+  axis_id?: number | null;
+  axis_topic_id?: number | null;
+  axis_name?: string | null;
+  axis_color?: string | null;
+  repertoires?: EssayRepertoire[];
+  files?: EssayFile[];
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ExamSession {
+  id: number;
+  name: string;
+  color: string;
+  icon: string | null;
+  position: number;
+  kind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past';
+  is_system: number;
+  archived: number;
+  exam_count?: number;
+  avg_percent?: number | null;
+  last_exam_date?: string | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type ExamDeliveryMode = 'printed' | 'digital';
+
+export type EnemBookletColor =
+  | 'Azul'
+  | 'Amarelo'
+  | 'Branco'
+  | 'Rosa'
+  | 'Cinza'
+  | 'Laranja'
+  | 'Verde';
+
+export const ENEM_BOOKLET_COLORS: Array<{
+  name: EnemBookletColor;
+  hex: string;
+  textHex: string;
+}> = [
+  { name: 'Azul', hex: '#2563EB', textHex: '#FFFFFF' },
+  { name: 'Amarelo', hex: '#EAB308', textHex: '#18181B' },
+  { name: 'Branco', hex: '#F4F4F5', textHex: '#18181B' },
+  { name: 'Rosa', hex: '#EC4899', textHex: '#FFFFFF' },
+  { name: 'Cinza', hex: '#71717A', textHex: '#FFFFFF' },
+  { name: 'Laranja', hex: '#EA580C', textHex: '#FFFFFF' },
+  { name: 'Verde', hex: '#16A34A', textHex: '#FFFFFF' },
+];
+
+export type GabaritoChoice = 'A' | 'B' | 'C' | 'D' | 'E' | 'V' | 'F';
+export type GabaritoStatus = 'correct' | 'wrong' | 'annulled';
+
+export interface GabaritoAnswer {
+  choice?: GabaritoChoice;
+  status: GabaritoStatus;
+}
+
+export type GabaritoMap = Record<string, GabaritoAnswer>;
+
+export type UniRvModel = 'multiple_choice' | 'true_false';
+
+export type WidgetSize = 'small' | 'medium' | 'large';
+
+export interface DashboardWidgetConfig {
+  id: string;
+  label: string;
+  visible: boolean;
+  size: WidgetSize;
+}
+
+export interface QuickDockItem {
+  id: string;
+  path: string;
+  label: string;
+  iconKey: string;
+}
+
+export interface PomodoroConfig {
+  focusMin: number;
+  shortBreakMin: number;
+  longBreakMin: number;
+  cyclesBeforeLong: number;
+  autoStartBreak: boolean;
+}
+
+export interface ExamBlock {
+  id: number;
+  exam_id: number;
+  area: ExamArea;
+  questions: number;
+  start_question?: number | null;
+  correct: number;
+  blank: number;
+  annulled: number;
+  tri_score: number | null;
+  time_sec: number;
+  answers_json?: string | null;
+  answers?: GabaritoMap | null;
+}
+
+export interface ExamFile {
+  id: number;
+  exam_id: number;
+  kind: 'prova' | 'gabarito' | 'caderno';
+  path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  created_at: number;
+}
+
+export interface ExamSplit {
+  id: number;
+  exam_id: number;
+  label: string;
+  at_sec: number;
+}
+
+export interface Exam {
+  id: number;
+  session_id: number;
+  session_name?: string;
+  session_kind?: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past';
+  exam_board?: ExamBoard;
+  exam_edition?: string | null;
+  shift_kind?: UfgShift | string | null;
+  foreign_language?: ForeignLanguageChoice | string | null;
+  unirv_model?: UniRvModel;
+  name: string;
+  date: string;
+  status: 'scheduled' | 'in_progress' | 'done';
+  color: string;
+  split_mode: 'day' | 'area';
+  enem_year: number | null;
+  enem_day: number | null;
+  application_type: string | null;
+  delivery_mode: ExamDeliveryMode;
+  booklet_color: EnemBookletColor | string | null;
+  notes: string | null;
+  duration_sec: number;
+  target_duration_sec?: number | null;
+  essay_duration_sec?: number | null;
+  predicted_score?: number | null;
+  predicted_percent?: number | null;
+  perceived_fatigue?: number | null;
+  calibration_note?: string | null;
+  essay_id: number | null;
+  essay_total?: number | null;
+  essay_max_score?: number | null;
+  essay?: Essay | null;
+  blocks?: ExamBlock[];
+  files?: ExamFile[];
+  splits?: ExamSplit[];
+  total_correct?: number;
+  total_questions?: number;
+  total_annulled?: number;
+  effective_questions?: number;
+  percent?: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EnemYearSummary {
+  year: number;
+  edition_key?: string;
+  application_type?: string;
+  color: string;
+  day1: Exam | null;
+  day2: Exam | null;
+  status: 'not_done' | 'partial' | 'complete';
+  media_sem_redacao: number | null;
+  media_com_redacao: number | null;
+  partial: boolean;
+  essay_total: number | null;
+  tri_by_area: Partial<Record<ExamArea, number | null>>;
+  day1_correct?: number;
+  day1_questions?: number;
+  day2_correct?: number;
+  day2_questions?: number;
+  total_correct?: number;
+  total_questions?: number;
+  total_annulled?: number;
+  accuracy_percent?: number | null;
+}
+
+export interface UniRvPastEdition {
+  edition: string;
+  color: string;
+  exam: Exam | null;
+  status: 'not_done' | 'partial' | 'complete';
+  total_correct: number;
+  total_questions: number;
+  total_annulled: number;
+  accuracy_percent: number | null;
+  essay_total: number | null;
+}
+
+export interface UfgPastEdition {
+  edition: string;
+  color: string;
+  matutino: Exam | null;
+  vespertino: Exam | null;
+  status: 'not_done' | 'partial' | 'complete';
+  total_correct: number;
+  total_questions: number;
+  total_annulled: number;
+  accuracy_percent: number | null;
+  essay_total: number | null;
+}
+
+export type ErrorTriageStatus = 'pending' | 'triaged' | 'actionable' | 'resolved';
+
+export interface ErrorFile {
+  id: number;
+  error_id: number;
+  path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  created_at: number;
+}
+
+export interface ErrorNote {
+  id: number;
+  origin: string;
+  exam_id: number | null;
+  exam_name?: string | null;
+  exam_date?: string | null;
+  exam_board?: ExamBoard | null;
+  session_kind?: string | null;
+  board?: ExamBoard;
+  area: ExamArea;
+  subject_id: number | null;
+  subject_name?: string;
+  topic: string;
+  question_number?: number | null;
+  syllabus_key?: string | null;
+  reason: 'desatencao' | 'lacuna' | 'tempo' | 'interpretacao';
+  question_note: string | null;
+  action_plan?: string | null;
+  resolution: string | null;
+  error_date?: string | null;
+  resolved?: number;
+  triage_status?: ErrorTriageStatus;
+  is_careless_easy?: number;
+  solve_time_sec?: number | null;
+  files?: ErrorFile[];
+  reviewed: number;
+  next_review_date: string | null;
+  review_interval_days: number;
+  ease_factor?: number;
+  repetitions?: number;
+  lapses?: number;
+  last_reviewed_at?: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Goal {
+  id: number;
+  title: string;
+  kind: 'weekly_hours' | 'daily_hours' | 'essay_score' | 'exam_percent' | 'custom';
+  target_value: number;
+  current_value: number;
+  unit: string;
+  active: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LibraryItem {
+  id: number;
+  title: string;
+  subject_id: number | null;
+  subject_name?: string;
+  subject_color?: string;
+  kind: 'pdf' | 'resumo' | 'link' | 'nota';
+  url_or_path: string | null;
+  content: string | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BackupManifest {
+  version: string;
+  schema_version: number;
+  created_at: number;
+  kind: 'manual' | 'auto' | 'smart' | 'pre_action';
+  last_action: string | null;
+  recent_actions: Array<{ ts: number; entity: string; action: string; summary: string }>;
+  counts: Record<string, number>;
+  period: { first_record_at: number | null; last_record_at: number | null };
+  includes_uploads: boolean;
+}
+
+export interface BackupRecord {
+  id: number;
+  filename: string;
+  kind: 'manual' | 'auto' | 'smart' | 'pre_action';
+  size: number;
+  sha256: string;
+  manifest: BackupManifest;
+  created_at: number;
+}
+
+export interface BackupStatus {
+  daysSinceLast: number | null;
+  lastBackupAt: number | null;
+  changesSince: number;
+  level: 'ok' | 'warning' | 'overdue';
+  reason: 'weekly' | 'volume' | 'never' | 'ok';
+  backupDir: string;
+  defaultBackupDir?: string;
+  backupSubpath?: string;
+  localFolderName?: string | null;
+  localSubpath?: string;
+  autoDownloadLocal?: boolean;
+  frequencyDays: number;
+  volumeThreshold: number;
+}
+
+export interface ActivityLog {
+  id: number;
+  ts: number;
+  entity: string;
+  entity_id: number | null;
+  action: string;
+  summary: string;
+}
+
+export interface StudyCheckin {
+  date: string;
+  sleep_hours: number | null;
+  sleep_quality: number | null; // 1..5
+  energy_level: number | null; // 1..5
+  fatigue_level: number | null; // 1..5
+  bedtime: string | null; // HH:MM
+  wake_time: string | null; // HH:MM
+  caffeine_late: number; // 0 | 1
+  notes: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type YieldLoadZone = 'rest' | 'light' | 'balanced' | 'heavy' | 'overload';
+export type YieldSleepStatus = 'deprived' | 'short' | 'rested' | 'unknown';
+
+export interface YieldDayPoint {
+  date: string;
+  label: string;
+  weekdayShort: string;
+  studyHours: number;
+  prevDayHours: number;
+  prev2DayHours: number;
+  loadZone: YieldLoadZone;
+  lateNightStudy: boolean;
+  lateNightMin: number;
+  latestEndClock: string | null;
+  earlyStart: boolean;
+  firstStartClock: string | null;
+  lateNightThenEarly: boolean;
+  overnightGapHours: number | null;
+  effectiveSleepHours: number | null;
+  sleepSource: 'checkin' | 'inferred' | 'none';
+  sleepStatus: YieldSleepStatus;
+  energyLevel: number | null;
+  fatigueLevel: number | null;
+  sleepQuality: number | null;
+  caffeineLate: boolean;
+  readinessScore: number;
+  fatigueRiskScore: number;
+  tasksTotal: number;
+  tasksDone: number;
+  taskCompletionPct: number | null;
+  errorsCount: number;
+  distractionErrorsCount: number;
+  dayOff: boolean;
+  examPercent: number | null;
+  examTri: number | null;
+  examName: string | null;
+  essayTotal: number | null;
+  essayTheme: string | null;
+}
+
+export interface YieldExamCorrelation {
+  id: number;
+  kind: 'exam' | 'essay';
+  title: string;
+  date: string;
+  weekdayShort: string;
+  scorePercent: number | null;
+  triScore: number | null;
+  essayTotal: number | null;
+  minPerQuestion: number | null;
+  prevDayHours: number;
+  prev2DayHours: number;
+  loadZone: YieldLoadZone;
+  loadZoneLabel: string;
+  effectiveSleepHours: number | null;
+  sleepSource: 'checkin' | 'inferred' | 'none';
+  sleepStatus: YieldSleepStatus;
+  hadLateNightBefore: boolean;
+  lateNightThenEarly: boolean;
+  readinessScore: number;
+  verdictTag: 'ideal' | 'overload' | 'sleep_deprived' | 'rest_boost' | 'neutral';
+  verdictLabel: string;
+  explanation: string;
+}
+
+export interface YieldZoneStat {
+  zone: YieldLoadZone;
+  label: string;
+  rangeHint: string;
+  examsCount: number;
+  essaysCount: number;
+  avgExamPercent: number | null;
+  avgTri: number | null;
+  avgEssayTotal: number | null;
+  avgMinPerQuestion: number | null;
+}
+
+export interface YieldSleepBucketStat {
+  status: Exclude<YieldSleepStatus, 'unknown'>;
+  label: string;
+  description: string;
+  daysCount: number;
+  examsCount: number;
+  essaysCount: number;
+  avgExamPercent: number | null;
+  avgTri: number | null;
+  avgEssayTotal: number | null;
+  avgStudyHours: number;
+  taskCompletionPct: number | null;
+  distractionErrorPct: number | null;
+}
+
+export interface YieldLateNightEpisode {
+  date: string;
+  prevDate: string;
+  weekdayPair: string;
+  latestEndClock: string;
+  nextStartClock: string | null;
+  overnightGapHours: number | null;
+  lateNightMin: number;
+  nextDayStudyHours: number;
+  nextDayExamName: string | null;
+  nextDayExamPercent: number | null;
+  nextDayEssayTotal: number | null;
+  nextDayTaskPct: number | null;
+}
+
+export interface YieldPanoramaCard {
+  id: string;
+  kind: 'warning' | 'positive' | 'insight';
+  badge: string;
+  title: string;
+  summary: string;
+  metricLeft?: string;
+  metricRight?: string;
+}
+
+export interface YieldPayload {
+  meta: {
+    todayIso: string;
+    range: string;
+    from: string;
+    to: string;
+    spanDays: number;
+  };
+  kpis: {
+    avgReadiness: number;
+    latestReadiness: number;
+    sleepImpactDeltaPct: number | null;
+    overloadImpactDeltaPct: number | null;
+    optimalZoneLabel: string | null;
+    optimalZoneAvgPct: number | null;
+    lateNightDaysCount: number;
+    lateNightThenEarlyCount: number;
+    avgSleepHours: number | null;
+    checkinsCount: number;
+    examsAnalyzed: number;
+    essaysAnalyzed: number;
+  };
+  panoramas: YieldPanoramaCard[];
+  byPrevDayZone: YieldZoneStat[];
+  sleepImpact: YieldSleepBucketStat[];
+  lateNightEpisodes: YieldLateNightEpisode[];
+  examCorrelations: YieldExamCorrelation[];
+  trajectory: YieldDayPoint[];
+  checkins: StudyCheckin[];
+  scheduleSummary?: YieldScheduleSummary;
+  settings?: { ignoreLeisureNightReading: boolean };
+}
+
+export interface YieldScheduleSummary {
+  hasSchedule: boolean;
+  plannedWeeklyHours: number;
+  heaviestWeekdayLabel: string | null;
+  heaviestWeekdayHours: number;
+  entriesCount: number;
+  doneCount: number;
+  partialCount: number;
+  missedCount: number;
+  adherencePct: number | null;
+  avgFeedbackFocus: number | null;
+  avgFeedbackFatigue: number | null;
+  overloadDaysCount: number;
+}
+
+export type MilestoneTier =
+  | 'bronze'
+  | 'ambar'
+  | 'cobalto'
+  | 'violeta'
+  | 'esmeralda'
+  | 'ouro'
+  | 'safira'
+  | 'rubi'
+  | 'diamante'
+  | 'solar';
+
+export interface MilestoneDefinition {
+  id: string;
+  order: number;
+  hoursThreshold: number;
+  secondsThreshold: number;
+  title: string;
+  badgeName: string;
+  description: string;
+  tier: MilestoneTier;
+  colorHex: string;
+  accentSoftRgba: string;
+  unlockTitle: string;
+  unlockDescription: string;
+  unlockKey: string;
+}
+
+export interface MilestoneStatus extends MilestoneDefinition {
+  unlocked: boolean;
+  equipped: boolean;
+  progressPct: number;
+  remainingSec: number;
+}
+
+export interface MilestoneSubjectContribution {
+  subjectId: number;
+  name: string;
+  color: string;
+  area: ExamArea | string;
+  seconds: number;
+  hours: number;
+  sharePct: number;
+}
+
+export interface MilestoneSummaryPayload {
+  totalStudySec: number;
+  totalStudyHours: number;
+  subjectsTrackedCount: number;
+  recentDailyAvgSec: number;
+  unlockedCount: number;
+  totalCount: number;
+  unlockedIds: string[];
+  newlyUnlockedIds: string[];
+  equippedMilestoneId: string | null;
+  highestUnlocked: MilestoneStatus | null;
+  equippedMilestone: MilestoneStatus | null;
+  nextMilestone: MilestoneStatus | null;
+  progressToNextPct: number;
+  remainingSecToNext: number;
+  estimatedDaysToNext: number | null;
+  milestones: MilestoneStatus[];
+  subjectContributions: MilestoneSubjectContribution[];
+}
+
+export type GamificationCategory =
+  | 'study'
+  | 'reading'
+  | 'essays'
+  | 'exams'
+  | 'memory'
+  | 'discipline';
+
+export type AchievementRarity = 'comum' | 'raro' | 'epico' | 'lendario';
+
+export interface GamificationPillar {
+  category: GamificationCategory;
+  label: string;
+  route: string;
+  xpEarned: number;
+  masteryScore: number; // 0..100
+  highlightMetric: string;
+}
+
+export interface GamificationAchievement {
+  id: string;
+  category: GamificationCategory;
+  categoryLabel: string;
+  title: string;
+  description: string;
+  rarity: AchievementRarity;
+  xpReward: number;
+  current: number;
+  target: number;
+  unitLabel: string;
+  progressPct: number;
+  unlocked: boolean;
+}
+
+export interface GamificationQuest {
+  id: string;
+  period: 'daily' | 'weekly';
+  category: GamificationCategory;
+  title: string;
+  description: string;
+  xpReward: number;
+  current: number;
+  target: number;
+  unitLabel: string;
+  progressPct: number;
+  completed: boolean;
+  route: string;
+}
+
+export interface GamificationSummary {
+  totalXp: number;
+  actionXp: number;
+  achievementXp: number;
+  questXp: number;
+  todayXp: number;
+  weekXp: number;
+  level: number;
+  rankTitle: string;
+  currentLevelXp: number;
+  nextLevelXp: number;
+  xpIntoLevel: number;
+  xpNeededForLevel: number;
+  levelProgressPct: number;
+  unlockedAchievementsCount: number;
+  totalAchievementsCount: number;
+  completedDailyQuestsCount: number;
+  totalDailyQuestsCount: number;
+  completedWeeklyQuestsCount: number;
+  totalWeeklyQuestsCount: number;
+  streakDays: number;
+  streakMultiplier: number;
+  streakTierLabel: string;
+  streakBonusXp: number;
+  readingStreakDays: number;
+  pillars: GamificationPillar[];
+  achievements: GamificationAchievement[];
+  quests: GamificationQuest[];
+}
+
+export type StreakMultiplierTierId = 'base' | 'spark' | 'steady' | 'flame' | 'sacred' | 'legend';
+
+export interface StreakMultiplierTier {
+  id: StreakMultiplierTierId;
+  minDays: number;
+  multiplier: number;
+  multiplierLabel: string;
+  label: string;
+  studiconEffectName: string;
+  studiconBoostLevel: 0 | 1 | 2 | 3 | 4 | 5;
+  colorHex: string;
+  description: string;
+}
+
+export interface StreakMultiplierTierStatus extends StreakMultiplierTier {
+  unlocked: boolean;
+  active: boolean;
+}
+
+export interface StudyStreakDayEntry {
+  date: string;
+  weekdayShort: string;
+  dayNumber: string;
+  studySec: number;
+  studyMinutes: number;
+  qualified: boolean;
+  isDayOff: boolean;
+  isToday: boolean;
+  progressPct: number;
+}
+
+export interface StudyStreakSummary {
+  currentStreak: number;
+  bestStreak: number;
+  minStreakMinutes: number;
+  todayStudySec: number;
+  todayStudyMinutes: number;
+  todayQualified: boolean;
+  todayIsDayOff: boolean;
+  remainingMinutesToday: number;
+  streakAtRisk: boolean;
+  currentTier: StreakMultiplierTier;
+  nextTier: StreakMultiplierTier | null;
+  daysToNextTier: number;
+  progressToNextTierPct: number;
+  tiers: StreakMultiplierTierStatus[];
+  recentDays: StudyStreakDayEntry[];
+  activeDaysLast14: number;
+}
+
+export type SyllabusMastery = 'nao_visto' | 'revisar' | 'em_andamento' | 'dominado';
+
+export interface SyllabusProgressRecord {
+  topic_key: string;
+  exam_board: ExamBoard;
+  seen: number;
+  mastery: SyllabusMastery;
+  starred: number | null;
+  notes: string | null;
+  updated_at: number;
+}
+
+export type PracticeSource = 'lista' | 'livro' | 'plataforma' | 'outro';
+
+export interface PracticeLog {
+  id: number;
+  date: string;
+  syllabus_key: string | null;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  topic_title?: string | null;
+  area: string | null;
+  board: ExamBoard | string | null;
+  source: PracticeSource;
+  source_label: string | null;
+  total: number;
+  correct: number;
+  blank: number;
+  time_sec: number | null;
+  perceived_difficulty: number | null;
+  note: string | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PracticeSummary {
+  totalQuestions: number;
+  totalCorrect: number;
+  totalBlank: number;
+  accuracyPct: number | null;
+  totalTimeSec: number;
+  entriesCount: number;
+  bySource: Array<{ source: PracticeSource; entries: number; total: number; correct: number; accuracyPct: number | null }>;
+  dailySeries: Array<{ date: string; total: number; correct: number; accuracyPct: number | null }>;
+}
+
+export type MasteryMode = 'automatico' | 'manual';
+export type MasteryStatus = 'nao_visto' | 'iniciado' | 'em_progresso' | 'dominado' | 'esfriando';
+export type MasteryConfidence = 'insuficiente' | 'baixa' | 'media' | 'alta';
+
+export interface TopicMasteryNextStep {
+  action: 'review_errors' | 'practice_questions' | 'study_timer' | 'maintain';
+  label: string;
+  reason: string;
+}
+
+export interface TopicMasteryResult {
+  topicKey: string;
+  mode: MasteryMode;
+  status: MasteryStatus;
+  score: number;
+  bayesianAccuracyPct: number | null;
+  rawAccuracyPct: number | null;
+  confidence: MasteryConfidence;
+  retrievability: number;
+  isCooling: boolean;
+  daysSinceLastPractice: number | null;
+  lastActivityDate: string | null;
+  totalQuestions: number;
+  totalCorrect: number;
+  totalStudySec: number;
+  unresolvedErrors: number;
+  resolvedErrors: number;
+  manualMastery: SyllabusMastery;
+  reasons: string[];
+  suggestedNextStep: TopicMasteryNextStep;
+}
+
+export interface SyllabusMasteryPayload {
+  masteryMode: MasteryMode;
+  todayIso: string;
+  topics: TopicMasteryResult[];
+  coolingTopics: Array<
+    TopicMasteryResult & {
+      title: string;
+      board: ExamBoard;
+      discipline: string;
+      macroTopic: string;
+      percent: number;
+      incidenceLabel: string;
+    }
+  >;
+}
+
+export interface TopicDetailPayload {
+  topic: {
+    key: string;
+    board: ExamBoard;
+    area: ExamArea | 'RED';
+    discipline: string;
+    disciplineId: string;
+    macroTopic: string;
+    macroPercent?: number;
+    title: string;
+    percent: number | null;
+    incidenceLabel: string;
+    description: string;
+    recommendedOrder: number;
+    defaultStarred: boolean;
+    priorityTag?: string;
+    questionHint?: string;
+  };
+  progress: SyllabusProgressRecord | null;
+  mastery: TopicMasteryResult;
+  practiceSummary: PracticeSummary;
+  practiceLogs: PracticeLog[];
+  studySessions: StudySession[];
+  errors: ErrorNote[];
+  upcomingReviews: Array<{
+    kind: 'error' | 'flashcard';
+    id: number;
+    label: string;
+    dueDate: string;
+    intervalDays: number;
+  }>;
+  flashcards: Flashcard[];
+  suggestedNextStep: TopicMasteryNextStep;
+}
+
+export type SrsRating = 1 | 2 | 3 | 4;
+
+export interface FlashcardDeck {
+  id: number;
+  title: string;
+  description: string | null;
+  area: string | null;
+  board: string | null;
+  syllabus_key: string | null;
+  topic_title?: string | null;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  color: string;
+  total_cards: number;
+  due_cards: number;
+  new_cards: number;
+  mastered_cards: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Flashcard {
+  id: number;
+  deck_id: number;
+  deck_title?: string | null;
+  deck_color?: string | null;
+  front: string;
+  back: string;
+  syllabus_key: string | null;
+  topic_title?: string | null;
+  source_error_id: number | null;
+  source_highlight_id: number | null;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  lapses: number;
+  next_review_date: string | null;
+  last_reviewed_at: number | null;
+  suspended: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface UnifiedReviewItem {
+  kind: 'flashcard' | 'error' | 'repertoire';
+  id: number;
+  title: string;
+  prompt: string;
+  answer: string;
+  secondaryNote?: string | null;
+  badge: string;
+  color: string;
+  deckId?: number | null;
+  deckTitle?: string | null;
+  area?: string | null;
+  board?: string | null;
+  syllabusKey?: string | null;
+  dueDate: string | null;
+  overdueDays: number;
+  easeFactor: number;
+  intervalDays: number;
+  repetitions: number;
+  lapses: number;
+  previews: Record<SrsRating, { intervalDays: number; nextReviewDate: string; label: string }>;
+}
+
+export interface ReviewsQueuePayload {
+  todayIso: string;
+  summary: {
+    totalDue: number;
+    flashcardsDue: number;
+    errorsDue: number;
+    repertoiresDue: number;
+    upcomingCount: number;
+    reviewedTodayCount: number;
+    retentionPct7d: number | null;
+    totalFlashcards: number;
+    masteredFlashcards: number;
+  };
+  items: UnifiedReviewItem[];
+  upcoming: Array<{
+    kind: 'flashcard' | 'error' | 'repertoire';
+    id: number;
+    title: string;
+    badge: string;
+    dueDate: string;
+    intervalDays: number;
+    repetitions: number;
+  }>;
+}
+
+export interface ReviewsStatsPayload {
+  todayIso: string;
+  reviewedToday: number;
+  retentionPct7d: number | null;
+  retentionPct30d: number | null;
+  totalReviews7d: number;
+  totalReviews30d: number;
+  maturity: {
+    newCards: number;
+    learning: number;
+    mature: number;
+    suspended: number;
+  };
+  dailySeries: Array<{
+    date: string;
+    label: string;
+    total: number;
+    flashcards: number;
+    repertoires: number;
+    passed: number;
+  }>;
+}
+
+export interface PendingExamErrorItem {
+  exam_id: number;
+  exam_name: string;
+  exam_date: string;
+  exam_board: ExamBoard;
+  session_kind: string;
+  area: ExamArea;
+  question_number: number;
+  item_label?: string;
+  choice?: string;
+}
+
+export interface DashboardGreetingContext {
+  todayStudyMinutes: number;
+  streakAtRisk: boolean;
+  remainingMinutesToday: number;
+  nextTierLabel: string | null;
+  daysToNextTier: number;
+  essaysAvgFormatted: string | null;
+  essaysGradedCount: number;
+  weakestCompetency: { code: string; avg: number } | null;
+  strongestCompetency: { code: string; avg: number } | null;
+  examsAvgPct: number | null;
+  lastExam: { correct: number; total: number } | null;
+  peakHour: number | null;
+}
+
+export interface SearchResult {
+  subjects: Array<{ id: number; name: string; color: string; area: string; snippet?: string | null }>;
+  essays: Array<{
+    id: number;
+    theme: string;
+    essay_title?: string | null;
+    exam_board?: string | null;
+    max_score?: number | null;
+    total: number | null;
+    done_date: string;
+    status?: string;
+    grader_name?: string | null;
+    snippet?: string | null;
+  }>;
+  exams: Array<{
+    id: number;
+    session_id?: number;
+    name: string;
+    date: string;
+    status?: string;
+    exam_board?: string | null;
+    shift_kind?: string | null;
+    exam_edition?: string | null;
+    enem_year: number | null;
+    enem_day: number | null;
+    snippet?: string | null;
+  }>;
+  exam_sessions: Array<{ id: number; name: string; color: string; kind: string; snippet?: string | null }>;
+  tasks: Array<{
+    id: number;
+    subject_id?: number;
+    title: string;
+    date: string;
+    start_time?: string | null;
+    done: number;
+    subject_name?: string | null;
+    subject_color?: string | null;
+    snippet?: string | null;
+  }>;
+  events: Array<{
+    id: number;
+    title: string;
+    start_date: string;
+    end_date?: string;
+    start_time?: string | null;
+    category: string;
+    color: string;
+    snippet?: string | null;
+  }>;
+  ddays: Array<{ id: number; title: string; date: string; color: string; pinned: number }>;
+  goals: Array<{
+    id: number;
+    title: string;
+    kind: string;
+    target_value: number;
+    current_value: number;
+    unit: string;
+    active: number;
+  }>;
+  graders: Array<{ id: number; name: string; type: string; color: string; notes?: string | null; snippet?: string | null }>;
+  books: Array<{
+    id: number;
+    title: string;
+    subtitle?: string | null;
+    author: string | null;
+    subject_id?: number;
+    status?: string;
+    current_page?: number;
+    total_pages?: number;
+    snippet?: string | null;
+  }>;
+  highlights: Array<{
+    id: number;
+    book_id: number;
+    page: number | null;
+    chapter?: string | null;
+    quote: string;
+    book_title?: string;
+    snippet?: string | null;
+  }>;
+  repertoires: Array<{
+    id: number;
+    title: string;
+    author_source?: string | null;
+    category: string;
+    axis_id: number;
+    axis_name?: string;
+    snippet?: string | null;
+  }>;
+  axes: Array<{
+    id: number;
+    name: string;
+    color: string;
+    matched_topic?: string | null;
+    snippet?: string | null;
+  }>;
+  errors: Array<{
+    id: number;
+    topic: string;
+    area: string;
+    origin: string;
+    board?: string | null;
+    snippet?: string | null;
+  }>;
+  library: Array<{ id: number; title: string; kind: string; url_or_path?: string | null; snippet?: string | null }>;
+  checkins: Array<{
+    date: string;
+    sleep_hours?: number | null;
+    energy_level?: number | null;
+    notes?: string | null;
+    snippet?: string | null;
+  }>;
+  study_sessions: Array<{
+    id: number;
+    subject_id: number;
+    subject_name?: string | null;
+    subject_color?: string | null;
+    study_day: string;
+    duration_sec: number;
+    note: string;
+  }>;
+  day_offs: Array<{ date: string; note: string | null }>;
+}
+
+export type WeekdayShortKey = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
+
+export type PlanBlockKind = 'topic' | 'review' | 'practice' | 'essay' | 'exam';
+export type PlanBlockStatus = 'pending' | 'done' | 'skipped';
+
+export interface StudyPlanConfig {
+  id: number;
+  board: ExamBoard;
+  target_course: string;
+  target_score: number;
+  weekly_hours_target: number;
+  weight_lc: number;
+  weight_ch: number;
+  weight_cn: number;
+  weight_mt: number;
+  weight_red: number;
+  available_days: WeekdayShortKey[];
+  updated_at: number;
+}
+
+export interface StudyPlanBlock {
+  id: number;
+  plan_date: string;
+  week_start: string;
+  kind: PlanBlockKind;
+  title: string;
+  area: string | null;
+  board: string | null;
+  syllabus_key: string | null;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  topic_title?: string | null;
+  duration_min: number;
+  priority_score: number;
+  reason: string | null;
+  status: PlanBlockStatus;
+  completed_at: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TopicPriorityItem {
+  topicKey: string;
+  title: string;
+  board: ExamBoard;
+  area: string;
+  discipline: string;
+  macroTopic: string;
+  percent: number;
+  incidenceLabel: string;
+  masteryScore: number;
+  masteryStatus: MasteryStatus;
+  isCooling: boolean;
+  unresolvedErrors: number;
+  priorityScore: number;
+  reason: string;
+}
+
+export interface CutScoreDataPoint {
+  date: string;
+  label: string;
+  score: number;
+}
+
+export interface CutScoreProjection {
+  status: 'insufficient_data' | 'on_track' | 'close' | 'at_risk';
+  board: ExamBoard;
+  targetScore: number;
+  currentScore: number | null;
+  projectedScore: number | null;
+  margin: number | null;
+  weeklyRate: number | null;
+  gapToTarget: number | null;
+  pointsCount: number;
+  minRequiredPoints: number;
+  targetExamDate: string | null;
+  message: string;
+  series: CutScoreDataPoint[];
+}
+
+export interface PlannerOverviewPayload {
+  todayIso: string;
+  weekStart: string;
+  weekEnd: string;
+  config: StudyPlanConfig;
+  blocks: StudyPlanBlock[];
+  topPriorities: TopicPriorityItem[];
+  projection: CutScoreProjection;
+  nearestDday: { id: number; title: string; date: string; daysRemaining: number; color: string } | null;
+  dueReviewsCount: number;
+  weekCompliance: {
+    totalBlocks: number;
+    doneBlocks: number;
+    pendingBlocks: number;
+    plannedMinutes: number;
+    completedMinutes: number;
+    compliancePct: number;
+  };
+}
+
+export interface ExamPaceSegment {
+  label: string;
+  atSec: number;
+  deltaSec: number;
+  estimatedQuestions: number;
+  secPerQuestion: number | null;
+  targetSecPerQuestion: number;
+  status: 'rapido' | 'ideal' | 'lento';
+}
+
+export interface ExamFatiguePoint {
+  examId: number;
+  name: string;
+  date: string;
+  board: ExamBoard;
+  durationSec: number;
+  firstHalfPct: number | null;
+  secondHalfPct: number | null;
+  dropPct: number | null;
+  paceSlowdownPct: number | null;
+  perceivedFatigue: number | null;
+  carelessCount: number;
+}
+
+export interface ExamCalibrationPoint {
+  examId: number;
+  name: string;
+  date: string;
+  board: ExamBoard;
+  predictedPercent: number | null;
+  actualPercent: number | null;
+  percentError: number | null;
+  predictedScore: number | null;
+  actualScore: number | null;
+  scoreError: number | null;
+}
+
+export interface ExamDiagnosticsPayload {
+  status: 'ok' | 'insufficient_data';
+  doneExamsCount: number;
+  fatigue: {
+    avgDropPct: number | null;
+    fatigueDetected: boolean;
+    lateErrorRateHint: string | null;
+    items: ExamFatiguePoint[];
+  };
+  pace: {
+    examsWithSplitsCount: number;
+    avgSecPerQuestion: number | null;
+    bottleneckArea: string | null;
+    latestSplits: Array<{
+      examId: number;
+      name: string;
+      date: string;
+      board: ExamBoard;
+      totalDurationSec: number;
+      segments: ExamPaceSegment[];
+    }>;
+  };
+  calibration: {
+    count: number;
+    maePercent: number | null;
+    biasPercent: number | null;
+    biasLabel: 'otimista' | 'pessimista' | 'calibrado' | 'sem_dados';
+    maeScore: number | null;
+    points: ExamCalibrationPoint[];
+  };
+}
+
+export type BuiltinWeeklyBlockType =
+  | 'study'
+  | 'exam'
+  | 'exam_correction'
+  | 'essay'
+  | 'review'
+  | 'reading'
+  | 'other';
+
+export type WeeklyBlockType = BuiltinWeeklyBlockType | (string & {});
+
+export interface WeeklyCustomBlockType {
+  key: string;
+  label: string;
+  shortLabel: string;
+  defaultColor: string;
+  description?: string;
+}
+
+export interface WeeklyTimeSlotRow {
+  id: string;
+  start_time: string; // HH:MM
+  end_time: string; // HH:MM
+}
+
+export type WeeklyEntryStatus = 'pending' | 'done' | 'partial' | 'missed';
+
+export type WeeklyBlockPriority = 'low' | 'normal' | 'high';
+
+export interface WeeklyScheduleTemplate {
+  id: number;
+  title: string;
+  block_type: WeeklyBlockType;
+  day_of_week: number; // 1=Seg .. 7=Dom
+  start_time: string; // HH:MM
+  end_time: string; // HH:MM
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  syllabus_key: string | null;
+  color: string;
+  notes: string | null;
+  priority: WeeklyBlockPriority;
+  active: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WeeklyScheduleEntry {
+  id: number;
+  week_start: string; // YYYY-MM-DD (Monday)
+  entry_date: string; // YYYY-MM-DD
+  template_id: number | null;
+  day_of_week: number; // 1=Seg .. 7=Dom
+  start_time: string; // HH:MM
+  end_time: string; // HH:MM
+  title: string;
+  block_type: WeeklyBlockType;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  syllabus_key: string | null;
+  color: string;
+  notes: string | null;
+  priority: WeeklyBlockPriority;
+  status: WeeklyEntryStatus;
+  rescheduled_from_id: number | null;
+  rescheduled_from_day: number | null;
+  rescheduled_to_entry_id: number | null;
+  feedback_focus: number | null;
+  feedback_fatigue: number | null;
+  feedback_note: string | null;
+  actual_minutes: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WeeklyScheduleDaySummary {
+  dayOfWeek: number;
+  date: string;
+  label: string;
+  shortLabel: string;
+  plannedMinutes: number;
+  completedMinutes: number;
+  missedMinutes: number;
+  blocksCount: number;
+  doneCount: number;
+  missedCount: number;
+}
+
+export interface WeeklyScheduleBreakdownItem {
+  key: string;
+  label: string;
+  color: string;
+  plannedMinutes: number;
+  completedMinutes: number;
+  blocksCount: number;
+}
+
+export interface WeeklyScheduleSummary {
+  totalPlannedMinutes: number;
+  totalCompletedMinutes: number;
+  totalMissedMinutes: number;
+  totalPendingMinutes: number;
+  totalBlocks: number;
+  doneBlocks: number;
+  partialBlocks: number;
+  missedBlocks: number;
+  pendingBlocks: number;
+  rescheduledBlocks: number;
+  adherencePct: number | null;
+  avgDailyMinutes: number;
+  heaviestDay: WeeklyScheduleDaySummary | null;
+  lightestActiveDay: WeeklyScheduleDaySummary | null;
+  days: WeeklyScheduleDaySummary[];
+  byBlockType: WeeklyScheduleBreakdownItem[];
+  bySubject: WeeklyScheduleBreakdownItem[];
+}
+
+export interface WeeklySchedulePayload {
+  weekStart: string;
+  weekEnd: string;
+  todayIso: string;
+  isCurrentWeek: boolean;
+  templates: WeeklyScheduleTemplate[];
+  entries: WeeklyScheduleEntry[];
+  summary: WeeklyScheduleSummary;
+  templateSummary: WeeklyScheduleSummary;
+  timeSlots: WeeklyTimeSlotRow[];
+  customBlockTypes: WeeklyCustomBlockType[];
+}
+
+export interface ExamTimerConfig {
+  enemDay1Min: number;
+  enemDay2Min: number;
+  enemCustomMin: number;
+  unirvMin: number;
+  ufgMatutinoMin: number;
+  ufgVespertinoMin: number;
+  ufgCompletoMin: number;
+  customSessionMinutes: Record<string, number>;
+}
