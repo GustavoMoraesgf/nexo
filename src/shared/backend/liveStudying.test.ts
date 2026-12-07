@@ -18,19 +18,14 @@ test('Live studying tracks real-time active & paused users, elapsed seconds, set
     const unauthRes = await backend.dispatch('GET', '/auth/live-studying');
     assert.equal(unauthRes.status, 401);
 
-    // 2. Bootstrap admin Gustavo
-    const profiles = (
-      await backend.dispatch('GET', '/auth/profiles')
-    ).data as { profiles: Array<{ id: number; role: string }> };
-    const gustavo = profiles.profiles.find((p) => p.role === 'admin')!;
-    assert.ok(gustavo);
-
+    // 2. Bootstrap admin Gustavo directly (no profile enumeration on /auth/profiles)
     const boot = await backend.dispatch('POST', '/auth/bootstrap-admin', {
-      profileId: gustavo.id,
       password: 'GustavoPass!2026',
       rememberDevice: true,
     });
     assert.equal(boot.status, 201);
+    const gustavo = (boot.data as { user: { id: number; role: string } }).user;
+    assert.equal(gustavo.role, 'admin');
 
     // Verify showTimerStudicon defaults to true and persists false/true
     const initialSettings = (await backend.dispatch('GET', '/settings')).data as {

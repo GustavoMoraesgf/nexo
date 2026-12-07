@@ -26,19 +26,14 @@ test('Users ranking aggregates weekly, monthly, 30d, yearly, all-time, and offse
     const unauthRanking = await backend.dispatch('GET', '/auth/ranking?period=month');
     assert.equal(unauthRanking.status, 401);
 
-    // 2. Bootstrap admin Gustavo
-    const profiles = (
-      await backend.dispatch('GET', '/auth/profiles')
-    ).data as { profiles: Array<{ id: number; role: string }> };
-    const gustavo = profiles.profiles.find((p) => p.role === 'admin')!;
-    assert.ok(gustavo);
-
+    // 2. Bootstrap admin Gustavo directly (no profile enumeration on /auth/profiles)
     const boot = await backend.dispatch('POST', '/auth/bootstrap-admin', {
-      profileId: gustavo.id,
       password: 'GustavoPass!2026',
       rememberDevice: true,
     });
     assert.equal(boot.status, 201);
+    const gustavo = (boot.data as { user: { id: number; role: string } }).user;
+    assert.equal(gustavo.role, 'admin');
 
     const todayIso = computeStudyDay(Date.now(), 5);
     const todayDt = parseDateISO(todayIso);

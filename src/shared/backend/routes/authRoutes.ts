@@ -8,7 +8,6 @@ import {
   readWorkspaceSummaryStats,
   toAuthenticatedUser,
   toSessionInfo,
-  toUserProfilePublic,
   type AuthCryptoAdapter,
   type AuthSessionRow,
   type AuthUserRow,
@@ -17,7 +16,14 @@ import {
 import { buildUsersRankingPayload } from '../ranking.ts';
 import { buildLiveStudyingPayload } from '../liveStudying.ts';
 import type { AppRequest, AppResponse, AppRouterLike, DbLike } from '../types.ts';
-import type { AdminUserRecord, UserRole } from '../../types.ts';
+import type {
+  AdminFeedbacksPayload,
+  AdminUserRecord,
+  FeedbackCategory,
+  FeedbackStatus,
+  UserFeedbackRecord,
+  UserRole,
+} from '../../types.ts';
 
 export interface AuthRouteRuntime {
   authDb: DbLike;
@@ -84,22 +90,23 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     return resolved;
   };
 
-  // Public profile selector + current session snapshot
+  // Public auth status snapshot (never exposes registered profiles or usernames)
   router.get('/auth/profiles', (req, res) => {
     const hasAdminEnv = Boolean(getValidatedAdminPasscode(runtime));
-    const rows = authDb
-      .prepare(
-        `SELECT * FROM users
-         WHERE deleted_at IS NULL
-         ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC`
-      )
-      .all() as AuthUserRow[];
+    const needsAdminSetup =
+      !hasAdminEnv &&
+      Boolean(
+        authDb
+          .prepare("SELECT 1 FROM users WHERE role = 'admin' AND password_hash IS NULL AND deleted_at IS NULL LIMIT 1")
+          .get()
+      );
 
     const meta = runtime.getClientMeta(req);
     const resolved = runtime.getCurrentAuth(req);
 
     res.json({
-      profiles: rows.map((r) => toUserProfilePublic(r, hasAdminEnv)),
+      profiles: [],
+      needsAdminSetup,
       session: {
         authenticated: Boolean(resolved),
         user: resolved ? toAuthenticatedUser(resolved.user, hasAdminEnv) : null,
@@ -208,11 +215,11 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     });
   });
 
-  // Login to a profile
+  // Login to a profile (standard username + password login, no public profile list)
   router.post('/auth/login', async (req, res) => {
     const schema = z.object({
       profileId: z.number().int().positive().optional(),
-      username: z.string().trim().min(2).max(40).optional(),
+      username: z.string().trim().min(2, 'Informe o usuário').max(40).optional(),
       password: z.string().min(1, 'Informe a senha').max(128),
       rememberDevice: z.boolean().default(true),
     });
@@ -225,18 +232,24 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     const { profileId, username, password, rememberDevice } = parsed.data;
+    const normalizedLogin = username ? normalizeUsername(username.replace(/^@+/, '')) : '';
+    if (!profileId && normalizedLogin.length < 2) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: 'Informe um nome de usuário válido.' },
+      });
+      return;
+    }
+
     const user = (
       profileId
         ? authDb.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(profileId)
-        : username
-          ? authDb
-              .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND deleted_at IS NULL')
-              .get(normalizeUsername(username))
-          : undefined
+        : authDb
+            .prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?) AND deleted_at IS NULL')
+            .get(normalizedLogin)
     ) as AuthUserRow | undefined;
 
     if (!user) {
-      res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Perfil ou senha inválidos.' } });
+      res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Usuário ou senha inválidos.' } });
       return;
     }
 
@@ -259,7 +272,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     if (!ok) {
-      res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Senha incorreta.' } });
+      res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Usuário ou senha inválidos.' } });
       return;
     }
 
@@ -902,5 +915,239 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       await runtime.onSessionCleared(req, res);
     }
     res.json({ ok: true, revokedCurrent });
+  });
+
+  // ==================== USER FEEDBACK SUBMISSION + ADMIN-ONLY INBOX ====================
+
+  const mapFeedbackRow = (row: {
+    id: number;
+    user_id: number;
+    username: string;
+    display_name: string;
+    avatar_color: string;
+    user_role: UserRole;
+    category: string;
+    title: string;
+    message: string;
+    page_context: string | null;
+    rating: number | null;
+    status: string;
+    admin_reply: string | null;
+    created_at: number;
+    updated_at: number;
+  }): UserFeedbackRecord => ({
+    id: Number(row.id),
+    user_id: Number(row.user_id),
+    username: row.username,
+    display_name: row.display_name,
+    avatar_color: row.avatar_color,
+    user_role: row.user_role,
+    category: (row.category || 'melhoria') as FeedbackCategory,
+    title: row.title,
+    message: row.message,
+    page_context: row.page_context ?? null,
+    rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : null,
+    status: (row.status || 'novo') as FeedbackStatus,
+    admin_reply: row.admin_reply ?? null,
+    created_at: Number(row.created_at),
+    updated_at: Number(row.updated_at),
+  });
+
+  // Any signed-in user can submit feedback to the administrator
+  router.post('/auth/feedbacks', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      category: z.enum(['melhoria', 'novo_recurso', 'bug', 'outro']).default('melhoria'),
+      title: z
+        .string()
+        .trim()
+        .min(3, 'Informe um título (mín. 3 caracteres)')
+        .max(120, 'Título muito longo (máx. 120 caracteres)'),
+      message: z
+        .string()
+        .trim()
+        .min(5, 'Descreva seu feedback (mín. 5 caracteres)')
+        .max(2000, 'Mensagem muito longa (máx. 2000 caracteres)'),
+      pageContext: z.string().trim().max(80).nullable().optional(),
+      rating: z.number().int().min(1).max(5).nullable().optional(),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const d = parsed.data;
+    const now = Date.now();
+    const info = authDb
+      .prepare(
+        `INSERT INTO user_feedbacks
+          (user_id, category, title, message, page_context, rating, status, admin_reply, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'novo', NULL, ?, ?)`
+      )
+      .run(
+        resolved.user.id,
+        d.category,
+        d.title,
+        d.message,
+        d.pageContext ? d.pageContext : null,
+        d.rating ?? null,
+        now,
+        now
+      );
+
+    const inserted = authDb
+      .prepare(
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+         FROM user_feedbacks f
+         JOIN users u ON u.id = f.user_id
+         WHERE f.id = ?`
+      )
+      .get(Number(info.lastInsertRowid)) as Parameters<typeof mapFeedbackRow>[0] | undefined;
+
+    res.status(201).json({
+      feedback: inserted ? mapFeedbackRow(inserted) : null,
+    });
+  });
+
+  // Each user can ONLY view their own sent feedbacks (never other users' feedbacks)
+  router.get('/auth/feedbacks/mine', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const rows = authDb
+      .prepare(
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+         FROM user_feedbacks f
+         JOIN users u ON u.id = f.user_id
+         WHERE f.user_id = ?
+         ORDER BY f.created_at DESC, f.id DESC`
+      )
+      .all(resolved.user.id) as Array<Parameters<typeof mapFeedbackRow>[0]>;
+
+    res.json({
+      feedbacks: rows.map(mapFeedbackRow),
+    });
+  });
+
+  // Strictly ADMIN-ONLY: read all feedbacks sent across the platform
+  router.get('/admin/feedbacks', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const rows = authDb
+      .prepare(
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+         FROM user_feedbacks f
+         JOIN users u ON u.id = f.user_id
+         WHERE u.deleted_at IS NULL
+         ORDER BY
+           CASE
+             WHEN f.status = 'novo' THEN 0
+             WHEN f.status = 'em_analise' THEN 1
+             WHEN f.status = 'planejado' THEN 2
+             WHEN f.status = 'implementado' THEN 3
+             ELSE 4
+           END,
+           f.created_at DESC,
+           f.id DESC`
+      )
+      .all() as Array<Parameters<typeof mapFeedbackRow>[0]>;
+
+    const feedbacks = rows.map(mapFeedbackRow);
+    const payload: AdminFeedbacksPayload = {
+      feedbacks,
+      summary: {
+        total: feedbacks.length,
+        newCount: feedbacks.filter((f) => f.status === 'novo').length,
+        inAnalysisCount: feedbacks.filter((f) => f.status === 'em_analise').length,
+        plannedCount: feedbacks.filter((f) => f.status === 'planejado').length,
+        implementedCount: feedbacks.filter((f) => f.status === 'implementado').length,
+        archivedCount: feedbacks.filter((f) => f.status === 'arquivado').length,
+      },
+    };
+    res.json(payload);
+  });
+
+  // Strictly ADMIN-ONLY: update feedback triage status and/or reply
+  router.patch('/admin/feedbacks/:id', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const feedbackId = Number(req.params.id);
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const existing = authDb
+      .prepare('SELECT id, status, admin_reply FROM user_feedbacks WHERE id = ?')
+      .get(feedbackId) as { id: number; status: string; admin_reply: string | null } | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Feedback não encontrado.' } });
+      return;
+    }
+
+    const schema = z.object({
+      status: z.enum(['novo', 'em_analise', 'planejado', 'implementado', 'arquivado']).optional(),
+      adminReply: z.string().trim().max(1500).nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const nextStatus = parsed.data.status ?? existing.status;
+    const nextReply =
+      parsed.data.adminReply !== undefined
+        ? parsed.data.adminReply && parsed.data.adminReply.length > 0
+          ? parsed.data.adminReply
+          : null
+        : existing.admin_reply;
+    const now = Date.now();
+
+    authDb
+      .prepare('UPDATE user_feedbacks SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?')
+      .run(nextStatus, nextReply, now, feedbackId);
+
+    const updated = authDb
+      .prepare(
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+         FROM user_feedbacks f
+         JOIN users u ON u.id = f.user_id
+         WHERE f.id = ?`
+      )
+      .get(feedbackId) as Parameters<typeof mapFeedbackRow>[0] | undefined;
+
+    res.json({ feedback: updated ? mapFeedbackRow(updated) : null });
+  });
+
+  // Strictly ADMIN-ONLY: delete a feedback item
+  router.delete('/admin/feedbacks/:id', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const feedbackId = Number(req.params.id);
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const info = authDb.prepare('DELETE FROM user_feedbacks WHERE id = ?').run(feedbackId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Feedback não encontrado.' } });
+      return;
+    }
+
+    res.json({ ok: true });
   });
 }

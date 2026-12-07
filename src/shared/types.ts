@@ -1921,6 +1921,7 @@ export interface AuthMePayload {
 
 export interface AuthProfilesPayload {
   profiles: UserProfilePublic[];
+  needsAdminSetup?: boolean;
   session: AuthMePayload;
 }
 
@@ -2140,6 +2141,39 @@ export interface LiveStudyingPayload {
   total_count: number;
   generated_at: number;
   items: LiveStudyingEntry[];
+}
+
+export type FeedbackCategory = 'melhoria' | 'novo_recurso' | 'bug' | 'outro';
+export type FeedbackStatus = 'novo' | 'em_analise' | 'planejado' | 'implementado' | 'arquivado';
+
+export interface UserFeedbackRecord {
+  id: number;
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  user_role: UserRole;
+  category: FeedbackCategory;
+  title: string;
+  message: string;
+  page_context: string | null;
+  rating: number | null;
+  status: FeedbackStatus;
+  admin_reply: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AdminFeedbacksPayload {
+  feedbacks: UserFeedbackRecord[];
+  summary: {
+    total: number;
+    newCount: number;
+    inAnalysisCount: number;
+    plannedCount: number;
+    implementedCount: number;
+    archivedCount: number;
+  };
 }
 
 

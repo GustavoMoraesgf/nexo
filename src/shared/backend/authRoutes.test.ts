@@ -27,24 +27,24 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     const unauthSettings = await backend.dispatch('GET', '/settings');
     assert.equal(unauthSettings.status, 401);
 
-    // 2. Public profile list starts with Gustavo needing one-time setup
+    // 2. Public profile status NEVER exposes registered profiles, only needsAdminSetup flag
     const profilesRes = await backend.dispatch('GET', '/auth/profiles');
     assert.equal(profilesRes.status, 200);
     const profilesPayload = profilesRes.data as {
       profiles: Array<{ id: number; username: string; display_name: string; role: string; needs_setup: boolean }>;
+      needsAdminSetup?: boolean;
       session: { authenticated: boolean };
     };
     assert.equal(profilesPayload.session.authenticated, false);
-    const gustavo = profilesPayload.profiles.find((p) => p.role === 'admin');
-    assert.ok(gustavo);
-    assert.equal(gustavo.display_name, 'Gustavo');
-    assert.equal(gustavo.needs_setup, true);
+    assert.equal(profilesPayload.profiles.length, 0);
+    assert.equal(profilesPayload.needsAdminSetup, true);
+    assert.equal(JSON.stringify(profilesPayload).includes('Gustavo'), false);
 
-    // 3. Bootstrap admin password (one-time)
+    // 3. Bootstrap admin password (one-time, without exposing profileId)
     const bootstrapRes = await backend.dispatch(
       'POST',
       '/auth/bootstrap-admin',
-      { profileId: gustavo.id, password: 'AdminPass!2026', rememberDevice: true },
+      { password: 'AdminPass!2026', rememberDevice: true },
       {
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36',
         'x-forwarded-for': '198.51.100.10',
@@ -53,15 +53,24 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.equal(bootstrapRes.status, 201);
     const bootData = bootstrapRes.data as {
       authenticated: boolean;
-      user: { id: number; role: string; db_key: string };
+      user: { id: number; username: string; role: string; db_key: string };
       currentSession: { ip_address: string; device_label: string; remember_device: number };
     };
+    const gustavo = bootData.user;
     assert.equal(bootData.authenticated, true);
-    assert.equal(bootData.user.role, 'admin');
-    assert.equal(bootData.user.db_key, 'main');
+    assert.equal(gustavo.role, 'admin');
+    assert.equal(gustavo.db_key, 'main');
     assert.equal(bootData.currentSession.ip_address, '198.51.100.10');
     assert.equal(bootData.currentSession.device_label, 'Chrome · Windows');
     assert.equal(bootData.currentSession.remember_device, 1);
+
+    // After setup, needsAdminSetup becomes false
+    const profilesAfterBoot = (await backend.dispatch('GET', '/auth/profiles')).data as {
+      profiles: unknown[];
+      needsAdminSetup?: boolean;
+    };
+    assert.equal(profilesAfterBoot.profiles.length, 0);
+    assert.equal(profilesAfterBoot.needsAdminSetup, false);
 
     // Second bootstrap attempt must fail with 409
     const secondBoot = await backend.dispatch('POST', '/auth/bootstrap-admin', {
@@ -136,14 +145,62 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     });
     assert.equal(mTaskRes.status, 201);
 
-    // Normal user must get 403 on all /admin/* endpoints
+    // Normal user must get 403 on all /admin/* endpoints (including feedbacks)
     assert.equal((await backend.dispatch('GET', '/admin/users')).status, 403);
     assert.equal((await backend.dispatch('GET', `/admin/users/${mariaData.user.id}/secret`)).status, 403);
+    assert.equal((await backend.dispatch('GET', '/admin/feedbacks')).status, 403);
 
-    // 7. Log back in as Gustavo (admin)
+    // Maria submits a feedback
+    const mariaFbRes = await backend.dispatch('POST', '/auth/feedbacks', {
+      category: 'novo_recurso',
+      title: 'Modo escuro no cronograma impresso',
+      message: 'Seria ótimo poder escolher tema claro ou escuro antes de gerar o PDF.',
+      pageContext: 'Cronograma Semanal',
+      rating: 5,
+    });
+    assert.equal(mariaFbRes.status, 201);
+    const mariaFbId = (mariaFbRes.data as { feedback: { id: number } }).feedback.id;
+
+    // Non-admin still cannot update or delete feedback via admin routes
+    assert.equal(
+      (await backend.dispatch('PATCH', `/admin/feedbacks/${mariaFbId}`, { status: 'planejado' })).status,
+      403
+    );
+    assert.equal((await backend.dispatch('DELETE', `/admin/feedbacks/${mariaFbId}`)).status, 403);
+
+    // Second regular user Joao registers, submits his own feedback, and CANNOT see Maria's feedback
+    const joaoReg = await backend.dispatch('POST', '/auth/register', {
+      displayName: 'João Pedro',
+      username: 'joao.pedro',
+      password: 'JoaoPassword!22',
+      rememberDevice: false,
+    });
+    assert.equal(joaoReg.status, 201);
+    const joaoFbRes = await backend.dispatch('POST', '/auth/feedbacks', {
+      category: 'bug',
+      title: 'Filtro de simulados',
+      message: 'Ao trocar de aba o filtro voltou para todos.',
+    });
+    assert.equal(joaoFbRes.status, 201);
+    const joaoFbId = (joaoFbRes.data as { feedback: { id: number } }).feedback.id;
+
+    const joaoMine = (await backend.dispatch('GET', '/auth/feedbacks/mine')).data as {
+      feedbacks: Array<{ id: number; title: string }>;
+    };
+    assert.equal(joaoMine.feedbacks.length, 1);
+    assert.equal(joaoMine.feedbacks[0].id, joaoFbId);
+    assert.equal(joaoMine.feedbacks.some((f) => f.id === mariaFbId), false);
+    assert.equal((await backend.dispatch('GET', '/admin/feedbacks')).status, 403);
+
+    // Unauthenticated /auth/feedbacks/mine & /auth/profiles check
     await backend.dispatch('POST', '/auth/logout', {});
+    assert.equal((await backend.dispatch('GET', '/auth/feedbacks/mine')).status, 401);
+    const unauthCheck = (await backend.dispatch('GET', '/auth/profiles')).data as { profiles: unknown[] };
+    assert.equal(unauthCheck.profiles.length, 0);
+
+    // 7. Log back in as Gustavo (admin) using standard username + password
     const gLogin = await backend.dispatch('POST', '/auth/login', {
-      profileId: gustavo.id,
+      username: `@${gustavo.username}`,
       password: 'AdminPass!2026',
       rememberDevice: true,
     });
@@ -162,6 +219,31 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.ok(mariaAdminRow);
     assert.equal(mariaAdminRow.stats.tasksCount, 1);
 
+    // Admin sees ALL feedbacks across users, can triage & reply, and can delete
+    const adminFbRes = await backend.dispatch('GET', '/admin/feedbacks');
+    assert.equal(adminFbRes.status, 200);
+    const adminFbData = adminFbRes.data as {
+      feedbacks: Array<{ id: number; username: string; status: string; admin_reply: string | null }>;
+      summary: { total: number; newCount: number };
+    };
+    assert.equal(adminFbData.summary.total, 2);
+    assert.equal(adminFbData.summary.newCount, 2);
+    assert.ok(adminFbData.feedbacks.some((f) => f.id === mariaFbId && f.username === 'maria.clara'));
+    assert.ok(adminFbData.feedbacks.some((f) => f.id === joaoFbId && f.username === 'joao.pedro'));
+
+    const replyRes = await backend.dispatch('PATCH', `/admin/feedbacks/${mariaFbId}`, {
+      status: 'planejado',
+      adminReply: 'Boa ideia! Vamos adicionar na próxima atualização.',
+    });
+    assert.equal(replyRes.status, 200);
+
+    assert.equal((await backend.dispatch('DELETE', `/admin/feedbacks/${joaoFbId}`)).status, 200);
+    const adminFbAfterDelete = (await backend.dispatch('GET', '/admin/feedbacks')).data as {
+      summary: { total: number; plannedCount: number };
+    };
+    assert.equal(adminFbAfterDelete.summary.total, 1);
+    assert.equal(adminFbAfterDelete.summary.plannedCount, 1);
+
     const revealMaria = await backend.dispatch('GET', `/admin/users/${mariaData.user.id}/secret`);
     assert.equal(revealMaria.status, 200);
     assert.equal((revealMaria.data as { password: string }).password, 'MariaSecret#99');
@@ -179,6 +261,32 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.equal(revealMariaAfter.status, 200);
     assert.equal((revealMariaAfter.data as { password: string }).password, 'NovaSenhaMaria!22');
 
+    // Verify Maria sees admin's status & reply on her own /auth/feedbacks/mine after logging back in
+    await backend.dispatch('POST', '/auth/logout', {});
+    assert.equal(
+      (
+        await backend.dispatch('POST', '/auth/login', {
+          username: 'maria.clara',
+          password: 'NovaSenhaMaria!22',
+          rememberDevice: false,
+        })
+      ).status,
+      200
+    );
+    const mariaMineAfter = (await backend.dispatch('GET', '/auth/feedbacks/mine')).data as {
+      feedbacks: Array<{ id: number; status: string; admin_reply: string | null }>;
+    };
+    assert.equal(mariaMineAfter.feedbacks.length, 1);
+    assert.equal(mariaMineAfter.feedbacks[0].status, 'planejado');
+    assert.equal(mariaMineAfter.feedbacks[0].admin_reply, 'Boa ideia! Vamos adicionar na próxima atualização.');
+
+    // Re-login as admin for remaining checks
+    await backend.dispatch('POST', '/auth/login', {
+      username: gustavo.username,
+      password: 'AdminPass!2026',
+      rememberDevice: true,
+    });
+
     // Admin creates and removes a third user
     const createUserRes = await backend.dispatch('POST', '/admin/users', {
       displayName: 'Lucas Teste',
@@ -192,12 +300,12 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.equal((await backend.dispatch('DELETE', `/admin/users/${gustavo.id}`)).status, 400);
     assert.equal((await backend.dispatch('PATCH', `/admin/users/${gustavo.id}`, { role: 'user' })).status, 400);
 
-    // Delete Lucas
+    // Delete Lucas and verify via /admin/users
     assert.equal((await backend.dispatch('DELETE', `/admin/users/${lucasId}`)).status, 200);
-    const profilesAfterDelete = (await backend.dispatch('GET', '/auth/profiles')).data as {
-      profiles: Array<{ id: number }>;
+    const adminUsersAfterDelete = (await backend.dispatch('GET', '/admin/users')).data as {
+      users: Array<{ id: number }>;
     };
-    assert.equal(profilesAfterDelete.profiles.some((p) => p.id === lucasId), false);
+    assert.equal(adminUsersAfterDelete.users.some((u) => u.id === lucasId), false);
   } finally {
     backend.close();
   }
@@ -262,15 +370,19 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
     // Unauthenticated API returns 401
     assert.equal((await callApi('GET', '/tasks')).status, 401);
 
-    // Bootstrap Gustavo on Node server
-    const profiles = (await callApi('GET', '/auth/profiles')).data as { profiles: Array<{ id: number }> };
-    const gustavoId = profiles.profiles[0].id;
+    // Bootstrap Gustavo on Node server without profile enumeration
+    const publicAuth = (await callApi('GET', '/auth/profiles')).data as {
+      profiles: unknown[];
+      needsAdminSetup?: boolean;
+    };
+    assert.equal(publicAuth.profiles.length, 0);
+    assert.equal(publicAuth.needsAdminSetup, true);
     const boot = await callApi('POST', '/auth/bootstrap-admin', {
-      profileId: gustavoId,
       password: 'NodeAdminPassword#1',
       rememberDevice: true,
     });
     assert.equal(boot.status, 201);
+    const gustavoUsername = (boot.data as { user: { username: string } }).user.username;
     assert.ok(boot.setCookie?.includes('HttpOnly'));
     assert.ok(cookieJar.startsWith('nexo_session='));
 
@@ -328,10 +440,10 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
     const biaTasks = ((await callApi('GET', '/tasks')).data as { tasks: Array<{ title: string }> }).tasks;
     assert.equal(biaTasks.some((t) => t.title === 'Tarefa Node Gustavo'), false);
 
-    // Login back as Gustavo and verify admin can inspect Bia's stats & decrypt password
+    // Login back as Gustavo by username and verify admin can inspect Bia's stats & decrypt password
     await callApi('POST', '/auth/logout', {});
     const gLogin = await callApi('POST', '/auth/login', {
-      profileId: gustavoId,
+      username: gustavoUsername,
       password: 'NodeAdminPassword#1',
       rememberDevice: true,
     });

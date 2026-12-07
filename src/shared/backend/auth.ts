@@ -149,6 +149,22 @@ export function initAuthSchema(authDb: DbLike): void {
     );
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_token_hash ON auth_sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_feedbacks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'melhoria',
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      page_context TEXT,
+      rating INTEGER,
+      status TEXT NOT NULL DEFAULT 'novo',
+      admin_reply TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_feedbacks_user ON user_feedbacks(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_user_feedbacks_status ON user_feedbacks(status, created_at DESC);
   `);
 
   ensureAuthSeed(authDb);

@@ -1,20 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bug,
   Check,
   Copy,
   Eye,
   EyeOff,
   KeyRound,
   Laptop,
+  Lightbulb,
   LogOut,
+  MessageSquare,
   Pencil,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
+  Star,
   Trash2,
   Trophy,
   UserPlus,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -22,7 +28,14 @@ import { LiquidSelect } from '../components/LiquidSelect';
 import { SpringModal } from '../components/MotionPrimitives';
 import { AUTH_PROFILE_COLORS, normalizeUsername } from '../shared/backend/auth';
 import { useAppStore } from '../stores/useAppStore';
-import type { AdminUserRecord, UserRole } from '../shared/types';
+import type {
+  AdminFeedbacksPayload,
+  AdminUserRecord,
+  FeedbackCategory,
+  FeedbackStatus,
+  UserFeedbackRecord,
+  UserRole,
+} from '../shared/types';
 
 function formatDateTimeBR(ts: number | null): string {
   if (!ts) return 'Nunca';
@@ -39,11 +52,59 @@ function formatDateTimeBR(ts: number | null): string {
   }
 }
 
+const FEEDBACK_CATEGORY_META: Record<
+  FeedbackCategory,
+  { label: string; icon: React.ComponentType<{ className?: string }> }
+> = {
+  melhoria: { label: 'Melhoria', icon: Wrench },
+  novo_recurso: { label: 'Novo recurso', icon: Lightbulb },
+  bug: { label: 'Bug / Erro', icon: Bug },
+  outro: { label: 'Outro', icon: MessageSquare },
+};
+
+const FEEDBACK_STATUS_OPTIONS: Array<{ value: FeedbackStatus; label: string }> = [
+  { value: 'novo', label: 'Novo' },
+  { value: 'em_analise', label: 'Em análise' },
+  { value: 'planejado', label: 'Planejado' },
+  { value: 'implementado', label: 'Implementado' },
+  { value: 'arquivado', label: 'Arquivado' },
+];
+
 export function AdminUsersPage() {
-  const { currentUser, logout, refreshAuth, navigate, pushToast } = useAppStore();
+  const { currentUser, logout, refreshAuth, navigate, pushToast, route } = useAppStore();
+
+  const initialTab = route.includes('tab=feedbacks') ? 'feedbacks' : 'users';
+  const [activeTab, setActiveTab] = useState<'users' | 'feedbacks'>(initialTab);
+
+  useEffect(() => {
+    if (route.includes('tab=feedbacks')) {
+      setActiveTab('feedbacks');
+    } else if (route.includes('tab=users')) {
+      setActiveTab('users');
+    }
+  }, [route]);
+
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+
+  // Admin-only feedbacks inbox state
+  const [feedbacks, setFeedbacks] = useState<UserFeedbackRecord[]>([]);
+  const [feedbackSummary, setFeedbackSummary] = useState<AdminFeedbacksPayload['summary']>({
+    total: 0,
+    newCount: 0,
+    inAnalysisCount: 0,
+    plannedCount: 0,
+    implementedCount: 0,
+    archivedCount: 0,
+  });
+  const [loadingFeedbacks, setLoadingFeedbacks] = useState(false);
+  const [feedbackFilter, setFeedbackFilter] = useState<'todos' | FeedbackStatus>('todos');
+  const [feedbackSearch, setFeedbackSearch] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [savingFeedbackId, setSavingFeedbackId] = useState<number | null>(null);
+  const [deleteFeedbackTarget, setDeleteFeedbackTarget] = useState<UserFeedbackRecord | null>(null);
+  const [deletingFeedback, setDeletingFeedback] = useState(false);
 
   // Revealed passwords cache: userId -> plaintext password
   const [revealedSecrets, setRevealedSecrets] = useState<Record<number, string>>({});
@@ -95,9 +156,39 @@ export function AdminUsersPage() {
     }
   }, [pushToast]);
 
+  const loadFeedbacks = useCallback(async () => {
+    setLoadingFeedbacks(true);
+    try {
+      const res = await api.get<AdminFeedbacksPayload>('/admin/feedbacks');
+      const items = res.feedbacks || [];
+      setFeedbacks(items);
+      if (res.summary) {
+        setFeedbackSummary(res.summary);
+      }
+      setReplyDrafts((prev) => {
+        const next = { ...prev };
+        for (const item of items) {
+          if (next[item.id] === undefined) {
+            next[item.id] = item.admin_reply || '';
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao carregar feedbacks dos usuários.',
+        tone: 'error',
+      });
+    } finally {
+      setLoadingFeedbacks(false);
+    }
+  }, [pushToast]);
+
   useEffect(() => {
+    if (currentUser?.role !== 'admin') return;
     void loadUsers();
-  }, [loadUsers]);
+    void loadFeedbacks();
+  }, [currentUser?.role, loadUsers, loadFeedbacks]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -290,6 +381,54 @@ export function AdminUsersPage() {
     }
   };
 
+  const filteredFeedbacks = useMemo(() => {
+    const q = feedbackSearch.trim().toLowerCase();
+    return feedbacks.filter((fb) => {
+      if (feedbackFilter !== 'todos' && fb.status !== feedbackFilter) return false;
+      if (!q) return true;
+      const haystack = `${fb.title} ${fb.message} ${fb.display_name} ${fb.username} ${fb.page_context || ''} ${fb.admin_reply || ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [feedbacks, feedbackFilter, feedbackSearch]);
+
+  const handleUpdateFeedback = async (
+    feedbackId: number,
+    patch: { status?: FeedbackStatus; adminReply?: string | null },
+    successMessage: string
+  ) => {
+    setSavingFeedbackId(feedbackId);
+    try {
+      await api.patch<{ feedback: UserFeedbackRecord | null }>(`/admin/feedbacks/${feedbackId}`, patch);
+      pushToast({ message: successMessage, tone: 'success' });
+      await loadFeedbacks();
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao atualizar feedback.',
+        tone: 'error',
+      });
+    } finally {
+      setSavingFeedbackId(null);
+    }
+  };
+
+  const handleConfirmDeleteFeedback = async () => {
+    if (!deleteFeedbackTarget) return;
+    setDeletingFeedback(true);
+    try {
+      await api.del(`/admin/feedbacks/${deleteFeedbackTarget.id}`);
+      setDeleteFeedbackTarget(null);
+      pushToast({ message: 'Feedback removido.', tone: 'info' });
+      await loadFeedbacks();
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao remover feedback.',
+        tone: 'error',
+      });
+    } finally {
+      setDeletingFeedback(false);
+    }
+  };
+
   const handleRevokeSession = async (sessionId: number) => {
     try {
       const res = await api.del<{ ok: boolean; revokedCurrent?: boolean }>(`/admin/sessions/${sessionId}`);
@@ -350,11 +489,14 @@ export function AdminUsersPage() {
           </button>
           <button
             type="button"
-            onClick={() => void loadUsers()}
-            disabled={loading}
+            onClick={() => {
+              void loadUsers();
+              void loadFeedbacks();
+            }}
+            disabled={loading || loadingFeedbacks}
             className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Atualizar
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || loadingFeedbacks ? 'animate-spin' : ''}`} /> Atualizar
           </button>
           <button
             type="button"
@@ -366,6 +508,51 @@ export function AdminUsersPage() {
         </div>
       </div>
 
+      {/* Admin Tabs: Perfis & Acessos | Feedbacks dos Usuários */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('users')}
+          className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 border transition-colors ${
+            activeTab === 'users'
+              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
+              : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Perfis & Acessos</span>
+          <span className="font-mono-tabular opacity-80">({totals.usersCount})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('feedbacks')}
+          className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 border transition-colors ${
+            activeTab === 'feedbacks'
+              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
+              : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+          <span>Feedbacks dos Usuários</span>
+          {feedbackSummary.newCount > 0 ? (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                activeTab === 'feedbacks'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              }`}
+            >
+              {feedbackSummary.newCount} novo{feedbackSummary.newCount > 1 ? 's' : ''}
+            </span>
+          ) : (
+            <span className="font-mono-tabular opacity-80">({feedbackSummary.total})</span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'users' ? (
+        <>
       {/* KPI Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
@@ -612,6 +799,192 @@ export function AdminUsersPage() {
               </div>
             );
           })}
+        </div>
+      )}
+        </>
+      ) : (
+        <div className="space-y-5">
+          {/* Feedback Summary Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { label: 'Total recebidos', val: feedbackSummary.total },
+              { label: 'Novos', val: feedbackSummary.newCount },
+              { label: 'Em análise / Planejados', val: feedbackSummary.inAnalysisCount + feedbackSummary.plannedCount },
+              { label: 'Implementados', val: feedbackSummary.implementedCount },
+            ].map((item) => (
+              <div key={item.label} className="rounded-[20px] liquid-glass p-4">
+                <div className="text-xs text-[var(--text-secondary)]">{item.label}</div>
+                <div className="text-2xl font-mono-tabular font-bold mt-1">{item.val}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Filter & Search */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'todos', label: 'Todos' },
+                { key: 'novo', label: 'Novos' },
+                { key: 'em_analise', label: 'Em análise' },
+                { key: 'planejado', label: 'Planejados' },
+                { key: 'implementado', label: 'Implementados' },
+                { key: 'arquivado', label: 'Arquivados' },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setFeedbackFilter(opt.key as 'todos' | FeedbackStatus)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                    feedbackFilter === opt.key
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                      : 'bg-[var(--surface-2)]/70 border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full md:max-w-xs">
+              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
+              <input
+                type="text"
+                value={feedbackSearch}
+                onChange={(e) => setFeedbackSearch(e.target.value)}
+                placeholder="Buscar por usuário, assunto ou texto..."
+                className="w-full pl-10 pr-4 py-2 rounded-full liquid-glass text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          {loadingFeedbacks && feedbacks.length === 0 ? (
+            <div className="rounded-[20px] liquid-glass p-10 text-center text-xs text-[var(--text-secondary)]">
+              Carregando feedbacks recebidos...
+            </div>
+          ) : filteredFeedbacks.length === 0 ? (
+            <div className="rounded-[20px] liquid-glass p-10 text-center space-y-2">
+              <MessageSquare className="w-8 h-8 text-[var(--text-tertiary)] mx-auto" />
+              <div className="text-sm font-semibold">Nenhum feedback encontrado</div>
+              <p className="text-xs text-[var(--text-tertiary)]">
+                Quando os usuários enviarem sugestões ou relatos pela aba Feedbacks, eles aparecerão exclusivamente aqui para você.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredFeedbacks.map((fb) => {
+                const catMeta = FEEDBACK_CATEGORY_META[fb.category] || FEEDBACK_CATEGORY_META.melhoria;
+                const CatIcon = catMeta.icon;
+                const draftReply = replyDrafts[fb.id] ?? fb.admin_reply ?? '';
+                const isBusy = savingFeedbackId === fb.id;
+
+                return (
+                  <div
+                    key={fb.id}
+                    className="rounded-[22px] liquid-glass p-5 space-y-4 border border-[var(--border-hairline)]"
+                  >
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-display font-bold text-xs shrink-0"
+                          style={{ backgroundColor: fb.avatar_color || '#FF7A1F' }}
+                        >
+                          {fb.display_name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold">{fb.display_name}</span>
+                            <span className="text-xs font-mono text-[var(--text-tertiary)]">@{fb.username}</span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
+                              <CatIcon className="w-3.5 h-3.5" />
+                              {catMeta.label}
+                            </span>
+                            {fb.page_context && (
+                              <span className="text-[11px] text-[var(--text-tertiary)]">· {fb.page_context}</span>
+                            )}
+                            {fb.rating !== null && (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] text-amber-400 font-semibold">
+                                <Star className="w-3 h-3 fill-amber-400" />
+                                {fb.rating}/5
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[var(--text-tertiary)]">
+                            Recebido em {formatDateTimeBR(fb.created_at)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="w-40">
+                          <LiquidSelect
+                            ariaLabel="Status do feedback"
+                            disabled={isBusy}
+                            value={fb.status}
+                            onChange={(nextStatus) =>
+                              void handleUpdateFeedback(
+                                fb.id,
+                                { status: nextStatus as FeedbackStatus },
+                                'Status do feedback atualizado.'
+                              )
+                            }
+                            options={FEEDBACK_STATUS_OPTIONS}
+                            className="w-full"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteFeedbackTarget(fb)}
+                          aria-label="Excluir feedback"
+                          title="Excluir feedback"
+                          className="p-2 rounded-full bg-[var(--surface-2)] border border-[var(--semantic-error)]/35 text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-[var(--surface-2)]/65 border border-[var(--border-hairline)]/80 p-4 space-y-1.5">
+                      <h3 className="text-sm font-semibold text-[var(--text-primary)]">{fb.title}</h3>
+                      <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed">
+                        {fb.message}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        maxLength={1500}
+                        value={draftReply}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({
+                            ...prev,
+                            [fb.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Escreva uma resposta ou observação para este usuário (opcional)..."
+                        className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] focus:border-[var(--accent)] focus:outline-none text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleUpdateFeedback(
+                            fb.id,
+                            { adminReply: draftReply.trim() || null },
+                            'Resposta salva no feedback.'
+                          )
+                        }
+                        className="px-4 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
+                        <span>{isBusy ? 'Salvando...' : 'Salvar resposta'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -963,6 +1336,54 @@ export function AdminUsersPage() {
             className="px-4 py-2 rounded-full bg-[var(--semantic-error)] text-white text-xs font-semibold disabled:opacity-50"
           >
             {deletingUser ? 'Removendo...' : 'Confirmar remoção'}
+          </button>
+        </div>
+      </SpringModal>
+
+      {/* Delete Feedback Modal */}
+      <SpringModal
+        open={Boolean(deleteFeedbackTarget)}
+        onClose={() => {
+          if (!deletingFeedback) setDeleteFeedbackTarget(null);
+        }}
+        ariaLabel="Confirmar exclusão de feedback"
+        panelClassName="w-full max-w-md rounded-[24px] liquid-modal p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-display font-bold text-[var(--semantic-error)]">Excluir feedback</h2>
+          <button
+            type="button"
+            aria-label="Fechar"
+            onClick={() => {
+              if (!deletingFeedback) setDeleteFeedbackTarget(null);
+            }}
+            className="p-1.5 rounded-full hover:bg-[var(--surface-2)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs text-[var(--text-secondary)]">
+          Deseja excluir permanentemente o feedback <strong>{deleteFeedbackTarget?.title}</strong> enviado por{' '}
+          <strong>@{deleteFeedbackTarget?.username}</strong>?
+        </p>
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={deletingFeedback}
+            onClick={() => setDeleteFeedbackTarget(null)}
+            className="px-4 py-2 rounded-full border border-[var(--border-hairline)] text-xs font-medium"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={deletingFeedback}
+            onClick={() => void handleConfirmDeleteFeedback()}
+            className="px-4 py-2 rounded-full bg-[var(--semantic-error)] text-white text-xs font-semibold disabled:opacity-50"
+          >
+            {deletingFeedback ? 'Excluindo...' : 'Confirmar exclusão'}
           </button>
         </div>
       </SpringModal>

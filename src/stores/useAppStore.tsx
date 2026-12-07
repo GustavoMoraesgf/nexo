@@ -51,6 +51,7 @@ interface AppContextValue {
   clientIp: string;
   clientDevice: string;
   profiles: UserProfilePublic[];
+  needsAdminSetup: boolean;
   refreshAuth: () => Promise<void>;
   loginProfile: (opts: {
     profileId?: number;
@@ -169,6 +170,7 @@ const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
   ['/lixeira', 'Lixeira'],
   ['/ajustes', 'Ajustes'],
   ['/ranking', 'Ranking dos Usuários'],
+  ['/feedbacks', 'Feedbacks e Sugestões'],
   ['/admin', 'Administração de Perfis'],
 ];
 
@@ -193,6 +195,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [clientIp, setClientIp] = useState<string>('');
   const [clientDevice, setClientDevice] = useState<string>('');
   const [profiles, setProfiles] = useState<UserProfilePublic[]>([]);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState<boolean>(false);
 
   const [route, setRoute] = useState<string>(() => window.location.pathname + window.location.search || '/');
   const [routeHistory, setRouteHistory] = useState<string[]>(() => [window.location.pathname + window.location.search || '/']);
@@ -546,7 +549,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshAuth = useCallback(async () => {
     try {
       const payload = await api.get<AuthProfilesPayload>('/auth/profiles');
-      setProfiles(payload.profiles);
+      setProfiles(payload.profiles || []);
+      setNeedsAdminSetup(Boolean(payload.needsAdminSetup));
       setClientIp(payload.session.clientIp || '');
       setClientDevice(payload.session.clientDevice || '');
       if (payload.session.authenticated && payload.session.user) {
@@ -906,6 +910,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         clientIp,
         clientDevice,
         profiles,
+        needsAdminSetup,
         refreshAuth,
         loginProfile,
         bootstrapAdmin,

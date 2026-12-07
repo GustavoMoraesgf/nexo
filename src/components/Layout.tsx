@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   UserCog,
   Trophy,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Subject } from '../shared/types';
@@ -748,6 +749,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                 <motion.button
                   type="button"
+                  aria-label="Feedbacks e sugestões"
+                  title="Enviar feedback"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => navigate('/feedbacks')}
+                  className={`flex p-1.5 sm:p-2 rounded-full transition-colors shrink-0 ${
+                    isActive('/feedbacks')
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60'
+                  }`}
+                >
+                  <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </motion.button>
+
+                <motion.button
+                  type="button"
                   aria-label="Ajustes"
                   title="Ajustes"
                   whileHover={{ scale: 1.08 }}
@@ -851,6 +869,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                 role="menuitem"
                                 onClick={() => {
                                   setAccountMenuOpen(false);
+                                  navigate('/feedbacks');
+                                }}
+                                className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
+                              >
+                                <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                <span>Enviar feedback</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
                                   navigate('/ajustes?section=perfil-conta');
                                 }}
                                 className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
@@ -860,18 +891,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               </button>
 
                               {currentUser.role === 'admin' && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setAccountMenuOpen(false);
-                                    navigate('/admin');
-                                  }}
-                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2 font-medium text-[var(--accent)]"
-                                >
-                                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Painel Admin · Usuários</span>
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setAccountMenuOpen(false);
+                                      navigate('/admin');
+                                    }}
+                                    className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2 font-medium text-[var(--accent)]"
+                                  >
+                                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Painel Admin · Usuários</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setAccountMenuOpen(false);
+                                      navigate('/admin?tab=feedbacks');
+                                    }}
+                                    className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2 font-medium text-[var(--accent)]"
+                                  >
+                                    <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Feedbacks recebidos (Admin)</span>
+                                  </button>
+                                </>
                               )}
 
                               <div className="pt-1 border-t border-[var(--border-hairline)]/60">
@@ -1595,6 +1640,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     >
                       <Trophy className="w-4 h-4 shrink-0" />
                       <span className="truncate">Ranking dos usuários</span>
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => {
+                        setMoreSheetOpen(false);
+                        navigate('/feedbacks');
+                      }}
+                      className={`flex items-center gap-2.5 p-3 rounded-2xl border text-xs font-semibold text-left ${
+                        isActive('/feedbacks')
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                          : 'bg-[var(--surface-2)]/75 border-[var(--border-hairline)] hover:bg-[var(--surface-3)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <MessageSquarePlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <span className="truncate">Feedbacks</span>
                     </motion.button>
 
                     <motion.button

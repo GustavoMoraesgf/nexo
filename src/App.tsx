@@ -28,6 +28,7 @@ import { WeeklySchedulePage } from './pages/WeeklySchedulePage';
 import { AuthProfilesPage } from './pages/AuthProfilesPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { RankingPage } from './pages/RankingPage';
+import { FeedbacksPage } from './pages/FeedbacksPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
@@ -62,6 +63,7 @@ function renderPageForPath(path: string, role?: string) {
     return <AdminUsersPage />;
   }
   if (path.startsWith('/ranking')) return <RankingPage />;
+  if (path.startsWith('/feedbacks')) return <FeedbacksPage />;
   if (path.startsWith('/plano')) return <PlannerPage />;
   if (path.startsWith('/estatisticas')) return <StatisticsPage />;
   if (path.startsWith('/rendimento')) return <YieldPage />;
