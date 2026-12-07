@@ -32,6 +32,9 @@ export interface CreateSqlJsDbOptions {
   defaultBackupDir?: string;
   onPersist?: (bytes: Uint8Array) => Promise<void>;
   useIndexedDb?: boolean;
+  storageKey?: string;
+  applyDomainMigrations?: boolean;
+  seedInitialData?: boolean;
 }
 
 export async function createSqlJsDb(options: CreateSqlJsDbOptions = {}): Promise<SqlJsDbController> {
@@ -41,9 +44,10 @@ export async function createSqlJsDb(options: CreateSqlJsDbOptions = {}): Promise
   });
 
   const useIdb = options.useIndexedDb ?? true;
+  const storageKey = options.storageKey || 'sqlite_db';
   let initialBytes = options.initialBytes ?? null;
   if (!initialBytes && useIdb) {
-    initialBytes = await idbStore.getKvBytes('sqlite_db');
+    initialBytes = await idbStore.getKvBytes(storageKey);
   }
 
   const rawDb = initialBytes && initialBytes.byteLength > 0 ? new SQL.Database(initialBytes) : new SQL.Database();
@@ -58,7 +62,7 @@ export async function createSqlJsDb(options: CreateSqlJsDbOptions = {}): Promise
     dirty = false;
     const exported = rawDb.export();
     if (useIdb) {
-      await idbStore.setKvBytes('sqlite_db', exported);
+      await idbStore.setKvBytes(storageKey, exported);
     }
     if (options.onPersist) {
       await options.onPersist(exported);
@@ -185,8 +189,12 @@ export async function createSqlJsDb(options: CreateSqlJsDbOptions = {}): Promise
   };
 
   db.pragma('foreign_keys = ON');
-  applyPendingMigrations(db);
-  ensureInitialData(db, options.defaultBackupDir ?? 'Backups ENEM');
+  if (options.applyDomainMigrations !== false) {
+    applyPendingMigrations(db);
+  }
+  if (options.seedInitialData !== false) {
+    ensureInitialData(db, options.defaultBackupDir ?? 'Backups ENEM');
+  }
   await flushNow();
 
   return {

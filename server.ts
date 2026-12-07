@@ -5,9 +5,10 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import AdmZip from 'adm-zip';
-import { initDatabase } from './server/db/schema.ts';
+import { initAuthDatabase, initDatabase } from './server/db/schema.ts';
 import { ensureInitialData } from './server/db/seed.ts';
 import { createApiRouter } from './server/routes/api.ts';
+import { createCloudSync } from './server/services/cloudSync.ts';
 
 function addDirToZip(zip: AdmZip, rootDir: string, zipPrefix: string, excludeSubpaths: string[] = []) {
   const entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -27,10 +28,15 @@ function addDirToZip(zip: AdmZip, rootDir: string, zipPrefix: string, excludeSub
 }
 
 async function startServer() {
+  const cloudSync = createCloudSync(process.env.ENEM_DATA_DIR || path.join(process.cwd(), 'data'));
+  await cloudSync.restore();
+
   const { db, paths } = initDatabase();
   ensureInitialData(db, paths.defaultBackupDir);
+  const authDb = initAuthDatabase(paths);
 
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
@@ -64,7 +70,8 @@ async function startServer() {
     }
   });
 
-  app.use('/api', createApiRouter(db, paths.uploadsDir, paths.defaultBackupDir));
+  const apiRouter = createApiRouter(db, paths, authDb);
+  app.use('/api', apiRouter);
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
@@ -126,12 +133,24 @@ async function startServer() {
     }
     console.log(`Dados salvos em: ${paths.dataDir}`);
     console.log(`Backups salvos em: ${paths.defaultBackupDir}`);
+    cloudSync.start();
   });
 
   const shutdown = () => {
     console.log('\nEncerrando ENEM Hub com segurança...');
-    server.close(() => {
+    server.close(async () => {
+      (apiRouter as { closeWorkspaces?: () => void }).closeWorkspaces?.();
+      try {
+        authDb.close();
+      } catch {
+        // ignore
+      }
       db.close();
+      try {
+        await cloudSync.flush();
+      } catch (err) {
+        console.error('Falha ao enviar backup final para a nuvem:', err);
+      }
       process.exit(0);
     });
   };

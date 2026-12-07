@@ -1,0 +1,424 @@
+import { sha256Hex } from './sha256.ts';
+import type { DbLike } from './types.ts';
+import type {
+  AdminUserWorkspaceStats,
+  AuthAuthenticatedUser,
+  AuthSessionInfo,
+  UserProfilePublic,
+  UserRole,
+} from '../types.ts';
+
+export const AUTH_COOKIE_NAME = 'nexo_session';
+export const REMEMBER_DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const SHORT_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+export const AUTH_PROFILE_COLORS = [
+  '#FF7A1F',
+  '#0EA5E9',
+  '#10B981',
+  '#8B5CF6',
+  '#EC4899',
+  '#EAB308',
+  '#EF4444',
+  '#14B8A6',
+] as const;
+
+export interface AuthCryptoAdapter {
+  hashPassword(password: string): Promise<string>;
+  verifyPassword(password: string, storedHash: string): Promise<boolean>;
+  randomTokenHex(byteLength?: number): string;
+  encryptSecret(plaintext: string): Promise<string | null>;
+  decryptSecret(ciphertext: string): Promise<string | null>;
+}
+
+export interface AuthUserRow {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  avatar_color: string;
+  bio: string | null;
+  db_key: string;
+  password_hash: string | null;
+  encrypted_secret: string | null;
+  last_login_at: number | null;
+  last_ip: string | null;
+  last_device: string | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AuthSessionRow {
+  id: number;
+  user_id: number;
+  token_hash: string;
+  ip_address: string;
+  device_label: string;
+  user_agent: string | null;
+  remember_device: number;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+}
+
+export interface ResolvedAuthSession {
+  user: AuthUserRow;
+  session: AuthSessionRow;
+}
+
+export function normalizeUsername(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, '.')
+    .replace(/[^a-z0-9._-]/g, '')
+    .replace(/^[._-]+|[._-]+$/g, '');
+  return cleaned.slice(0, 32);
+}
+
+export function parseDeviceLabel(userAgent: string | null | undefined): string {
+  const ua = String(userAgent || '').trim();
+  if (!ua) return 'Navegador';
+
+  let osLabel = 'Dispositivo';
+  if (/iphone/i.test(ua)) osLabel = 'iPhone';
+  else if (/ipad/i.test(ua)) osLabel = 'iPad';
+  else if (/android/i.test(ua)) osLabel = 'Android';
+  else if (/windows/i.test(ua)) osLabel = 'Windows';
+  else if (/macintosh|mac os x/i.test(ua)) osLabel = 'macOS';
+  else if (/cros/i.test(ua)) osLabel = 'ChromeOS';
+  else if (/linux/i.test(ua)) osLabel = 'Linux';
+
+  let browserLabel = 'Navegador';
+  if (/edg\//i.test(ua)) browserLabel = 'Edge';
+  else if (/opr\/|opera/i.test(ua)) browserLabel = 'Opera';
+  else if (/firefox|fxios/i.test(ua)) browserLabel = 'Firefox';
+  else if (/chrome|crios/i.test(ua) && !/edg\//i.test(ua)) browserLabel = 'Chrome';
+  else if (/safari/i.test(ua) && !/chrome|crios/i.test(ua)) browserLabel = 'Safari';
+
+  return `${browserLabel} · ${osLabel}`;
+}
+
+export function normalizeIpAddress(rawIp: string | null | undefined): string {
+  const trimmed = String(rawIp || '').split(',')[0]?.trim() || '';
+  if (!trimmed) return 'local';
+  const unmapped = trimmed.startsWith('::ffff:') ? trimmed.slice(7) : trimmed;
+  if (unmapped === '::1') return '127.0.0.1';
+  return unmapped.slice(0, 64);
+}
+
+export function hashSessionToken(rawToken: string): string {
+  return sha256Hex(`nexo-session-v1:${rawToken}`);
+}
+
+export function initAuthSchema(authDb: DbLike): void {
+  authDb.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      avatar_color TEXT NOT NULL DEFAULT '#FF7A1F',
+      bio TEXT,
+      db_key TEXT NOT NULL UNIQUE,
+      password_hash TEXT,
+      encrypted_secret TEXT,
+      last_login_at INTEGER,
+      last_ip TEXT,
+      last_device TEXT,
+      deleted_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      ip_address TEXT NOT NULL DEFAULT 'local',
+      device_label TEXT NOT NULL DEFAULT 'Navegador',
+      user_agent TEXT,
+      remember_device INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_token_hash ON auth_sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+  `);
+
+  ensureAuthSeed(authDb);
+}
+
+export function ensureAuthSeed(authDb: DbLike): void {
+  const existingAdmin = authDb
+    .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  if (existingAdmin) return;
+
+  const now = Date.now();
+  const existingMain = authDb
+    .prepare("SELECT id FROM users WHERE db_key = 'main' LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  if (existingMain) {
+    authDb
+      .prepare("UPDATE users SET role = 'admin', deleted_at = NULL, updated_at = ? WHERE id = ?")
+      .run(now, existingMain.id);
+    return;
+  }
+
+  let username = 'gustavo';
+  const conflict = authDb.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(username) as
+    | { id: number }
+    | undefined;
+  if (conflict) {
+    username = `gustavo.admin.${now.toString(36).slice(-4)}`;
+  }
+
+  authDb
+    .prepare(
+      `INSERT INTO users (username, display_name, role, avatar_color, bio, db_key, password_hash, encrypted_secret, created_at, updated_at)
+       VALUES (?, 'Gustavo', 'admin', '#FF7A1F', 'Administrador da plataforma', 'main', NULL, NULL, ?, ?)`
+    )
+    .run(username, now, now);
+}
+
+export function buildUniqueDbKey(authDb: DbLike, username: string): string {
+  const slug = normalizeUsername(username).replace(/[^a-z0-9]/g, '_').slice(0, 18) || 'perfil';
+  for (let i = 0; i < 8; i++) {
+    const rand = Math.random().toString(36).slice(2, 8);
+    const candidate = `user_${slug}_${rand}`;
+    const existing = authDb.prepare('SELECT id FROM users WHERE db_key = ?').get(candidate);
+    if (!existing) return candidate;
+  }
+  return `user_${slug}_${Date.now().toString(36)}`;
+}
+
+export function toUserProfilePublic(row: AuthUserRow, hasAdminEnvPasscode = false): UserProfilePublic {
+  const needsSetup = !row.password_hash && !(row.role === 'admin' && hasAdminEnvPasscode);
+  return {
+    id: row.id,
+    username: row.username,
+    display_name: row.display_name,
+    role: row.role,
+    avatar_color: row.avatar_color,
+    bio: row.bio,
+    needs_setup: needsSetup,
+    last_login_at: row.last_login_at,
+    created_at: row.created_at,
+  };
+}
+
+export function toAuthenticatedUser(row: AuthUserRow, hasAdminEnvPasscode = false): AuthAuthenticatedUser {
+  return {
+    ...toUserProfilePublic(row, hasAdminEnvPasscode),
+    db_key: row.db_key,
+    last_ip: row.last_ip,
+    last_device: row.last_device,
+  };
+}
+
+export function toSessionInfo(row: AuthSessionRow, currentSessionId?: number | null): AuthSessionInfo {
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    ip_address: row.ip_address,
+    device_label: row.device_label,
+    user_agent: row.user_agent,
+    remember_device: row.remember_device,
+    created_at: row.created_at,
+    last_seen_at: row.last_seen_at,
+    expires_at: row.expires_at,
+    revoked_at: row.revoked_at,
+    is_current: currentSessionId != null ? row.id === currentSessionId : undefined,
+  };
+}
+
+export function createSessionRecord(
+  authDb: DbLike,
+  cryptoAdapter: AuthCryptoAdapter,
+  params: {
+    userId: number;
+    ipAddress: string;
+    deviceLabel: string;
+    userAgent: string | null;
+    rememberDevice: boolean;
+  }
+): { rawToken: string; session: AuthSessionRow } {
+  const now = Date.now();
+  const rawToken = cryptoAdapter.randomTokenHex(32);
+  const tokenHash = hashSessionToken(rawToken);
+  const ttl = params.rememberDevice ? REMEMBER_DEVICE_TTL_MS : SHORT_SESSION_TTL_MS;
+  const expiresAt = now + ttl;
+  const cleanIp = normalizeIpAddress(params.ipAddress);
+  const cleanDevice = (params.deviceLabel || 'Navegador').slice(0, 120);
+  const cleanUa = params.userAgent ? params.userAgent.slice(0, 320) : null;
+
+  const info = authDb
+    .prepare(
+      `INSERT INTO auth_sessions
+        (user_id, token_hash, ip_address, device_label, user_agent, remember_device, created_at, last_seen_at, expires_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+    )
+    .run(params.userId, tokenHash, cleanIp, cleanDevice, cleanUa, params.rememberDevice ? 1 : 0, now, now, expiresAt);
+
+  authDb
+    .prepare('UPDATE users SET last_login_at = ?, last_ip = ?, last_device = ?, updated_at = ? WHERE id = ?')
+    .run(now, cleanIp, cleanDevice, now, params.userId);
+
+  const session = authDb
+    .prepare('SELECT * FROM auth_sessions WHERE id = ?')
+    .get(Number(info.lastInsertRowid)) as AuthSessionRow;
+
+  return { rawToken, session };
+}
+
+export function resolveSessionByToken(
+  authDb: DbLike,
+  rawToken: string | null | undefined,
+  meta?: { ipAddress?: string; deviceLabel?: string; userAgent?: string | null }
+): ResolvedAuthSession | null {
+  if (!rawToken || rawToken.length < 16) return null;
+  const tokenHash = hashSessionToken(rawToken);
+  const now = Date.now();
+
+  const row = authDb
+    .prepare(
+      `SELECT s.*, u.id as u_id, u.username, u.display_name, u.role, u.avatar_color, u.bio,
+              u.db_key, u.password_hash, u.encrypted_secret, u.last_login_at, u.last_ip, u.last_device,
+              u.deleted_at, u.created_at as u_created_at, u.updated_at as u_updated_at
+       FROM auth_sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.deleted_at IS NULL
+       LIMIT 1`
+    )
+    .get(tokenHash, now) as (AuthSessionRow & {
+      u_id: number;
+      username: string;
+      display_name: string;
+      role: UserRole;
+      avatar_color: string;
+      bio: string | null;
+      db_key: string;
+      password_hash: string | null;
+      encrypted_secret: string | null;
+      last_login_at: number | null;
+      last_ip: string | null;
+      last_device: string | null;
+      deleted_at: number | null;
+      u_created_at: number;
+      u_updated_at: number;
+    }) | undefined;
+
+  if (!row) return null;
+
+  const nextIp = meta?.ipAddress ? normalizeIpAddress(meta.ipAddress) : row.ip_address;
+  const nextDevice = meta?.deviceLabel ? meta.deviceLabel.slice(0, 120) : row.device_label;
+  const shouldTouch =
+    now - row.last_seen_at > 5 * 60 * 1000 ||
+    nextIp !== row.ip_address ||
+    nextDevice !== row.device_label;
+
+  let lastSeenAt = row.last_seen_at;
+  let expiresAt = row.expires_at;
+
+  if (shouldTouch) {
+    lastSeenAt = now;
+    if (row.remember_device === 1) {
+      expiresAt = now + REMEMBER_DEVICE_TTL_MS;
+    }
+    authDb
+      .prepare('UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip_address = ?, device_label = ? WHERE id = ?')
+      .run(lastSeenAt, expiresAt, nextIp, nextDevice, row.id);
+    authDb
+      .prepare('UPDATE users SET last_ip = ?, last_device = ? WHERE id = ?')
+      .run(nextIp, nextDevice, row.u_id);
+  }
+
+  return {
+    user: {
+      id: row.u_id,
+      username: row.username,
+      display_name: row.display_name,
+      role: row.role,
+      avatar_color: row.avatar_color,
+      bio: row.bio,
+      db_key: row.db_key,
+      password_hash: row.password_hash,
+      encrypted_secret: row.encrypted_secret,
+      last_login_at: row.last_login_at,
+      last_ip: nextIp,
+      last_device: nextDevice,
+      deleted_at: row.deleted_at,
+      created_at: row.u_created_at,
+      updated_at: row.u_updated_at,
+    },
+    session: {
+      id: row.id,
+      user_id: row.user_id,
+      token_hash: row.token_hash,
+      ip_address: nextIp,
+      device_label: nextDevice,
+      user_agent: row.user_agent,
+      remember_device: row.remember_device,
+      created_at: row.created_at,
+      last_seen_at: lastSeenAt,
+      expires_at: expiresAt,
+      revoked_at: row.revoked_at,
+    },
+  };
+}
+
+export function readWorkspaceSummaryStats(workspaceDb: DbLike | null | undefined): AdminUserWorkspaceStats {
+  if (!workspaceDb) {
+    return { studyHours: 0, sessionsCount: 0, examsCount: 0, essaysCount: 0, tasksCount: 0 };
+  }
+  try {
+    const sess = workspaceDb
+      .prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(duration_sec), 0) as sec FROM study_sessions WHERE deleted_at IS NULL')
+      .get() as { cnt: number; sec: number } | undefined;
+    const exams = workspaceDb
+      .prepare("SELECT COUNT(*) as cnt FROM exams WHERE deleted_at IS NULL AND status != 'scheduled'")
+      .get() as { cnt: number } | undefined;
+    const essays = workspaceDb
+      .prepare('SELECT COUNT(*) as cnt FROM essays WHERE deleted_at IS NULL')
+      .get() as { cnt: number } | undefined;
+    const tasks = workspaceDb
+      .prepare('SELECT COUNT(*) as cnt FROM tasks WHERE deleted_at IS NULL')
+      .get() as { cnt: number } | undefined;
+    return {
+      studyHours: Math.round((Number(sess?.sec || 0) / 3600) * 10) / 10,
+      sessionsCount: Number(sess?.cnt || 0),
+      examsCount: Number(exams?.cnt || 0),
+      essaysCount: Number(essays?.cnt || 0),
+      tasksCount: Number(tasks?.cnt || 0),
+    };
+  } catch {
+    return { studyHours: 0, sessionsCount: 0, examsCount: 0, essaysCount: 0, tasksCount: 0 };
+  }
+}
+
+export function parseCookieHeader(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      const val = part.slice(eqIdx + 1).trim();
+      try {
+        return decodeURIComponent(val);
+      } catch {
+        return val;
+      }
+    }
+  }
+  return null;
+}

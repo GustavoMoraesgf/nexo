@@ -1,3 +1,13 @@
+import {
+  AUTH_COOKIE_NAME,
+  initAuthSchema,
+  parseCookieHeader,
+  parseDeviceLabel,
+  resolveSessionByToken,
+  type AuthUserRow,
+  type ResolvedAuthSession,
+} from '../../shared/backend/auth';
+import { registerAuthRoutes, type AuthRouteRuntime } from '../../shared/backend/routes/authRoutes';
 import { registerExamsEssaysBackupRoutes } from '../../shared/backend/routes/examsEssaysBackupRoutes';
 import { registerReadingAndRepertoireRoutes } from '../../shared/backend/routes/readingAndRepertoireRoutes';
 import { registerStatsRoutes } from '../../shared/backend/routes/statsRoutes';
@@ -11,11 +21,17 @@ import type {
   AppRequest,
   AppResponse,
   AppRouterLike,
+  BackendPlatform,
+  DbLike,
   RouteHandler,
   UploadedFilePayload,
 } from '../../shared/backend/types';
+import { createBrowserAuthCrypto } from './browserAuthCrypto';
 import { createBrowserPlatform, type BinaryResponseMarker } from './browserPlatform';
+import { idbStore } from './idbStore';
 import { createSqlJsDb, type SqlJsDbController } from './sqljsAdapter';
+
+const ACTIVE_SESSION_HANDLE_KEY = 'nexo_active_session_token';
 
 interface RouteEntry {
   method: string;
@@ -56,10 +72,19 @@ export interface CreateLocalBackendOptions {
   locateFile?: (file: string) => string;
   initialBytes?: Uint8Array | null;
   useIndexedDb?: boolean;
+  requireAuth?: boolean;
+  adminPasscode?: string | null;
+}
+
+interface BrowserWorkspace {
+  controller: SqlJsDbController;
+  platform: BackendPlatform;
 }
 
 export async function createLocalBackend(options: CreateLocalBackendOptions = {}) {
   const diskBridge = Boolean(options.diskBridge);
+  const useIdb = options.useIndexedDb ?? true;
+  const requireAuth = options.requireAuth ?? useIdb;
   let initialBytes = options.initialBytes ?? null;
 
   if (!initialBytes && diskBridge && typeof fetch !== 'undefined') {
@@ -80,10 +105,11 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
     }
   }
 
-  const controller: SqlJsDbController = await createSqlJsDb({
+  const mainController: SqlJsDbController = await createSqlJsDb({
     locateFile: options.locateFile,
     initialBytes,
-    useIndexedDb: options.useIndexedDb,
+    useIndexedDb: useIdb,
+    storageKey: 'sqlite_db',
     defaultBackupDir: 'Backups ENEM',
     onPersist: diskBridge
       ? async (bytes) => {
@@ -100,13 +126,155 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
       : undefined,
   });
 
+  const authController: SqlJsDbController = await createSqlJsDb({
+    locateFile: options.locateFile,
+    useIndexedDb: useIdb,
+    storageKey: 'nexo_auth_db',
+    applyDomainMigrations: false,
+    seedInitialData: false,
+  });
+  initAuthSchema(authController.db);
+  await authController.flushNow();
+
+  const mainPlatform = createBrowserPlatform({ diskBridge, defaultBackupDir: 'Backups ENEM' });
+  const workspaces = new Map<string, BrowserWorkspace>([
+    ['main', { controller: mainController, platform: mainPlatform }],
+  ]);
+
+  const getOrOpenWorkspace = async (dbKey: string, displayName?: string): Promise<BrowserWorkspace> => {
+    const cleanKey = /^[a-zA-Z0-9_-]{3,64}$/.test(dbKey) ? dbKey : 'main';
+    const existing = workspaces.get(cleanKey);
+    if (existing) return existing;
+
+    const wsBackupDir = `Backups ENEM/${cleanKey}`;
+    const ctrl = await createSqlJsDb({
+      locateFile: options.locateFile,
+      useIndexedDb: useIdb,
+      storageKey: `sqlite_db_${cleanKey}`,
+      defaultBackupDir: wsBackupDir,
+    });
+    if (displayName && cleanKey !== 'main') {
+      const existingNameRow = ctrl.db
+        .prepare("SELECT value FROM settings WHERE key = 'studentName'")
+        .get() as { value: string } | undefined;
+      let currentName = '';
+      try {
+        currentName = existingNameRow ? String(JSON.parse(existingNameRow.value)) : '';
+      } catch {
+        currentName = '';
+      }
+      if (!currentName || currentName.toLowerCase() === 'estudante enem') {
+        ctrl.db
+          .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+          .run('studentName', JSON.stringify(displayName), Date.now());
+        await ctrl.flushNow();
+      }
+    }
+    const plat = createBrowserPlatform({
+      diskBridge: false,
+      defaultBackupDir: wsBackupDir,
+      namespace: cleanKey,
+    });
+    const entry: BrowserWorkspace = { controller: ctrl, platform: plat };
+    workspaces.set(cleanKey, entry);
+    return entry;
+  };
+
+  let activeWorkspace: BrowserWorkspace = workspaces.get('main')!;
+
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', () => {
-      void controller.flushNow();
+      void authController.flushNow();
+      for (const ws of workspaces.values()) {
+        void ws.controller.flushNow();
+      }
     });
   }
 
-  const platform = createBrowserPlatform({ diskBridge, defaultBackupDir: 'Backups ENEM' });
+  let activeSessionToken: string | null = useIdb
+    ? await idbStore.getHandle<string>(ACTIVE_SESSION_HANDLE_KEY)
+    : null;
+
+  const authCrypto = createBrowserAuthCrypto(useIdb);
+
+  const extractToken = (req: AppRequest): string | null => {
+    const authHeader = req.headers?.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice(7).trim();
+    }
+    const cookieToken = parseCookieHeader(req.headers?.cookie, AUTH_COOKIE_NAME);
+    if (cookieToken) return cookieToken;
+    return activeSessionToken;
+  };
+
+  const getClientMetaFromAppReq = (req: AppRequest) => {
+    const ua =
+      req.headers?.['user-agent'] ||
+      (typeof navigator !== 'undefined' ? navigator.userAgent : null);
+    const ipRaw = req.headers?.['x-forwarded-for'] || req.ip || 'Dispositivo local';
+    return {
+      ipAddress: String(ipRaw).split(',')[0]?.trim() || 'Dispositivo local',
+      deviceLabel: parseDeviceLabel(ua),
+      userAgent: ua,
+    };
+  };
+
+  const resolveAuthFromAppReq = (req: AppRequest): ResolvedAuthSession | null => {
+    const token = extractToken(req);
+    if (!token) return null;
+    return resolveSessionByToken(authController.db, token, getClientMetaFromAppReq(req));
+  };
+
+  const scopedDbProxy: DbLike = {
+    prepare(sql: string) {
+      return activeWorkspace.controller.db.prepare(sql);
+    },
+    exec(sql: string) {
+      return activeWorkspace.controller.db.exec(sql);
+    },
+    pragma(sql: string) {
+      return activeWorkspace.controller.db.pragma(sql);
+    },
+    transaction<T extends (...args: any[]) => any>(fn: T): T {
+      return ((...args: any[]) => activeWorkspace.controller.db.transaction(fn)(...args)) as T;
+    },
+  };
+
+  const liveChannel =
+    typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('nexo_live_studying') : null;
+
+  const notifyLiveStudyingChanged = () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('nexo:live-studying-changed'));
+    }
+    try {
+      liveChannel?.postMessage({ type: 'changed', ts: Date.now() });
+    } catch {
+      // ignore closed channel
+    }
+  };
+
+  const scopedPlatformProxy: BackendPlatform = {
+    engineName: 'local-browser',
+    get defaultBackupDir() {
+      return activeWorkspace.platform.defaultBackupDir;
+    },
+    getNetworkInfo: () => activeWorkspace.platform.getNetworkInfo(),
+    readUploadedPayloadBytes: (file) => activeWorkspace.platform.readUploadedPayloadBytes(file),
+    saveUploadedFile: (file, detectedMime) => activeWorkspace.platform.saveUploadedFile(file, detectedMime),
+    readStoredFile: (storedName) => activeWorkspace.platform.readStoredFile(storedName),
+    deleteStoredFile: (storedName) => activeWorkspace.platform.deleteStoredFile(storedName),
+    listStoredFiles: () => activeWorkspace.platform.listStoredFiles(),
+    clearStoredFiles: () => activeWorkspace.platform.clearStoredFiles(),
+    saveBackupArchive: (backupDir, filename, data) =>
+      activeWorkspace.platform.saveBackupArchive(backupDir, filename, data),
+    readBackupArchive: (backupDir, filename) => activeWorkspace.platform.readBackupArchive(backupDir, filename),
+    deleteBackupArchive: (backupDir, filename) => activeWorkspace.platform.deleteBackupArchive(backupDir, filename),
+    sendBinary: (res, data, mime, filename, asDownload) =>
+      activeWorkspace.platform.sendBinary(res, data, mime, filename, asDownload),
+    onTimerChanged: notifyLiveStudyingChanged,
+  };
+
   const routes: RouteEntry[] = [];
 
   const addRoute = (
@@ -129,20 +297,57 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
     delete: (path, handler) => addRoute('DELETE', path, handler),
   };
 
-  registerStudyAndPlanRoutes(router, controller.db, platform);
-  registerExamsEssaysBackupRoutes(router, controller.db, platform);
-  registerStatsRoutes(router, controller.db, platform);
-  registerYieldRoutes(router, controller.db, platform);
-  registerReadingAndRepertoireRoutes(router, controller.db, platform);
-  registerPracticeRoutes(router, controller.db, platform);
-  registerReviewsAndFlashcardsRoutes(router, controller.db, platform);
-  registerPlannerRoutes(router, controller.db, platform);
-  registerWeeklyScheduleRoutes(router, controller.db, platform);
+  const authRuntime: AuthRouteRuntime = {
+    authDb: authController.db,
+    crypto: authCrypto,
+    adminPasscode: options.adminPasscode ?? null,
+    getClientMeta: getClientMetaFromAppReq,
+    getCurrentAuth: resolveAuthFromAppReq,
+    async onSessionIssued(_req, res, rawToken) {
+      activeSessionToken = rawToken;
+      res.setHeader('X-Nexo-Session-Token', rawToken);
+      if (useIdb) {
+        await idbStore.putHandle(ACTIVE_SESSION_HANDLE_KEY, rawToken);
+      }
+    },
+    async onSessionCleared() {
+      activeSessionToken = null;
+      if (useIdb) {
+        await idbStore.deleteHandle(ACTIVE_SESSION_HANDLE_KEY);
+      }
+    },
+    async getWorkspaceDbIfExists(dbKey: string) {
+      const ws = await getOrOpenWorkspace(dbKey);
+      return ws.controller.db;
+    },
+    async syncWorkspaceProfile(user: AuthUserRow) {
+      const ws = await getOrOpenWorkspace(user.db_key, user.display_name);
+      if (user.db_key !== 'main') {
+        ws.controller.db
+          .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+          .run('studentName', JSON.stringify(user.display_name), Date.now());
+        await ws.controller.flushNow();
+      }
+    },
+    onUsersOrTimersChanged: notifyLiveStudyingChanged,
+  };
+
+  registerAuthRoutes(router, authRuntime);
+  registerStudyAndPlanRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerExamsEssaysBackupRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerStatsRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerYieldRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerReadingAndRepertoireRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerPracticeRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerReviewsAndFlashcardsRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerPlannerRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerWeeklyScheduleRoutes(router, scopedDbProxy, scopedPlatformProxy);
 
   async function dispatch(
     method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
     rawPath: string,
-    body?: unknown
+    body?: unknown,
+    rawHeaders?: Record<string, string | undefined>
   ): Promise<LocalDispatchResult> {
     const clean = rawPath.startsWith('/api') ? rawPath.slice(4) : rawPath;
     const [pathnameRaw, queryString] = clean.split('?');
@@ -211,13 +416,46 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
       parsedBody = body as Record<string, unknown>;
     }
 
+    const headersLower: Record<string, string | undefined> = {};
+    if (rawHeaders) {
+      for (const [k, v] of Object.entries(rawHeaders)) {
+        headersLower[k.toLowerCase()] = v;
+      }
+    }
+
     const req: AppRequest = {
       params,
       query,
       body: parsedBody,
+      headers: headersLower,
+      ip: headersLower['x-forwarded-for'] || 'Dispositivo local',
       files: uploadedFiles,
       file: uploadedSingle,
     };
+
+    const isPublicOrAuthRoute =
+      pathname === '/health' || pathname.startsWith('/auth/') || pathname.startsWith('/admin/');
+
+    if (!isPublicOrAuthRoute) {
+      const resolved = resolveAuthFromAppReq(req);
+      if (requireAuth && !resolved) {
+        return {
+          status: 401,
+          headers: {},
+          data: {
+            error: {
+              code: 'UNAUTHORIZED',
+              message: 'Sessão não autenticada. Selecione seu perfil para entrar.',
+            },
+          },
+        };
+      }
+      if (resolved) {
+        activeWorkspace = await getOrOpenWorkspace(resolved.user.db_key, resolved.user.display_name);
+      } else {
+        activeWorkspace = workspaces.get('main')!;
+      }
+    }
 
     let statusCode = 200;
     const headers: Record<string, string> = {};
@@ -256,7 +494,8 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
     }
 
     if (method !== 'GET') {
-      await controller.flushNow();
+      await authController.flushNow();
+      await activeWorkspace.controller.flushNow();
     }
 
     return {
@@ -268,11 +507,22 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
   }
 
   return {
-    controller,
-    platform,
+    controller: mainController,
+    authController,
+    platform: scopedPlatformProxy,
     dispatch,
     close() {
-      controller.close();
+      try {
+        liveChannel?.close();
+      } catch {
+        // ignore channel close errors
+      }
+      authController.close();
+      for (const ws of workspaces.values()) {
+        ws.controller.close();
+      }
+      workspaces.clear();
     },
   };
 }
+

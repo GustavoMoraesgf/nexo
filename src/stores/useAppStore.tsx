@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../lib/api';
+import { api, clearClientApiCaches, onApiUnauthorized } from '../lib/api';
 import { playSoundEffect, playTimerChime, type SoundEffectType } from '../lib/sounds';
 import { computeNavDirection, normalizeRoutePath, type NavDirection } from '../components/motionConfig';
 import {
@@ -10,6 +10,10 @@ import {
   getStudiconForSeconds,
 } from '../shared/rules';
 import type {
+  AuthAuthenticatedUser,
+  AuthMePayload,
+  AuthProfilesPayload,
+  AuthSessionInfo,
   BackupStatus,
   ContinuousGraceState,
   Cycle,
@@ -23,6 +27,7 @@ import type {
   RunningTimer,
   StudyStreakSummary,
   ThemeMode,
+  UserProfilePublic,
 } from '../shared/types';
 
 export { playTimerChime };
@@ -37,7 +42,37 @@ export interface ToastItem {
   durationMs?: number;
 }
 
+export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
+
 interface AppContextValue {
+  authStatus: AuthStatus;
+  currentUser: AuthAuthenticatedUser | null;
+  currentSession: AuthSessionInfo | null;
+  clientIp: string;
+  clientDevice: string;
+  profiles: UserProfilePublic[];
+  refreshAuth: () => Promise<void>;
+  loginProfile: (opts: {
+    profileId?: number;
+    username?: string;
+    password: string;
+    rememberDevice: boolean;
+  }) => Promise<AuthMePayload>;
+  bootstrapAdmin: (opts: {
+    profileId?: number;
+    password: string;
+    displayName?: string;
+    rememberDevice: boolean;
+  }) => Promise<AuthMePayload>;
+  registerProfile: (opts: {
+    displayName: string;
+    username?: string;
+    password: string;
+    avatarColor?: string;
+    bio?: string | null;
+    rememberDevice: boolean;
+  }) => Promise<AuthMePayload>;
+  logout: () => Promise<void>;
   route: string;
   navigate: (to: string) => void;
   goBack: () => void;
@@ -133,6 +168,8 @@ const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
   ['/backup', 'Backup'],
   ['/lixeira', 'Lixeira'],
   ['/ajustes', 'Ajustes'],
+  ['/ranking', 'Ranking dos Usuários'],
+  ['/admin', 'Administração de Perfis'],
 ];
 
 function getPageTitleForRoute(routeValue: string): string {
@@ -144,7 +181,19 @@ function getPageTitleForRoute(routeValue: string): string {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+const DEFAULT_SETTINGS_SNAPSHOT: Record<string, unknown> = {
+  glassTransparency: 72,
+  accentColor: null,
+};
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
+  const [currentUser, setCurrentUser] = useState<AuthAuthenticatedUser | null>(null);
+  const [currentSession, setCurrentSession] = useState<AuthSessionInfo | null>(null);
+  const [clientIp, setClientIp] = useState<string>('');
+  const [clientDevice, setClientDevice] = useState<string>('');
+  const [profiles, setProfiles] = useState<UserProfilePublic[]>([]);
+
   const [route, setRoute] = useState<string>(() => window.location.pathname + window.location.search || '/');
   const [routeHistory, setRouteHistory] = useState<string[]>(() => [window.location.pathname + window.location.search || '/']);
   const [navDirection, setNavDirection] = useState<NavDirection>(1);
@@ -168,10 +217,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
   const [showBackupModal, setShowBackupModal] = useState(false);
-  const [settings, setSettings] = useState<Record<string, unknown>>({
-    glassTransparency: 72,
-    accentColor: null,
-  });
+  const [settings, setSettings] = useState<Record<string, unknown>>(DEFAULT_SETTINGS_SNAPSHOT);
   const [activeCycle, setActiveCycle] = useState<Cycle | null>(null);
   const [ddays, setDdays] = useState<DDay[]>([]);
   const [milestoneSummary, setMilestoneSummary] = useState<MilestoneSummaryPayload | null>(null);
@@ -183,6 +229,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const lastStudiconLevelRef = useRef<number | null>(null);
 
   const bumpData = useCallback(() => setDataVersion((v) => v + 1), []);
+
+  const resetWorkspaceClientState = useCallback(() => {
+    setRunningTimer(null);
+    setElapsedSec(0);
+    setContinuousGrace(null);
+    setGraceRemainingSec(0);
+    setFocusModeOpenState(false);
+    focusModeOpenRef.current = false;
+    setDayDrawerDate(null);
+    setSearchOpen(false);
+    setShowBackupModal(false);
+    setBackupStatus(null);
+    setSettings(DEFAULT_SETTINGS_SNAPSHOT);
+    setThemeState('dark');
+    setActiveCycle(null);
+    setDdays([]);
+    setMilestoneSummary(null);
+    setGamificationSummary(null);
+    setStudyStreak(null);
+    setMetaLoaded(false);
+    lastStudiconLevelRef.current = null;
+  }, []);
 
   const playSound = useCallback(
     (type: SoundEffectType) => {
@@ -475,7 +543,110 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshAuth = useCallback(async () => {
+    try {
+      const payload = await api.get<AuthProfilesPayload>('/auth/profiles');
+      setProfiles(payload.profiles);
+      setClientIp(payload.session.clientIp || '');
+      setClientDevice(payload.session.clientDevice || '');
+      if (payload.session.authenticated && payload.session.user) {
+        setCurrentUser(payload.session.user);
+        setCurrentSession(payload.session.currentSession);
+        setAuthStatus('authenticated');
+      } else {
+        setCurrentUser(null);
+        setCurrentSession(null);
+        setAuthStatus('unauthenticated');
+      }
+    } catch {
+      setCurrentUser(null);
+      setCurrentSession(null);
+      setAuthStatus('unauthenticated');
+    }
+  }, []);
+
+  const applyAuthenticatedPayload = useCallback(
+    async (payload: AuthMePayload) => {
+      await clearClientApiCaches();
+      resetWorkspaceClientState();
+      setCurrentUser(payload.user);
+      setCurrentSession(payload.currentSession);
+      setClientIp(payload.clientIp || '');
+      setClientDevice(payload.clientDevice || '');
+      setAuthStatus('authenticated');
+      bumpData();
+      void refreshAuth();
+    },
+    [bumpData, refreshAuth, resetWorkspaceClientState]
+  );
+
+  const loginProfile = useCallback(
+    async (opts: { profileId?: number; username?: string; password: string; rememberDevice: boolean }) => {
+      const payload = await api.post<AuthMePayload>('/auth/login', opts);
+      await applyAuthenticatedPayload(payload);
+      return payload;
+    },
+    [applyAuthenticatedPayload]
+  );
+
+  const bootstrapAdmin = useCallback(
+    async (opts: { profileId?: number; password: string; displayName?: string; rememberDevice: boolean }) => {
+      const payload = await api.post<AuthMePayload>('/auth/bootstrap-admin', opts);
+      await applyAuthenticatedPayload(payload);
+      return payload;
+    },
+    [applyAuthenticatedPayload]
+  );
+
+  const registerProfile = useCallback(
+    async (opts: {
+      displayName: string;
+      username?: string;
+      password: string;
+      avatarColor?: string;
+      bio?: string | null;
+      rememberDevice: boolean;
+    }) => {
+      const payload = await api.post<AuthMePayload>('/auth/register', opts);
+      await applyAuthenticatedPayload(payload);
+      return payload;
+    },
+    [applyAuthenticatedPayload]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await api.post('/auth/logout', {});
+    } catch {
+      // ignore network error during logout
+    }
+    await clearClientApiCaches();
+    resetWorkspaceClientState();
+    setCurrentUser(null);
+    setCurrentSession(null);
+    setAuthStatus('unauthenticated');
+    window.history.pushState({}, '', '/');
+    setRoute('/');
+    setRouteHistory(['/']);
+    await refreshAuth();
+  }, [refreshAuth, resetWorkspaceClientState]);
+
   useEffect(() => {
+    void refreshAuth();
+  }, [refreshAuth]);
+
+  useEffect(() => {
+    return onApiUnauthorized(() => {
+      resetWorkspaceClientState();
+      setCurrentUser(null);
+      setCurrentSession(null);
+      setAuthStatus('unauthenticated');
+      void refreshAuth();
+    });
+  }, [refreshAuth, resetWorkspaceClientState]);
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     refreshMeta();
     refreshTimer();
     refreshBackupStatus().then(() => {
@@ -491,13 +662,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .catch(() => {});
       }
     });
-  }, [refreshMeta, refreshTimer, refreshBackupStatus]);
+  }, [authStatus, currentUser?.id, refreshMeta, refreshTimer, refreshBackupStatus]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
     const onFocus = () => refreshTimer();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [refreshTimer]);
+  }, [authStatus, refreshTimer]);
 
   // Keep browser/app tab title cleanly synchronized with current route ("Nexo - <Página>")
   useEffect(() => {
@@ -728,6 +900,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
+        authStatus,
+        currentUser,
+        currentSession,
+        clientIp,
+        clientDevice,
+        profiles,
+        refreshAuth,
+        loginProfile,
+        bootstrapAdmin,
+        registerProfile,
+        logout,
         route,
         navigate,
         goBack,

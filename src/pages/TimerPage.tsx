@@ -22,11 +22,14 @@ import {
   Pause,
   Award,
   Maximize2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { api, ApiError } from '../lib/api';
 import { ColorPicker } from '../components/ColorPicker';
 import { StudiconDisplay } from '../components/StudiconDisplay';
+import { LiveStudyingSection } from '../components/LiveStudyingSection';
 import { MilestoneBadgeArt, getMilestoneVisualAuraStyle } from '../components/MilestoneBadgeArt';
 import {
   SegmentedPills,
@@ -69,7 +72,7 @@ import {
 } from '../shared/rules';
 import type { Book, EnemArea, ReadingMedium, Subject, Task } from '../shared/types';
 
-type MainTab = 'timer' | 'livros' | 'estatisticas' | 'planejador';
+type MainTab = 'timer' | 'livros' | 'estudando' | 'estatisticas' | 'planejador';
 type StatsMode = 'period' | 'daily' | 'weekly' | 'monthly';
 
 const HEAT_VARS = ['var(--heat-0)', 'var(--heat-1)', 'var(--heat-2)', 'var(--heat-3)', 'var(--heat-4)', 'var(--heat-5)'];
@@ -93,6 +96,7 @@ export function TimerPage() {
     setDayDrawerDate,
     ddays,
     settings,
+    updateSettings,
     pomodoroConfig,
     milestoneSummary,
     gamificationSummary,
@@ -102,6 +106,11 @@ export function TimerPage() {
     bumpData,
     pushToast,
   } = useAppStore();
+
+  const showTimerStudicon = settings.showTimerStudicon !== false;
+  const toggleTimerStudicon = () => {
+    void updateSettings({ showTimerStudicon: !showTimerStudicon });
+  };
 
   const urlParams = new URLSearchParams(route.split('?')[1] || '');
   const initialTab = (urlParams.get('tab') as MainTab) || 'timer';
@@ -213,7 +222,7 @@ export function TimerPage() {
 
   useEffect(() => {
     const qTab = new URLSearchParams(route.split('?')[1] || '').get('tab') as MainTab | null;
-    if (qTab && ['timer', 'livros', 'estatisticas', 'planejador'].includes(qTab)) {
+    if (qTab && ['timer', 'livros', 'estudando', 'estatisticas', 'planejador'].includes(qTab)) {
       setActiveTab(qTab);
     }
   }, [route]);
@@ -1295,6 +1304,9 @@ export function TimerPage() {
                     <button type="button" role="menuitem" onClick={() => { setHideZero(!hideZero); setDisplayMenuOpen(false); }} className="w-full text-left px-3 py-2 rounded-xl hover:bg-[var(--surface-2)]/80">
                       {hideZero ? 'Mostrar matérias zeradas' : 'Ocultar matérias zeradas'}
                     </button>
+                    <button type="button" role="menuitem" onClick={() => { toggleTimerStudicon(); setDisplayMenuOpen(false); }} className="w-full text-left px-3 py-2 rounded-xl hover:bg-[var(--surface-2)]/80">
+                      {showTimerStudicon ? 'Ocultar ícone de estudo' : 'Mostrar ícone de estudo'}
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>,
@@ -1329,13 +1341,15 @@ export function TimerPage() {
             )}
           </div>
 
-          <StudiconDisplay
-            continuousSec={continuousElapsedSec}
-            variant="timer"
-            isRunning={Boolean(runningTimer)}
-            isPaused={Boolean(runningTimer?.paused_at)}
-            streakDays={studyStreak?.currentStreak ?? gamificationSummary?.streakDays ?? 0}
-          />
+          {showTimerStudicon && (
+            <StudiconDisplay
+              continuousSec={continuousElapsedSec}
+              variant="timer"
+              isRunning={Boolean(runningTimer)}
+              isPaused={Boolean(runningTimer?.paused_at)}
+              streakDays={studyStreak?.currentStreak ?? gamificationSummary?.streakDays ?? 0}
+            />
+          )}
         </div>
 
         {runningTimer && continuousElapsedSec > 0 && (
@@ -1361,8 +1375,8 @@ export function TimerPage() {
             </button>
           </div>
         )}
-        {milestoneSummary && (
-          <div className="flex justify-center pt-1">
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {milestoneSummary && (
             <button
               type="button"
               onClick={() => navigate('/marcos')}
@@ -1385,11 +1399,22 @@ export function TimerPage() {
                   : `${milestoneSummary.totalStudyHours.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}h · Marcos (${milestoneSummary.unlockedCount}/${milestoneSummary.totalCount})`}
               </span>
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={toggleTimerStudicon}
+            aria-pressed={showTimerStudicon}
+            aria-label={showTimerStudicon ? 'Ocultar ícone de estudo' : 'Mostrar ícone de estudo'}
+            title={showTimerStudicon ? 'Ocultar ícone de estudo' : 'Mostrar ícone de estudo'}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--surface-2)]/75 border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+          >
+            {showTimerStudicon ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />}
+            <span>{showTimerStudicon ? 'Ocultar ícone' : 'Mostrar ícone'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* 4 Underlined Tabs (YPT Print 1): Timer · Livros · Estatísticas · Planejador */}
+      {/* 5 Underlined Tabs: Timer · Livros · Estudando agora · Estatísticas · Planejador */}
       <UnderlineTabs
         groupId="timer-main"
         value={activeTab}
@@ -1397,6 +1422,7 @@ export function TimerPage() {
         options={[
           { value: 'timer', label: 'Timer' },
           { value: 'livros', label: 'Livros' },
+          { value: 'estudando', label: 'Estudando agora' },
           { value: 'estatisticas', label: 'Estatísticas' },
           { value: 'planejador', label: 'Planejador' },
         ]}
@@ -1956,6 +1982,18 @@ export function TimerPage() {
               })}
             </div>
           )}
+        </motion.div>
+      )}
+
+      {/* TAB 3: PESSOAS ESTUDANDO AGORA */}
+      {activeTab === 'estudando' && (
+        <motion.div
+          key="tab-timer-live-studying"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: IOS_ROUTE_EASE }}
+        >
+          <LiveStudyingSection runningTimer={runningTimer} />
         </motion.div>
       )}
 

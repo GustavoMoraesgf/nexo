@@ -56,7 +56,37 @@ async function getLocalBackend() {
   return localBackendPromise;
 }
 
-async function handleFetchResponse<T>(res: Response): Promise<T> {
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onApiUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
+}
+
+export async function clearClientApiCaches(): Promise<void> {
+  if (typeof caches !== 'undefined') {
+    try {
+      await caches.delete('nexo-api-cache');
+    } catch {
+      // ignore cache cleanup errors
+    }
+  }
+}
+
+function notifyIfUnauthorized(status: number, path: string) {
+  if (status === 401 && !path.startsWith('/auth/')) {
+    for (const cb of unauthorizedListeners) {
+      try {
+        cb();
+      } catch {
+        // ignore listener failure
+      }
+    }
+  }
+}
+
+async function handleFetchResponse<T>(res: Response, path: string): Promise<T> {
   const text = await res.text();
   let data: Record<string, unknown> = {};
   if (text) {
@@ -70,15 +100,17 @@ async function handleFetchResponse<T>(res: Response): Promise<T> {
     }
   }
   if (!res.ok) {
+    notifyIfUnauthorized(res.status, path);
     const errObj = data.error as { message?: string; code?: string } | undefined;
     throw new ApiError(errObj?.message || `Erro ${res.status}`, errObj?.code || 'HTTP_ERROR', res.status, data);
   }
   return data as T;
 }
 
-function handleLocalResult<T>(res: LocalDispatchResult): T {
+function handleLocalResult<T>(res: LocalDispatchResult, path: string): T {
   const dataObj = (res.data && typeof res.data === 'object' ? res.data : {}) as Record<string, unknown>;
   if (res.status < 200 || res.status >= 300) {
+    notifyIfUnauthorized(res.status, path);
     const errObj = dataObj.error as { message?: string; code?: string } | undefined;
     throw new ApiError(errObj?.message || `Erro ${res.status}`, errObj?.code || 'HTTP_ERROR', res.status, res.data);
   }
@@ -98,67 +130,83 @@ export const api = {
   async get<T>(path: string): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
-      const res = await fetch(`/api${path}`, { cache: 'no-store' });
-      return handleFetchResponse<T>(res);
+      const res = await fetch(`/api${path}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'Nexo' },
+      });
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('GET', path));
+    return handleLocalResult<T>(await backend.dispatch('GET', path), path);
   },
   async post<T>(path: string, body?: unknown): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
       const res = await fetch(`/api${path}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Nexo' },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
-      return handleFetchResponse<T>(res);
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('POST', path, body));
+    return handleLocalResult<T>(await backend.dispatch('POST', path, body), path);
   },
   async patch<T>(path: string, body: unknown): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
       const res = await fetch(`/api${path}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Nexo' },
         body: JSON.stringify(body),
       });
-      return handleFetchResponse<T>(res);
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('PATCH', path, body));
+    return handleLocalResult<T>(await backend.dispatch('PATCH', path, body), path);
   },
   async put<T>(path: string, body: unknown): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
       const res = await fetch(`/api${path}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Nexo' },
         body: JSON.stringify(body),
       });
-      return handleFetchResponse<T>(res);
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('PUT', path, body));
+    return handleLocalResult<T>(await backend.dispatch('PUT', path, body), path);
   },
   async del<T>(path: string): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
-      const res = await fetch(`/api${path}`, { method: 'DELETE' });
-      return handleFetchResponse<T>(res);
+      const res = await fetch(`/api${path}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'Nexo' },
+      });
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('DELETE', path));
+    return handleLocalResult<T>(await backend.dispatch('DELETE', path), path);
   },
   async upload<T>(path: string, formData: FormData): Promise<T> {
     const engine = await getBackendEngine();
     if (engine === 'node') {
-      const res = await fetch(`/api${path}`, { method: 'POST', body: formData });
-      return handleFetchResponse<T>(res);
+      const res = await fetch(`/api${path}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'Nexo' },
+        body: formData,
+      });
+      return handleFetchResponse<T>(res, path);
     }
     const backend = await getLocalBackend();
-    return handleLocalResult<T>(await backend.dispatch('POST', path, formData));
+    return handleLocalResult<T>(await backend.dispatch('POST', path, formData), path);
   },
 };

@@ -29,6 +29,8 @@ export interface AppRequest {
   params: Record<string, string>;
   query: Record<string, string | undefined>;
   body: any;
+  headers?: Record<string, string | undefined>;
+  ip?: string;
   files?: UploadedFilePayload[];
   file?: UploadedFilePayload;
 }
@@ -68,4 +70,6 @@ export interface BackendPlatform {
   deleteBackupArchive(backupDir: string, filename: string): Promise<void>;
   // Binary downloads / previews
   sendBinary(res: AppResponse, data: Uint8Array, mime: string, filename: string, asDownload: boolean): void;
+  // Real-time live studying presence hook
+  onTimerChanged?: () => void;
 }

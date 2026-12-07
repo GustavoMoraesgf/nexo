@@ -7,17 +7,30 @@ import {
   getPendingMigrations,
   logActivity as sharedLogActivity,
 } from '../../src/shared/backend/schema.ts';
+import { ensureInitialData as sharedEnsureInitialData } from '../../src/shared/backend/seed.ts';
+import { initAuthSchema } from '../../src/shared/backend/auth.ts';
 import type { DbLike } from '../../src/shared/backend/types.ts';
 
 export { SCHEMA_VERSION };
 
-export function resolveDataPaths(customBase?: string) {
+export interface DataPaths {
+  rootDir: string;
+  dataDir: string;
+  uploadsDir: string;
+  logsDir: string;
+  defaultBackupDir: string;
+  dbPath: string;
+  authDbPath: string;
+}
+
+export function resolveDataPaths(customBase?: string): DataPaths {
   const rootDir = customBase ?? process.cwd();
   const dataDir = process.env.ENEM_DATA_DIR || path.join(rootDir, 'data');
   const uploadsDir = path.join(dataDir, 'uploads');
   const logsDir = path.join(dataDir, 'logs');
   const defaultBackupDir = path.join(rootDir, 'Backups ENEM');
   const dbPath = process.env.ENEM_DB_PATH || path.join(dataDir, 'enem.db');
+  const authDbPath = path.join(dataDir, 'auth.db');
 
   for (const dir of [dataDir, uploadsDir, logsDir, defaultBackupDir]) {
     if (!fs.existsSync(dir)) {
@@ -25,7 +38,7 @@ export function resolveDataPaths(customBase?: string) {
     }
   }
 
-  return { rootDir, dataDir, uploadsDir, logsDir, defaultBackupDir, dbPath };
+  return { rootDir, dataDir, uploadsDir, logsDir, defaultBackupDir, dbPath, authDbPath };
 }
 
 function openVerifiedSqlite(dbPath: string): Database.Database {
@@ -66,30 +79,32 @@ function quarantineSidecars(dbPath: string, logsDir: string) {
   }
 }
 
+function openWithRecovery(dbPath: string, logsDir: string): Database.Database {
+  try {
+    return openVerifiedSqlite(dbPath);
+  } catch (firstErr) {
+    console.warn('[Nexo] Falha ao abrir banco SQLite, tentando recuperar WAL/SHM:', firstErr);
+    quarantineSidecars(dbPath, logsDir);
+    try {
+      return openVerifiedSqlite(dbPath);
+    } catch (secondErr) {
+      console.error('[Nexo] Banco SQLite corrompido; movendo para logs e recriando:', secondErr);
+      if (fs.existsSync(dbPath)) {
+        try {
+          fs.renameSync(dbPath, path.join(logsDir, `${path.basename(dbPath)}.corrupt-${Date.now()}`));
+        } catch {
+          fs.unlinkSync(dbPath);
+        }
+      }
+      return openVerifiedSqlite(dbPath);
+    }
+  }
+}
+
 export function initDatabase(customBase?: string) {
   const paths = resolveDataPaths(customBase);
   const existed = fs.existsSync(paths.dbPath);
-
-  let db: Database.Database;
-  try {
-    db = openVerifiedSqlite(paths.dbPath);
-  } catch (firstErr) {
-    console.warn('[Nexo] Falha ao abrir banco SQLite, tentando recuperar WAL/SHM:', firstErr);
-    quarantineSidecars(paths.dbPath, paths.logsDir);
-    try {
-      db = openVerifiedSqlite(paths.dbPath);
-    } catch (secondErr) {
-      console.error('[Nexo] Banco SQLite principal corrompido; movendo para logs e recriando:', secondErr);
-      if (fs.existsSync(paths.dbPath)) {
-        try {
-          fs.renameSync(paths.dbPath, path.join(paths.logsDir, `enem.corrupt-${Date.now()}.db`));
-        } catch {
-          fs.unlinkSync(paths.dbPath);
-        }
-      }
-      db = openVerifiedSqlite(paths.dbPath);
-    }
-  }
+  const db = openWithRecovery(paths.dbPath, paths.logsDir);
 
   const dbLike = db as unknown as DbLike;
   const pending = getPendingMigrations(dbLike);
@@ -108,6 +123,70 @@ export function initDatabase(customBase?: string) {
   return { db, paths };
 }
 
+export function initAuthDatabase(paths: DataPaths): Database.Database {
+  const authDb = openWithRecovery(paths.authDbPath, paths.logsDir);
+  initAuthSchema(authDb as unknown as DbLike);
+  return authDb;
+}
+
+export function assertSafeDbKey(dbKey: string): string {
+  if (!/^[a-zA-Z0-9_-]{3,64}$/.test(dbKey)) {
+    throw new Error('Identificador de workspace inválido');
+  }
+  return dbKey;
+}
+
+export function resolveWorkspacePaths(dbKey: string, paths: DataPaths) {
+  const safeKey = assertSafeDbKey(dbKey);
+  if (safeKey === 'main') {
+    return {
+      dbPath: paths.dbPath,
+      uploadsDir: paths.uploadsDir,
+      defaultBackupDir: paths.defaultBackupDir,
+    };
+  }
+  const userDir = path.join(paths.dataDir, 'users', safeKey);
+  const uploadsDir = path.join(userDir, 'uploads');
+  const defaultBackupDir = path.join(paths.defaultBackupDir, 'users', safeKey);
+  for (const dir of [userDir, uploadsDir, defaultBackupDir]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+  return {
+    dbPath: path.join(userDir, 'enem.db'),
+    uploadsDir,
+    defaultBackupDir,
+  };
+}
+
+export function openUserWorkspaceDatabase(dbKey: string, paths: DataPaths, displayName?: string) {
+  const wsPaths = resolveWorkspacePaths(dbKey, paths);
+  const db = openWithRecovery(wsPaths.dbPath, paths.logsDir);
+  const dbLike = db as unknown as DbLike;
+  applyPendingMigrations(dbLike);
+  sharedEnsureInitialData(dbLike, wsPaths.defaultBackupDir);
+
+  if (displayName && dbKey !== 'main') {
+    const existingNameRow = dbLike
+      .prepare("SELECT value FROM settings WHERE key = 'studentName'")
+      .get() as { value: string } | undefined;
+    let currentName = '';
+    try {
+      currentName = existingNameRow ? String(JSON.parse(existingNameRow.value)) : '';
+    } catch {
+      currentName = '';
+    }
+    if (!currentName || currentName.toLowerCase() === 'estudante enem') {
+      dbLike
+        .prepare('INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+        .run('studentName', JSON.stringify(displayName), Date.now());
+    }
+  }
+
+  return { db, wsPaths };
+}
+
 export function logActivity(
   db: Database.Database,
   entity: string,
@@ -118,3 +197,4 @@ export function logActivity(
 ) {
   sharedLogActivity(db as unknown as DbLike, entity, entityId, action, summary, countChange);
 }
+

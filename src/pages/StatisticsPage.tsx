@@ -14,7 +14,9 @@ import {
   ChevronDown,
   ChevronUp,
   TrendingUp,
+  Trophy,
 } from 'lucide-react';
+import { RankingSection } from './RankingPage';
 import {
   ResponsiveContainer,
   BarChart,
@@ -53,7 +55,7 @@ import {
 
 type StatsRange = 'all' | '7d' | '30d' | '90d' | 'cycle' | 'custom';
 type StatsSectionKey = 'overview' | 'study' | 'customExams' | 'enemPast' | 'vestibulares' | 'essays' | 'reading' | 'habits';
-type StatsTab = 'all' | StatsSectionKey;
+type StatsTab = 'all' | StatsSectionKey | 'ranking';
 
 interface FullStatsPayload {
   meta: {
@@ -636,6 +638,7 @@ const SECTION_TABS: Array<{ key: StatsTab; label: string }> = [
   { key: 'essays', label: 'Redações' },
   { key: 'reading', label: 'Leituras & Repertórios' },
   { key: 'habits', label: 'Erros & Hábitos' },
+  { key: 'ranking', label: 'Ranking' },
 ];
 
 const REASON_LABELS: Record<string, string> = {
@@ -744,6 +747,14 @@ export function StatisticsPage() {
             <h2 className="text-xl font-display font-bold tracking-tight">Estatísticas</h2>
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/ranking')}
+              className="px-3 py-1.5 rounded-xl bg-[var(--accent)]/12 hover:bg-[var(--accent)]/20 text-[var(--accent)] border border-[var(--accent)]/25 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              Ranking dos Usuários
+            </button>
             <button
               type="button"
               onClick={() => navigate('/rendimento')}
@@ -2572,6 +2583,7 @@ export function StatisticsPage() {
 
         </section>
       )}
+      {activeTab === 'ranking' && <RankingSection embedded />}
         </motion.div>
       </AnimatePresence>
     </div>

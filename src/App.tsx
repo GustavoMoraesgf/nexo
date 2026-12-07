@@ -25,6 +25,9 @@ import { ErrorsPage } from './pages/ErrorsPage';
 import { CountdownPage } from './pages/CountdownPage';
 import { PlannerPage } from './pages/PlannerPage';
 import { WeeklySchedulePage } from './pages/WeeklySchedulePage';
+import { AuthProfilesPage } from './pages/AuthProfilesPage';
+import { AdminUsersPage } from './pages/AdminUsersPage';
+import { RankingPage } from './pages/RankingPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
@@ -52,8 +55,13 @@ const routeSlideVariants = {
   }),
 };
 
-function renderPageForPath(path: string) {
+function renderPageForPath(path: string, role?: string) {
   if (path === '/' || path === '') return <DashboardPage />;
+  if (path.startsWith('/admin')) {
+    if (role === 'admin') return <AdminUsersPage />;
+    return <AdminUsersPage />;
+  }
+  if (path.startsWith('/ranking')) return <RankingPage />;
   if (path.startsWith('/plano')) return <PlannerPage />;
   if (path.startsWith('/estatisticas')) return <StatisticsPage />;
   if (path.startsWith('/rendimento')) return <YieldPage />;
@@ -101,7 +109,7 @@ function renderPageForPath(path: string) {
 }
 
 function RouteView() {
-  const { route, navDirection } = useAppStore();
+  const { route, navDirection, currentUser } = useAppStore();
   const path = normalizeRoutePath(route);
 
   useEffect(() => {
@@ -119,9 +127,37 @@ function RouteView() {
         exit="exit"
         transition={{ duration: 0.14, ease: IOS_ROUTE_EASE }}
       >
-        {renderPageForPath(path)}
+        {renderPageForPath(path, currentUser?.role)}
       </motion.div>
     </AnimatePresence>
+  );
+}
+
+function AppContent() {
+  const { authStatus } = useAppStore();
+
+  if (authStatus === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 text-[var(--text-primary)]">
+        <div className="rounded-[24px] liquid-glass px-7 py-6 flex flex-col items-center gap-3 text-center">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center font-display font-bold text-lg shadow">
+            N
+          </div>
+          <div className="text-sm font-semibold">Carregando perfis do Nexo...</div>
+          <div className="text-xs text-[var(--text-tertiary)]">Verificando sessão deste dispositivo</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus === 'unauthenticated') {
+    return <AuthProfilesPage />;
+  }
+
+  return (
+    <Layout>
+      <RouteView />
+    </Layout>
   );
 }
 
@@ -129,9 +165,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AppProvider>
-        <Layout>
-          <RouteView />
-        </Layout>
+        <AppContent />
       </AppProvider>
     </MotionConfig>
   );

@@ -24,6 +24,10 @@ import {
   BellOff,
   Eye,
   EyeOff,
+  LogOut,
+  ShieldCheck,
+  UserCog,
+  Trophy,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Subject } from '../shared/types';
@@ -93,11 +97,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
     milestoneSummary,
     gamificationSummary,
     studyStreak,
+    currentUser,
+    clientIp,
+    clientDevice,
+    logout,
   } = useAppStore();
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [newMenuPos, setNewMenuPos] = useState<PopoverPositionResult | null>(null);
   const newBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [accountMenuPos, setAccountMenuPos] = useState<PopoverPositionResult | null>(null);
+  const accountBtnRef = useRef<HTMLButtonElement | null>(null);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [pwaModalOpen, setPwaModalOpen] = useState(false);
   const [focusPureMode, setFocusPureMode] = useState(false);
@@ -164,6 +175,54 @@ export function Layout({ children }: { children: React.ReactNode }) {
     };
   }, [newMenuOpen]);
 
+  const toggleAccountMenu = () => {
+    setNewMenuOpen(false);
+    setAccountMenuOpen((prev) => {
+      const next = !prev;
+      if (next && accountBtnRef.current) {
+        setAccountMenuPos(
+          computePopoverPosition(
+            accountBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            260,
+            245,
+            'right'
+          )
+        );
+      }
+      return next;
+    });
+  };
+
+  React.useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setAccountMenuOpen(false);
+      }
+    };
+    const onReposition = () => {
+      if (accountBtnRef.current) {
+        setAccountMenuPos(
+          computePopoverPosition(
+            accountBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            260,
+            245,
+            'right'
+          )
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onReposition);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onReposition);
+    };
+  }, [accountMenuOpen]);
+
   React.useEffect(() => {
     if (!moreSheetOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -197,7 +256,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const dockItems = useMemo(() => normalizeQuickDock(settings.quickDockItems), [settings.quickDockItems]);
   const dockScrollMode = normalizeDockScrollMode(settings.dockScrollMode);
-  const dockForceExpanded = dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen;
+  const dockForceExpanded = dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen || accountMenuOpen;
 
   const [dockTracker, setDockTracker] = useState<DockScrollTracker>(() =>
     createDockScrollTracker(typeof window !== 'undefined' ? window.scrollY : 0)
@@ -331,7 +390,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage]);
+  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color]);
 
   const backupDotColor =
     backupStatus?.level === 'overdue'
@@ -699,6 +758,143 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 >
                   <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:rotate-45" />
                 </motion.button>
+
+                {currentUser && (
+                  <div className="relative shrink-0">
+                    <motion.button
+                      ref={accountBtnRef}
+                      type="button"
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={toggleAccountMenu}
+                      aria-expanded={accountMenuOpen}
+                      aria-haspopup="menu"
+                      aria-label={`Conta: ${currentUser.display_name}`}
+                      className="flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full hover:bg-[var(--surface-2)]/70 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span
+                        className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0 shadow-sm"
+                        style={{ backgroundColor: currentUser.avatar_color || '#FF7A1F' }}
+                      >
+                        {currentUser.display_name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] max-w-[90px] truncate">
+                        {currentUser.display_name.split(/\s+/)[0]}
+                      </span>
+                    </motion.button>
+
+                    {typeof document !== 'undefined' &&
+                      createPortal(
+                        <AnimatePresence>
+                          {accountMenuOpen && accountMenuPos && (
+                            <div
+                              key="account-menu-dismiss"
+                              className="fixed inset-0 z-[89]"
+                              onClick={() => setAccountMenuOpen(false)}
+                            />
+                          )}
+                          {accountMenuOpen && accountMenuPos && (
+                            <motion.div
+                              key="account-menu-popover"
+                              role="menu"
+                              aria-label="Menu do perfil"
+                              initial={{ opacity: 0, scale: 0.93, y: -6 }}
+                              animate={{ opacity: 1, scale: 1, y: 0 }}
+                              exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                              transition={IOS_SHEET_SPRING}
+                              style={{
+                                position: 'fixed',
+                                top: accountMenuPos.top,
+                                left: accountMenuPos.left,
+                                width: accountMenuPos.minWidth,
+                                transformOrigin: 'top right',
+                                zIndex: 90,
+                              }}
+                              className="rounded-2xl liquid-popover p-2 space-y-1"
+                            >
+                              <div className="px-2.5 py-2 border-b border-[var(--border-hairline)]/60 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold truncate">{currentUser.display_name}</span>
+                                  {currentUser.role === 'admin' && (
+                                    <span className="text-[10px] font-semibold text-[var(--accent)] inline-flex items-center gap-0.5 shrink-0">
+                                      <ShieldCheck className="w-3 h-3" /> Admin
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
+                                  @{currentUser.username}
+                                </div>
+                                {(clientDevice || clientIp) && (
+                                  <div className="text-[10.5px] text-[var(--text-tertiary)] truncate pt-0.5">
+                                    {clientDevice || 'Navegador'}
+                                    {clientIp ? ` · ${clientIp}` : ''}
+                                  </div>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  navigate('/ranking');
+                                }}
+                                className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
+                              >
+                                <Trophy className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                <span>Ranking dos usuários</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  navigate('/ajustes?section=perfil-conta');
+                                }}
+                                className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
+                              >
+                                <UserCog className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                <span>Meu perfil e dispositivos</span>
+                              </button>
+
+                              {currentUser.role === 'admin' && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    navigate('/admin');
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2 font-medium text-[var(--accent)]"
+                                >
+                                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Painel Admin · Usuários</span>
+                                </button>
+                              )}
+
+                              <div className="pt-1 border-t border-[var(--border-hairline)]/60">
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    void logout();
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--semantic-error)]/10 text-[var(--semantic-error)] transition-colors flex items-center gap-2 font-medium"
+                                >
+                                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Trocar perfil / Sair</span>
+                                </button>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>,
+                        document.body
+                      )}
+                  </div>
+                )}
 
                 <span className="h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0" />
 
@@ -1393,12 +1589,59 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       transition={IOS_ICON_SPRING}
                       onClick={() => {
                         setMoreSheetOpen(false);
+                        navigate('/ranking');
+                      }}
+                      className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
+                    >
+                      <Trophy className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Ranking dos usuários</span>
+                    </motion.button>
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => {
+                        setMoreSheetOpen(false);
                         setPwaModalOpen(true);
                       }}
                       className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
                     >
                       <Smartphone className="w-4 h-4 shrink-0" />
                       <span className="truncate">Instalar no celular</span>
+                    </motion.button>
+
+                    {currentUser?.role === 'admin' && (
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.96 }}
+                        transition={IOS_ICON_SPRING}
+                        onClick={() => {
+                          setMoreSheetOpen(false);
+                          navigate('/admin');
+                        }}
+                        className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
+                      >
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        <span className="truncate">Gerenciar usuários</span>
+                      </motion.button>
+                    )}
+
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={IOS_ICON_SPRING}
+                      onClick={() => {
+                        setMoreSheetOpen(false);
+                        void logout();
+                      }}
+                      className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--surface-2)]/75 border border-[var(--semantic-error)]/35 text-[var(--semantic-error)] text-xs font-semibold text-left"
+                    >
+                      <LogOut className="w-4 h-4 shrink-0" />
+                      <span className="truncate">Trocar perfil / Sair</span>
                     </motion.button>
                   </div>
                 </motion.div>

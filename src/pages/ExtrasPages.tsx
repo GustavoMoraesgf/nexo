@@ -33,6 +33,11 @@ import {
   ArrowLeft,
   ChevronDown,
   Clock,
+  Check,
+  KeyRound,
+  LogOut,
+  ShieldCheck,
+  UserCog,
 } from 'lucide-react';
 import { api, ApiError, getBackendEngine } from '../lib/api';
 import { downloadOfflineWindowsBundle } from '../lib/localFiles';
@@ -43,6 +48,7 @@ import { LiquidSelect } from '../components/LiquidSelect';
 import { BackupRestoreSection } from '../components/BackupRestoreSection';
 import { SegmentedPills, SpringModal, TactileBackButton } from '../components/MotionPrimitives';
 import { useAppStore } from '../stores/useAppStore';
+import { AUTH_PROFILE_COLORS } from '../shared/backend/auth';
 import {
   ACCENT_COLOR_PRESETS,
   DEFAULT_POMODORO_CONFIG,
@@ -66,7 +72,19 @@ import {
   normalizeExamTimerConfig,
   splitMinutesToHM,
 } from '../shared/examTimers';
-import type { DockScrollMode, ErrorNote, ExamBoard, ExamSession, ExamTimerConfig, Goal, LibraryItem, Repertoire, Subject, ThemeMode } from '../shared/types';
+import type {
+  AuthSessionInfo,
+  DockScrollMode,
+  ErrorNote,
+  ExamBoard,
+  ExamSession,
+  ExamTimerConfig,
+  Goal,
+  LibraryItem,
+  Repertoire,
+  Subject,
+  ThemeMode,
+} from '../shared/types';
 export { ErrorsPage } from './ErrorsPage';
 export { ReviewsPage } from './ReviewsPage';
 
@@ -752,6 +770,7 @@ export function SettingsPage() {
     settings.defaultTimerMode === 'pomodoro' ? 'pomodoro' : 'stopwatch'
   );
   const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(settings.timerSoundEnabled !== false);
+  const [showTimerStudicon, setShowTimerStudicon] = useState<boolean>(settings.showTimerStudicon !== false);
   const [readingCountsTowardStudyGoal, setReadingCountsTowardStudyGoal] = useState<boolean>(
     settings.readingCountsTowardStudyGoal !== false
   );
@@ -828,6 +847,7 @@ export function SettingsPage() {
     setDateHeaderAbbrDot(Boolean(settings.dateHeaderAbbrDot));
     setDefaultTimerMode(settings.defaultTimerMode === 'pomodoro' ? 'pomodoro' : 'stopwatch');
     setTimerSoundEnabled(settings.timerSoundEnabled !== false);
+    setShowTimerStudicon(settings.showTimerStudicon !== false);
     setReadingCountsTowardStudyGoal(settings.readingCountsTowardStudyGoal !== false);
     setIgnoreLeisureNightReading(Boolean(settings.ignoreLeisureNightReading));
     setMasteryMode(settings.masteryMode === 'manual' ? 'manual' : 'automatico');
@@ -959,6 +979,7 @@ export function SettingsPage() {
         dateHeaderAbbrDot,
         defaultTimerMode,
         timerSoundEnabled,
+        showTimerStudicon,
         readingCountsTowardStudyGoal,
         ignoreLeisureNightReading,
         masteryMode,
@@ -1038,6 +1059,9 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Perfil, Conta e Dispositivos Conectados */}
+      <AccountAndSessionsCard highlightClass={sectionHighlightClass('perfil-conta')} />
+
       {/* Data da Saudação */}
       <div
         id="data-saudacao"
@@ -1520,6 +1544,21 @@ export function SettingsPage() {
                 <span className="font-medium">Ignorar leitura de lazer após 22h no cálculo de sono e madrugada</span>
                 <span className="text-[11px] text-[var(--text-tertiary)]">
                   Evita penalizar seu índice de prontidão no Rendimento ao ler por lazer antes de dormir.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showTimerStudicon}
+                onChange={(e) => setShowTimerStudicon(e.target.checked)}
+                className="mt-0.5 accent-[var(--accent)] w-4 h-4 shrink-0"
+              />
+              <span className="inline-flex flex-col">
+                <span className="font-medium">Mostrar ícone de estudo (Studicon) na tela do Timer</span>
+                <span className="text-[11px] text-[var(--text-tertiary)]">
+                  Exibe ou oculta a ilustração evolutiva ao lado do cronômetro principal.
                 </span>
               </span>
             </label>
@@ -2163,6 +2202,368 @@ function OfflineWindowsCard({
           Modo Offline Ativo
         </span>
       )}
+    </div>
+  );
+}
+
+function formatSessionTimeBR(ts: number | null): string {
+  if (!ts) return '—';
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return '—';
+  }
+}
+
+function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) {
+  const { currentUser, clientIp, clientDevice, refreshAuth, refreshMeta, logout, navigate, pushToast } =
+    useAppStore();
+
+  const [displayName, setDisplayName] = useState(currentUser?.display_name || '');
+  const [bio, setBio] = useState(currentUser?.bio || '');
+  const [avatarColor, setAvatarColor] = useState(currentUser?.avatar_color || AUTH_PROFILE_COLORS[0]);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const [sessions, setSessions] = useState<AuthSessionInfo[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+
+  useEffect(() => {
+    if (currentUser) {
+      setDisplayName(currentUser.display_name || '');
+      setBio(currentUser.bio || '');
+      setAvatarColor(currentUser.avatar_color || AUTH_PROFILE_COLORS[0]);
+    }
+  }, [currentUser]);
+
+  const loadSessions = async () => {
+    setLoadingSessions(true);
+    try {
+      const res = await api.get<{ sessions: AuthSessionInfo[] }>('/auth/sessions');
+      setSessions(res.sessions || []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingSessions(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadSessions();
+  }, [currentUser?.id]);
+
+  if (!currentUser) return null;
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (displayName.trim().length < 2) {
+      pushToast({ message: 'Informe um nome com pelo menos 2 caracteres.', tone: 'warning' });
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await api.patch('/auth/me', {
+        displayName: displayName.trim(),
+        bio: bio.trim() || null,
+        avatarColor,
+      });
+      await refreshAuth();
+      await refreshMeta();
+      pushToast({ message: 'Dados do seu perfil atualizados!', tone: 'success' });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao atualizar perfil.',
+        tone: 'error',
+      });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 4) {
+      pushToast({ message: 'A nova senha deve ter pelo menos 4 caracteres.', tone: 'warning' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      pushToast({ message: 'A confirmação de senha não coincide.', tone: 'warning' });
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await api.post('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      pushToast({ message: 'Senha alterada com sucesso.', tone: 'success' });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Não foi possível alterar a senha.',
+        tone: 'error',
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: number) => {
+    try {
+      const res = await api.del<{ ok: boolean; revokedCurrent?: boolean }>(`/auth/sessions/${sessionId}`);
+      if (res.revokedCurrent) {
+        await logout();
+        return;
+      }
+      pushToast({ message: 'Sessão desconectada deste navegador/IP.', tone: 'info' });
+      await loadSessions();
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao encerrar sessão.',
+        tone: 'error',
+      });
+    }
+  };
+
+  return (
+    <div
+      id="perfil-conta"
+      className={`rounded-[22px] liquid-glass p-5 space-y-5 scroll-mt-24 ${highlightClass}`}
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-display font-bold text-base shrink-0 shadow"
+            style={{ backgroundColor: currentUser.avatar_color || '#FF7A1F' }}
+          >
+            {currentUser.display_name.slice(0, 2).toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-display font-semibold flex items-center gap-1.5">
+                <UserCog className="w-4 h-4 text-[var(--accent)]" />
+                <span>Perfil, Conta & Dispositivos</span>
+              </h2>
+              {currentUser.role === 'admin' && (
+                <span className="text-[11px] font-semibold text-[var(--accent)] inline-flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Administrador
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-[var(--text-secondary)] truncate">
+              @{currentUser.username} · {clientDevice || 'Navegador'}
+              {clientIp ? ` · IP ${clientIp}` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {currentUser.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              className="px-3.5 py-2 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" /> Abrir Painel Admin
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--semantic-error)]/40 text-[var(--semantic-error)] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--semantic-error)]/10"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Trocar perfil / Sair
+          </button>
+        </div>
+      </div>
+
+      {/* Edit Profile & Change Password */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form
+          onSubmit={handleSaveProfile}
+          className="rounded-2xl bg-[var(--surface-2)]/75 border border-[var(--border-hairline)] p-4 space-y-3"
+        >
+          <div className="text-xs font-semibold">Editar identidade do perfil</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Nome de exibição</label>
+              <input
+                type="text"
+                required
+                maxLength={40}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Foco / descrição</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Ex.: Medicina ENEM"
+                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs"
+              />
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-[11px] text-[var(--text-secondary)] mb-1.5">Cor do avatar</span>
+            <div className="flex flex-wrap gap-1.5">
+              {AUTH_PROFILE_COLORS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  aria-label={`Selecionar cor ${hex}`}
+                  onClick={() => setAvatarColor(hex)}
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                    avatarColor === hex
+                      ? 'ring-2 ring-[var(--text-primary)] ring-offset-2 ring-offset-[var(--surface-2)]'
+                      : ''
+                  }`}
+                  style={{ backgroundColor: hex }}
+                >
+                  {avatarColor === hex && <Check className="w-3.5 h-3.5 text-white" />}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50"
+            >
+              {savingProfile ? 'Salvando...' : 'Atualizar perfil'}
+            </button>
+          </div>
+        </form>
+
+        <form
+          onSubmit={handleChangePassword}
+          className="rounded-2xl bg-[var(--surface-2)]/75 border border-[var(--border-hairline)] p-4 space-y-3"
+        >
+          <div className="text-xs font-semibold flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" /> Alterar senha
+          </div>
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Senha atual</label>
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Nova senha</label>
+                <input
+                  type="password"
+                  required
+                  minLength={4}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Confirmar nova senha</label>
+                <input
+                  type="password"
+                  required
+                  minLength={4}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs"
+                />
+              </div>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingPassword}
+              className="px-4 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold disabled:opacity-50"
+            >
+              {savingPassword ? 'Alterando...' : 'Alterar senha'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Connected devices & IPs */}
+      <div className="pt-2 border-t border-[var(--border-hairline)]/60 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-[var(--text-secondary)] flex items-center gap-1.5">
+            <Laptop className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Navegadores e IPs conectados neste perfil ({sessions.length})</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadSessions()}
+            disabled={loadingSessions}
+            className="text-[11px] font-medium text-[var(--accent)] hover:underline"
+          >
+            {loadingSessions ? 'Atualizando...' : 'Atualizar'}
+          </button>
+        </div>
+
+        {sessions.length === 0 ? (
+          <div className="text-xs text-[var(--text-tertiary)]">Nenhuma outra sessão ativa registrada.</div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold truncate flex items-center gap-1.5">
+                    <span>{s.device_label}</span>
+                    {s.is_current && (
+                      <span className="text-[10px] font-semibold text-[var(--semantic-success)]">· Este dispositivo</span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-tertiary)] truncate">
+                    IP <span className="font-mono text-[var(--text-secondary)]">{s.ip_address}</span> ·{' '}
+                    {s.remember_device ? 'Conectado continuamente' : 'Sessão temporária'} · Visto em{' '}
+                    {formatSessionTimeBR(s.last_seen_at)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleRevokeSession(s.id)}
+                  className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[var(--semantic-error)] text-[11px] font-medium text-[var(--semantic-error)] inline-flex items-center gap-1 shrink-0"
+                >
+                  <LogOut className="w-3 h-3" /> Desconectar
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

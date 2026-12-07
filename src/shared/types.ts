@@ -1876,3 +1876,270 @@ export interface ExamTimerConfig {
   ufgCompletoMin: number;
   customSessionMinutes: Record<string, number>;
 }
+
+export type UserRole = 'admin' | 'user';
+
+export interface UserProfilePublic {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  avatar_color: string;
+  bio: string | null;
+  needs_setup: boolean;
+  last_login_at: number | null;
+  created_at: number;
+}
+
+export interface AuthSessionInfo {
+  id: number;
+  user_id: number;
+  ip_address: string;
+  device_label: string;
+  user_agent: string | null;
+  remember_device: number;
+  created_at: number;
+  last_seen_at: number;
+  expires_at: number;
+  revoked_at: number | null;
+  is_current?: boolean;
+}
+
+export interface AuthAuthenticatedUser extends UserProfilePublic {
+  db_key: string;
+  last_ip: string | null;
+  last_device: string | null;
+}
+
+export interface AuthMePayload {
+  authenticated: boolean;
+  user: AuthAuthenticatedUser | null;
+  currentSession: AuthSessionInfo | null;
+  clientIp: string;
+  clientDevice: string;
+}
+
+export interface AuthProfilesPayload {
+  profiles: UserProfilePublic[];
+  session: AuthMePayload;
+}
+
+export interface AdminUserWorkspaceStats {
+  studyHours: number;
+  sessionsCount: number;
+  examsCount: number;
+  essaysCount: number;
+  tasksCount: number;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  avatar_color: string;
+  bio: string | null;
+  db_key: string;
+  has_password: boolean;
+  has_recoverable_secret: boolean;
+  created_at: number;
+  updated_at: number;
+  last_login_at: number | null;
+  last_ip: string | null;
+  last_device: string | null;
+  sessions: AuthSessionInfo[];
+  stats: AdminUserWorkspaceStats;
+}
+
+export type RankingPeriod = 'today' | 'week' | '30d' | 'month' | 'year' | 'all';
+
+export interface RankingPeriodBucket {
+  label: string;
+  sec: number;
+  essays_count: number;
+  from: string;
+  to: string;
+}
+
+export interface RankingEssayScoreEntry {
+  id: number;
+  exam_board: ExamBoard;
+  max_score: number;
+  total: number | null;
+  normalized_pct: number | null;
+  done_date: string;
+  graded_date: string | null;
+  status: 'draft' | 'waiting' | 'graded' | 'zero';
+  c1: number | null;
+  c2: number | null;
+  c3: number | null;
+  c4: number | null;
+  c5: number | null;
+  origin: string;
+}
+
+export interface RankingBoardSummary {
+  board: ExamBoard;
+  total_count: number;
+  graded_count: number;
+  avg_native: number | null;
+  best_native: number | null;
+  avg_pct: number | null;
+  best_pct: number | null;
+}
+
+export interface UserRankingEntry {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  avatar_color: string;
+  bio: string | null;
+  is_current_user: boolean;
+
+  // Active selected period metrics
+  period_study_sec: number;
+  prev_period_study_sec: number;
+  period_delta_sec: number;
+  period_delta_pct: number | null;
+  period_sessions_count: number;
+  period_active_days: number;
+  period_goal_hours: number | null;
+  period_goal_pct: number | null;
+  period_series: RankingPeriodBucket[];
+
+  // Current week quick reference
+  week_study_sec: number;
+  prev_week_study_sec: number;
+  week_delta_sec: number;
+  week_delta_pct: number | null;
+  week_sessions_count: number;
+  week_active_days: number;
+  week_daily_sec: number[];
+  week_goal_hours: number;
+  week_goal_pct: number;
+
+  month_study_sec: number;
+  year_study_sec: number;
+  total_study_sec: number;
+  total_sessions_count: number;
+  current_streak_days: number;
+  best_streak_days: number;
+
+  // Period-scoped essays & scores
+  period_essays_total: number;
+  period_essays_graded_count: number;
+  period_essays_waiting_count: number;
+  period_essay_avg_enem_score: number | null;
+  period_essay_best_enem_score: number | null;
+  period_essay_avg_pct: number | null;
+  period_essay_best_pct: number | null;
+  period_essay_latest_score: RankingEssayScoreEntry | null;
+  period_essay_trend_delta: number | null;
+  period_essays_by_board: RankingBoardSummary[];
+  period_essay_scores: RankingEssayScoreEntry[];
+
+  // All-time essays & scores
+  essays_total: number;
+  essays_week_count: number;
+  essays_month_count: number;
+  essays_graded_count: number;
+  essays_waiting_count: number;
+  essay_avg_enem_score: number | null;
+  essay_best_enem_score: number | null;
+  essay_avg_pct: number | null;
+  essay_best_pct: number | null;
+  essay_latest_score: RankingEssayScoreEntry | null;
+  essay_trend_delta: number | null;
+  essays_by_board: RankingBoardSummary[];
+  essay_scores: RankingEssayScoreEntry[];
+
+  // Period-scoped exams & tasks
+  period_exams_done_count: number;
+  period_exams_avg_pct: number | null;
+  period_tasks_done_count: number;
+  period_tasks_total_count: number;
+
+  // All-time exams & tasks
+  exams_done_count: number;
+  exams_avg_pct: number | null;
+  tasks_done_count: number;
+  tasks_total_count: number;
+}
+
+export interface UsersRankingPayload {
+  period: RankingPeriod;
+  period_offset: number;
+  period_label: string;
+  prev_period_label: string | null;
+  period_from: string | null;
+  period_to: string | null;
+  prev_period_from: string | null;
+  prev_period_to: string | null;
+  week_from: string;
+  week_to: string;
+  prev_week_from: string;
+  prev_week_to: string;
+  month_from: string;
+  month_to: string;
+  year_from: string;
+  year_to: string;
+  today_iso: string;
+  generated_at: number;
+  totals: {
+    usersCount: number;
+    totalPeriodStudySec: number;
+    totalPeriodEssaysCount: number;
+    totalPeriodGradedEssaysCount: number;
+    totalWeekStudySec: number;
+    totalMonthStudySec: number;
+    totalYearStudySec: number;
+    totalEssaysCount: number;
+    totalGradedEssaysCount: number;
+    totalAllTimeStudySec: number;
+  };
+  leaders: {
+    periodStudyUserId: number | null;
+    periodEssaysCountUserId: number | null;
+    periodEssayScoreUserId: number | null;
+    weekStudyUserId: number | null;
+    monthStudyUserId: number | null;
+    yearStudyUserId: number | null;
+    essaysCountUserId: number | null;
+    essayScoreUserId: number | null;
+    totalStudyUserId: number | null;
+    streakUserId: number | null;
+  };
+  users: UserRankingEntry[];
+}
+
+export interface LiveStudyingEntry {
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  is_current_user: boolean;
+  subject_id: number;
+  subject_name: string;
+  subject_color: string;
+  book_id: number | null;
+  book_title: string | null;
+  mode: 'stopwatch' | 'pomodoro';
+  is_paused: boolean;
+  started_at: number;
+  paused_total_sec: number;
+  paused_at: number | null;
+  elapsed_sec: number;
+  continuous_sec: number;
+  updated_at: number;
+}
+
+export interface LiveStudyingPayload {
+  active_count: number;
+  paused_count: number;
+  total_count: number;
+  generated_at: number;
+  items: LiveStudyingEntry[];
+}
+
+

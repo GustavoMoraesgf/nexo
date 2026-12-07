@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: nexo-estudos
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ENEM_DATA_DIR
+        value: /var/data
+      - key: AUTH_ENCRYPTION_KEY
+        generateValue: true
+    disk:
+      name: nexo-data
+      mountPath: /var/data
+      sizeGB: 1

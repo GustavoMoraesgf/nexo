@@ -399,6 +399,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       pomodoroCyclesBeforeLong: 4,
       pomodoroAutoStartBreak: false,
       timerSoundEnabled: true,
+      showTimerStudicon: true,
       defaultTimerMode: 'stopwatch',
       dockScrollMode: 'static',
       readingCountsTowardStudyGoal: true,
@@ -1174,6 +1175,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       logActivity(db, 'subject', id, 'delete', `Matéria #${id} movida para a lixeira`);
     });
     tx();
+    platform.onTimerChanged?.();
     res.json({ ok: true });
   });
 
@@ -1477,6 +1479,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       return { previousResult, resumedFromGrace, continuousBaseSec: inheritedBaseSec };
     });
     const out = tx();
+    platform.onTimerChanged?.();
     res.json({
       timer: getActiveTimerPayload(),
       previous: out.previousResult,
@@ -1494,6 +1497,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     if (rt.paused_at === null) {
       const now = Date.now();
       db.prepare('UPDATE running_timer SET paused_at = ?, updated_at = ? WHERE id = 1').run(now, now);
+      platform.onTimerChanged?.();
     }
     res.json(getActiveTimerPayload());
   });
@@ -1513,6 +1517,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         extraPaused,
         now
       );
+      platform.onTimerChanged?.();
     }
     res.json(getActiveTimerPayload());
   });
@@ -1562,6 +1567,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       return finalizeRunningTimer(now, note, completeTask, readingOpts);
     });
     const result = tx();
+    platform.onTimerChanged?.();
     const afterMilestones = buildMilestoneSummary();
     const afterGam = buildGamificationSummary();
     const newlyUnlockedMilestones = afterMilestones.milestones.filter(
@@ -1584,6 +1590,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
   router.post('/timer/discard', (_req, res) => {
     db.prepare('DELETE FROM running_timer WHERE id = 1').run();
     writeGraceState(null, Date.now());
+    platform.onTimerChanged?.();
     res.json({ ok: true });
   });
 
