@@ -39,6 +39,12 @@ export const WEEKLY_BLOCK_TYPE_META: Record<
     defaultColor: '#EA6A12',
     description: 'Teoria, listas e exercícios de uma disciplina',
   },
+  front: {
+    label: 'Frentes',
+    shortLabel: 'Frente',
+    defaultColor: '#8B5CF6',
+    description: 'Estudo por frentes da matéria (Frente A, B, C...) ligadas ao edital',
+  },
   exam: {
     label: 'Fazer Simulado',
     shortLabel: 'Simulado',
@@ -578,6 +584,9 @@ export function templatesToComparableEntries(
       subject_id: t.subject_id,
       subject_name: t.subject_name,
       subject_color: t.subject_color,
+      front_id: t.front_id ?? null,
+      front_code: t.front_code ?? null,
+      front_name: t.front_name ?? null,
       syllabus_key: t.syllabus_key,
       color: t.color,
       notes: t.notes,
@@ -618,8 +627,10 @@ export function buildScheduleTableGrid<
   T extends { id: number; day_of_week: number; start_time: string; end_time: string }
 >(
   configuredSlots: WeeklyTimeSlotRow[],
-  items: T[]
+  items: T[],
+  options?: { repeatMultiHourRows?: boolean }
 ): ScheduleGridRow<T>[] {
+  const repeatMultiHourRows = options?.repeatMultiHourRows !== false;
   const baseSlots = normalizeAndSortTimeSlots(configuredSlots);
   const configuredKeys = new Set(baseSlots.map((s) => `${s.start_time}-${s.end_time}`));
 
@@ -653,14 +664,15 @@ export function buildScheduleTableGrid<
   const resolvedItems = items.map((item) => {
     const exactMatch = tryMatchContiguousRows(item);
     if (exactMatch) {
-      // Ensure no other item on the same day overlaps inside those covered intermediate rows
-      const hasInnerConflict = items.some((other) => {
-        if (other.id === item.id || other.day_of_week !== item.day_of_week) return false;
-        const oStart = parseTimeToMinutes(other.start_time);
-        const iStart = parseTimeToMinutes(item.start_time);
-        const iEnd = parseTimeToMinutes(item.end_time);
-        return oStart >= iStart && oStart < iEnd;
-      });
+      const hasInnerConflict =
+        !repeatMultiHourRows &&
+        items.some((other) => {
+          if (other.id === item.id || other.day_of_week !== item.day_of_week) return false;
+          const oStart = parseTimeToMinutes(other.start_time);
+          const iStart = parseTimeToMinutes(item.start_time);
+          const iEnd = parseTimeToMinutes(item.end_time);
+          return oStart >= iStart && oStart < iEnd;
+        });
       if (!hasInnerConflict) {
         rowSpanCandidateMap.set(`${item.day_of_week}:${item.id}`, exactMatch);
         return { item, mode: 'base' as const };
@@ -698,38 +710,62 @@ export function buildScheduleTableGrid<
     const { item } = entry;
     const spanCandidate = entry.mode === 'base' ? rowSpanCandidateMap.get(`${item.day_of_week}:${item.id}`) : null;
     if (spanCandidate) {
-      const startSlot = baseSlots[spanCandidate.rowStartIdx];
-      const mergedStartIdx = slotIndexByKey.get(`${startSlot.start_time}-${startSlot.end_time}`);
-      if (mergedStartIdx !== undefined) {
-        // Verify contiguous in merged gridRows too (in case an extra slot fell inside)
-        let canSpanMerged = true;
-        for (let offset = 1; offset < spanCandidate.rowSpan; offset++) {
-          const expectedBase = baseSlots[spanCandidate.rowStartIdx + offset];
-          const actualMerged = gridRows[mergedStartIdx + offset];
-          if (
-            !actualMerged ||
-            actualMerged.slot.start_time !== expectedBase.start_time ||
-            actualMerged.slot.end_time !== expectedBase.end_time ||
-            actualMerged.cells[item.day_of_week].kind !== 'empty'
-          ) {
-            canSpanMerged = false;
+      if (repeatMultiHourRows) {
+        let placedAll = true;
+        const targetRowIndices: number[] = [];
+        for (let offset = 0; offset < spanCandidate.rowSpan; offset++) {
+          const baseSlot = baseSlots[spanCandidate.rowStartIdx + offset];
+          const mergedIdx = slotIndexByKey.get(`${baseSlot.start_time}-${baseSlot.end_time}`);
+          if (mergedIdx === undefined) {
+            placedAll = false;
             break;
           }
+          targetRowIndices.push(mergedIdx);
         }
-        if (canSpanMerged && gridRows[mergedStartIdx].cells[item.day_of_week].kind === 'empty') {
-          gridRows[mergedStartIdx].cells[item.day_of_week] = {
-            kind: 'item',
-            items: [item],
-            rowSpan: spanCandidate.rowSpan,
-          };
-          for (let offset = 1; offset < spanCandidate.rowSpan; offset++) {
-            gridRows[mergedStartIdx + offset].cells[item.day_of_week] = {
-              kind: 'spanned',
-              items: [],
-              rowSpan: 1,
-            };
+        if (placedAll && targetRowIndices.length > 0) {
+          for (const mergedIdx of targetRowIndices) {
+            const cell = gridRows[mergedIdx].cells[item.day_of_week];
+            cell.kind = 'item';
+            cell.rowSpan = 1;
+            if (!cell.items.some((x) => x.id === item.id)) {
+              cell.items.push(item);
+            }
           }
           continue;
+        }
+      } else {
+        const startSlot = baseSlots[spanCandidate.rowStartIdx];
+        const mergedStartIdx = slotIndexByKey.get(`${startSlot.start_time}-${startSlot.end_time}`);
+        if (mergedStartIdx !== undefined) {
+          let canSpanMerged = true;
+          for (let offset = 1; offset < spanCandidate.rowSpan; offset++) {
+            const expectedBase = baseSlots[spanCandidate.rowStartIdx + offset];
+            const actualMerged = gridRows[mergedStartIdx + offset];
+            if (
+              !actualMerged ||
+              actualMerged.slot.start_time !== expectedBase.start_time ||
+              actualMerged.slot.end_time !== expectedBase.end_time ||
+              actualMerged.cells[item.day_of_week].kind !== 'empty'
+            ) {
+              canSpanMerged = false;
+              break;
+            }
+          }
+          if (canSpanMerged && gridRows[mergedStartIdx].cells[item.day_of_week].kind === 'empty') {
+            gridRows[mergedStartIdx].cells[item.day_of_week] = {
+              kind: 'item',
+              items: [item],
+              rowSpan: spanCandidate.rowSpan,
+            };
+            for (let offset = 1; offset < spanCandidate.rowSpan; offset++) {
+              gridRows[mergedStartIdx + offset].cells[item.day_of_week] = {
+                kind: 'spanned',
+                items: [],
+                rowSpan: 1,
+              };
+            }
+            continue;
+          }
         }
       }
     }
@@ -738,13 +774,11 @@ export function buildScheduleTableGrid<
     const targetKey = `${item.start_time}-${item.end_time}`;
     let targetRowIdx = slotIndexByKey.get(targetKey);
     if (targetRowIdx === undefined) {
-      // Fallback: place in the slot whose start_time matches
       targetRowIdx = gridRows.findIndex((r) => r.slot.start_time === item.start_time);
     }
     if (targetRowIdx !== undefined && targetRowIdx >= 0) {
       const cell = gridRows[targetRowIdx].cells[item.day_of_week];
       if (cell.kind === 'spanned') {
-        // Shouldn't happen due to inner conflict check, but safeguard
         cell.kind = 'item';
         cell.items = [item];
       } else {

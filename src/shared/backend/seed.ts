@@ -44,18 +44,18 @@ export function ensureInitialData(db: DbLike, defaultBackupDir: string) {
 
   const cycleCount = Number((db.prepare('SELECT COUNT(*) as c FROM cycles').get() as { c: number }).c);
   if (cycleCount === 0) {
-    const enemDay1 = `${currentYear}-11-08`;
-    const enemDay2 = `${currentYear}-11-15`;
+    const enemDay1 = '2027-11-07';
+    const enemDay2 = '2027-11-14';
     db.prepare(
       'INSERT INTO cycles (name, start_date, end_date, enem_day1, enem_day2, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)'
-    ).run(`ENEM ${currentYear}`, `${currentYear}-02-01`, enemDay2, enemDay1, enemDay2, now, now);
+    ).run('ENEM 2027', `${Math.min(currentYear, 2027)}-02-01`, enemDay2, enemDay1, enemDay2, now, now);
 
     db.prepare(
       'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
-    ).run('ENEM — 1º dia', addDaysISO(todayIso, 4), '#8BC34A', now, now);
+    ).run('ENEM — 1º dia', enemDay1, '#8BC34A', now, now);
     db.prepare(
       'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
-    ).run('ENEM — 2º dia', addDaysISO(todayIso, 11), '#8BC34A', now, now);
+    ).run('ENEM — 2º dia', enemDay2, '#4DA3FF', now, now);
   }
 
   const subjectCount = Number((db.prepare('SELECT COUNT(*) as c FROM subjects').get() as { c: number }).c);

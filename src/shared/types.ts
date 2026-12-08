@@ -1734,6 +1734,7 @@ export interface ExamDiagnosticsPayload {
 
 export type BuiltinWeeklyBlockType =
   | 'study'
+  | 'front'
   | 'exam'
   | 'exam_correction'
   | 'essay'
@@ -1771,6 +1772,9 @@ export interface WeeklyScheduleTemplate {
   subject_id: number | null;
   subject_name?: string | null;
   subject_color?: string | null;
+  front_id?: number | null;
+  front_code?: string | null;
+  front_name?: string | null;
   syllabus_key: string | null;
   color: string;
   notes: string | null;
@@ -1794,6 +1798,9 @@ export interface WeeklyScheduleEntry {
   subject_id: number | null;
   subject_name?: string | null;
   subject_color?: string | null;
+  front_id?: number | null;
+  front_code?: string | null;
+  front_name?: string | null;
   syllabus_key: string | null;
   color: string;
   notes: string | null;
@@ -1885,6 +1892,7 @@ export interface UserProfilePublic {
   display_name: string;
   role: UserRole;
   avatar_color: string;
+  avatar_url?: string | null;
   bio: string | null;
   needs_setup: boolean;
   last_login_at: number | null;
@@ -1896,6 +1904,7 @@ export interface AuthSessionInfo {
   user_id: number;
   ip_address: string;
   device_label: string;
+  device_type?: 'desktop' | 'mobile';
   user_agent: string | null;
   remember_device: number;
   created_at: number;
@@ -1939,6 +1948,7 @@ export interface AdminUserRecord {
   display_name: string;
   role: UserRole;
   avatar_color: string;
+  avatar_url?: string | null;
   bio: string | null;
   db_key: string;
   has_password: boolean;
@@ -1948,8 +1958,52 @@ export interface AdminUserRecord {
   last_login_at: number | null;
   last_ip: string | null;
   last_device: string | null;
+  access_count?: number;
+  desktop_access_count?: number;
+  mobile_access_count?: number;
+  last_seen_at?: number | null;
+  last_device_type?: 'desktop' | 'mobile' | null;
+  is_online?: boolean;
+  online_device_types?: Array<'desktop' | 'mobile'>;
   sessions: AuthSessionInfo[];
   stats: AdminUserWorkspaceStats;
+}
+
+export interface AdminOnlineUserItem {
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  avatar_url?: string | null;
+  role: UserRole;
+  device_types: Array<'desktop' | 'mobile'>;
+  devices: Array<{
+    device_label: string;
+    device_type: 'desktop' | 'mobile';
+    last_seen_at: number;
+  }>;
+  last_seen_at: number;
+}
+
+export interface AdminTopVisitorItem {
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  avatar_url?: string | null;
+  role: UserRole;
+  access_count: number;
+  desktop_access_count: number;
+  mobile_access_count: number;
+  last_seen_at: number | null;
+  last_device_type: 'desktop' | 'mobile' | null;
+  is_online: boolean;
+}
+
+export interface AdminUsersPayload {
+  users: AdminUserRecord[];
+  onlineNow?: AdminOnlineUserItem[];
+  topVisitors?: AdminTopVisitorItem[];
 }
 
 export type RankingPeriod = 'today' | 'week' | '30d' | 'month' | 'year' | 'all';
@@ -1995,6 +2049,7 @@ export interface UserRankingEntry {
   display_name: string;
   role: UserRole;
   avatar_color: string;
+  avatar_url?: string | null;
   bio: string | null;
   is_current_user: boolean;
 
@@ -2119,6 +2174,7 @@ export interface LiveStudyingEntry {
   username: string;
   display_name: string;
   avatar_color: string;
+  avatar_url?: string | null;
   is_current_user: boolean;
   subject_id: number;
   subject_name: string;
@@ -2152,6 +2208,7 @@ export interface UserFeedbackRecord {
   username: string;
   display_name: string;
   avatar_color: string;
+  avatar_url?: string | null;
   user_role: UserRole;
   category: FeedbackCategory;
   title: string;
@@ -2373,6 +2430,7 @@ export interface AppSurveyAdminResponseItem {
   display_name: string;
   username: string;
   avatar_color: string;
+  avatar_url?: string | null;
   selected_options: string[];
   text_answer: string | null;
   updated_at: number;
@@ -2407,3 +2465,95 @@ export interface AppUpdatesPayload {
   pendingSurveys: AppSurveyRecord[];
   pendingSurveysCount: number;
 }
+
+export type StudyFrontTopicStatus = 'pendente' | 'estudando' | 'revisao' | 'dominado';
+
+export interface StudyFrontTopicItem {
+  id: number;
+  front_id: number;
+  syllabus_key: string | null;
+  custom_title: string | null;
+  title: string;
+  board: ExamBoard | null;
+  discipline: string | null;
+  macro_topic: string | null;
+  incidence_label: string | null;
+  percent: number | null;
+  status: StudyFrontTopicStatus;
+  position: number;
+  notes: string | null;
+  studied_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StudyFrontRecord {
+  id: number;
+  subject_id: number | null;
+  subject_name: string | null;
+  subject_color: string | null;
+  code: string;
+  name: string;
+  board: ExamBoard | null;
+  description: string | null;
+  professor: string | null;
+  material_name: string | null;
+  color: string;
+  weekly_goal_minutes: number;
+  position: number;
+  archived: number;
+  topics: StudyFrontTopicItem[];
+  topics_count: number;
+  completed_topics_count: number;
+  studying_topics_count: number;
+  progress_pct: number;
+  template_minutes_per_week: number;
+  scheduled_minutes_this_week: number;
+  studied_minutes_total: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface StudyFrontsOverviewPayload {
+  fronts: StudyFrontRecord[];
+  summary: {
+    totalFronts: number;
+    activeFronts: number;
+    subjectsWithFrontsCount: number;
+    totalTopics: number;
+    completedTopics: number;
+    avgProgressPct: number;
+    weeklyPlannedMinutes: number;
+  };
+}
+
+export interface StudyFrontSuggestionTopic {
+  syllabus_key: string;
+  title: string;
+  board: ExamBoard;
+  discipline: string;
+  macro_topic: string;
+  incidence_label: string;
+  percent: number | null;
+}
+
+export interface StudyFrontSuggestionDraft {
+  tempId: string;
+  code: string;
+  name: string;
+  description: string;
+  color: string;
+  board: ExamBoard;
+  weekly_goal_minutes: number;
+  topics: StudyFrontSuggestionTopic[];
+}
+
+export interface StudyFrontSuggestionGroup {
+  subject_id: number | null;
+  subject_name: string;
+  subject_color: string;
+  board: ExamBoard;
+  front_count: number;
+  fronts: StudyFrontSuggestionDraft[];
+}
+

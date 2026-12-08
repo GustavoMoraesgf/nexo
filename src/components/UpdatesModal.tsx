@@ -26,6 +26,7 @@ import type {
 } from '../shared/types';
 import { SpringModal } from './MotionPrimitives';
 import { LiquidSelect } from './LiquidSelect';
+import { UserAvatar } from './UserAvatar';
 
 const CATEGORY_LABEL: Record<AppUpdateCategory, { label: string; colorClass: string }> = {
   recurso: { label: 'Novo recurso', colorClass: 'text-[var(--accent)]' },
@@ -328,9 +329,12 @@ function SurveyCard({ survey, isAdmin, onRespond, onToggleActive, onDelete }: Su
                   <div key={resp.id} className="px-3 py-2 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: resp.avatar_color || '#8B5CF6' }}
+                        <UserAvatar
+                          displayName={resp.display_name}
+                          color={resp.avatar_color || '#8B5CF6'}
+                          avatarUrl={resp.avatar_url}
+                          size="xs"
+                          className="w-5 h-5 text-[9px]"
                         />
                         <span className="font-semibold text-[var(--text-primary)] truncate">
                           {resp.display_name}

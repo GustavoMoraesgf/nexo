@@ -36,6 +36,7 @@ export interface AuthUserRow {
   display_name: string;
   role: UserRole;
   avatar_color: string;
+  avatar_url?: string | null;
   bio: string | null;
   db_key: string;
   password_hash: string | null;
@@ -43,6 +44,11 @@ export interface AuthUserRow {
   last_login_at: number | null;
   last_ip: string | null;
   last_device: string | null;
+  access_count?: number;
+  desktop_access_count?: number;
+  mobile_access_count?: number;
+  last_seen_at?: number | null;
+  last_device_type?: 'desktop' | 'mobile' | null;
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
@@ -54,6 +60,7 @@ export interface AuthSessionRow {
   token_hash: string;
   ip_address: string;
   device_label: string;
+  device_type?: 'desktop' | 'mobile';
   user_agent: string | null;
   remember_device: number;
   created_at: number;
@@ -77,6 +84,29 @@ export function normalizeUsername(raw: string): string {
     .replace(/[^a-z0-9._-]/g, '')
     .replace(/^[._-]+|[._-]+$/g, '');
   return cleaned.slice(0, 32);
+}
+
+export function parseDeviceType(userAgent: string | null | undefined): 'desktop' | 'mobile' {
+  const ua = String(userAgent || '').trim();
+  if (!ua) return 'desktop';
+  if (/mobile|android|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(ua)) {
+    return 'mobile';
+  }
+  return 'desktop';
+}
+
+export function sanitizeAvatarDataUrl(raw: string | null | undefined): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 900_000) {
+    throw new Error('A imagem do perfil está muito grande. Escolha uma foto menor.');
+  }
+  if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    throw new Error('Formato de imagem inválido. Utilize PNG, JPG, WEBP ou GIF.');
+  }
+  return trimmed;
 }
 
 export function parseDeviceLabel(userAgent: string | null | undefined): string {
@@ -220,6 +250,32 @@ export function initAuthSchema(authDb: DbLike): void {
     CREATE INDEX IF NOT EXISTS idx_app_survey_responses_user ON app_survey_responses(user_id);
   `);
 
+  const usersCols = authDb.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const userColSet = new Set(usersCols.map((c) => c.name));
+  if (!userColSet.has('avatar_url')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT');
+  }
+  if (!userColSet.has('access_count')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('desktop_access_count')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN desktop_access_count INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('mobile_access_count')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN mobile_access_count INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('last_seen_at')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN last_seen_at INTEGER');
+  }
+  if (!userColSet.has('last_device_type')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN last_device_type TEXT');
+  }
+
+  const sessionCols = authDb.prepare('PRAGMA table_info(auth_sessions)').all() as Array<{ name: string }>;
+  if (!sessionCols.some((c) => c.name === 'device_type')) {
+    authDb.exec("ALTER TABLE auth_sessions ADD COLUMN device_type TEXT NOT NULL DEFAULT 'desktop'");
+  }
+
   const appUpdatesCols = authDb.prepare('PRAGMA table_info(app_updates)').all() as Array<{ name: string }>;
   if (!appUpdatesCols.some((c) => c.name === 'display_mode')) {
     authDb.exec("ALTER TABLE app_updates ADD COLUMN display_mode TEXT NOT NULL DEFAULT 'full'");
@@ -230,14 +286,48 @@ export function initAuthSchema(authDb: DbLike): void {
 }
 
 export function ensureUpdatesSeed(authDb: DbLike): void {
-  const existing = authDb.prepare('SELECT COUNT(*) as c FROM app_updates').get() as { c: number } | undefined;
-  if (existing && Number(existing.c) > 0) return;
+  authDb.exec(`
+    CREATE TABLE IF NOT EXISTS app_update_seed_history (
+      slug TEXT PRIMARY KEY,
+      applied_at INTEGER NOT NULL
+    );
+  `);
 
   const baseNow = Date.now();
   const seeds = [
     {
+      slug: '2026-12-frentes-edital-cronograma',
+      version_label: 'Novidade · Frentes',
+      title: 'Nova Seção de Frentes Integrada ao Edital e Cronograma',
+      summary:
+        'Organize seus estudos em Frente A, Frente B, Frente C e quantas frentes desejar por matéria — criando manualmente com tópicos do edital ou gerando divisões inteligentes pelo sistema.',
+      highlights: [
+        'Nova aba Frentes: cadastre frentes personalizadas por matéria com professor, material, meta semanal e tópicos direto do edital ENEM, UniRV e UFG.',
+        'Assistente de Sugestão do Sistema: escolha o edital, as matérias e quantas frentes deseja por disciplina para dividir os assuntos automaticamente com prévia editável.',
+        'Acompanhe a evolução de cada frente (Pendente, Estudando, Em revisão e Dominado) e o tempo já planejado na sua grade.',
+        'Integração direta no Cronograma Semanal: selecione o tipo de bloco Frentes ao encaixar um horário para vincular a matéria e a frente desejada.',
+      ],
+      category: 'recurso',
+      published_at: baseNow + 2_000,
+    },
+    {
+      slug: '2026-12-cronograma-enem2027-perfil',
+      version_label: 'Atualização anterior',
+      title: 'Cronograma Turbinado, ENEM 2027 e Foto de Perfil',
+      summary:
+        'Novos atalhos de produtividade na tabela do cronograma, contagem regressiva atualizada para o ENEM 2027 e perfis com foto e resumo público no Ranking.',
+      highlights: [
+        'Cronograma Semanal: botão para limpar toda a tabela com confirmação APAGAR DADOS e lixeira por faixa de horário para remover de todas as tabelas.',
+        'Blocos de várias horas agora se repetem linha a linha na grade; clique com o botão direito para Copiar/Colar ou arraste pelo canto como no Excel.',
+        'Contagem regressiva oficial atualizada para o ENEM 2027 (07 e 14 de novembro de 2027) para todos os estudantes.',
+        'Upload de foto de perfil em Meu perfil e dispositivos, exibida no Ranking com cartão de resumo ao clicar em qualquer estudante.',
+      ],
+      category: 'melhoria',
+      published_at: baseNow + 1_000,
+    },
+    {
       slug: '2026-12-revisao-conteudos',
-      version_label: 'Atualização recente',
+      version_label: 'Atualização anterior',
       title: 'Revisão Espaçada de Conteúdos, Flashcards e Central de Novidades',
       summary:
         'Agora você conta com uma revisão espaçada inteligente dedicada a assuntos e listas de questões, além de melhorias em Flashcards, Feedbacks e privacidade de acesso.',
@@ -249,7 +339,7 @@ export function ensureUpdatesSeed(authDb: DbLike): void {
         'Central de Feedbacks para enviar ideias diretamente ao administrador e ícone de atualizações no topo da tela.',
       ],
       category: 'recurso',
-      published_at: baseNow,
+      published_at: baseNow - 43_200_000,
     },
     {
       slug: '2026-12-cronograma-ranking-perfis',
@@ -267,12 +357,32 @@ export function ensureUpdatesSeed(authDb: DbLike): void {
     },
   ];
 
+  // If DB already had updates before app_update_seed_history existed, mark legacy slugs as already seeded
+  const existingUpdates = authDb.prepare('SELECT slug FROM app_updates').all() as Array<{ slug: string }>;
+  const markLegacyStmt = authDb.prepare('INSERT OR IGNORE INTO app_update_seed_history (slug, applied_at) VALUES (?, ?)');
+  for (const row of existingUpdates) {
+    markLegacyStmt.run(row.slug, baseNow);
+  }
+  const existingCount = existingUpdates.length;
+  if (existingCount > 0) {
+    markLegacyStmt.run('2026-12-revisao-conteudos', baseNow);
+    markLegacyStmt.run('2026-12-cronograma-ranking-perfis', baseNow);
+  }
+
+  const appliedRows = authDb.prepare('SELECT slug FROM app_update_seed_history').all() as Array<{ slug: string }>;
+  const appliedSet = new Set(appliedRows.map((r) => r.slug));
+
   const stmt = authDb.prepare(
     `INSERT OR IGNORE INTO app_updates
-      (slug, version_label, title, summary, highlights_json, category, created_by_user_id, published_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      (slug, version_label, title, summary, highlights_json, category, display_mode, created_by_user_id, published_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'full', NULL, ?, ?)`
   );
+  const recordSeedStmt = authDb.prepare(
+    'INSERT OR IGNORE INTO app_update_seed_history (slug, applied_at) VALUES (?, ?)'
+  );
+
   for (const s of seeds) {
+    if (appliedSet.has(s.slug)) continue;
     stmt.run(
       s.slug,
       s.version_label,
@@ -283,6 +393,7 @@ export function ensureUpdatesSeed(authDb: DbLike): void {
       s.published_at,
       s.published_at
     );
+    recordSeedStmt.run(s.slug, baseNow);
   }
 }
 
@@ -340,6 +451,7 @@ export function toUserProfilePublic(row: AuthUserRow, hasAdminEnvPasscode = fals
     display_name: row.display_name,
     role: row.role,
     avatar_color: row.avatar_color,
+    avatar_url: row.avatar_url ?? null,
     bio: row.bio,
     needs_setup: needsSetup,
     last_login_at: row.last_login_at,
@@ -357,11 +469,16 @@ export function toAuthenticatedUser(row: AuthUserRow, hasAdminEnvPasscode = fals
 }
 
 export function toSessionInfo(row: AuthSessionRow, currentSessionId?: number | null): AuthSessionInfo {
+  const deviceType =
+    row.device_type === 'mobile' || row.device_type === 'desktop'
+      ? row.device_type
+      : parseDeviceType(row.user_agent);
   return {
     id: row.id,
     user_id: row.user_id,
     ip_address: row.ip_address,
     device_label: row.device_label,
+    device_type: deviceType,
     user_agent: row.user_agent,
     remember_device: row.remember_device,
     created_at: row.created_at,
@@ -391,18 +508,37 @@ export function createSessionRecord(
   const cleanIp = normalizeIpAddress(params.ipAddress);
   const cleanDevice = (params.deviceLabel || 'Navegador').slice(0, 120);
   const cleanUa = params.userAgent ? params.userAgent.slice(0, 320) : null;
+  const deviceType = parseDeviceType(cleanUa);
 
   const info = authDb
     .prepare(
       `INSERT INTO auth_sessions
-        (user_id, token_hash, ip_address, device_label, user_agent, remember_device, created_at, last_seen_at, expires_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        (user_id, token_hash, ip_address, device_label, device_type, user_agent, remember_device, created_at, last_seen_at, expires_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
-    .run(params.userId, tokenHash, cleanIp, cleanDevice, cleanUa, params.rememberDevice ? 1 : 0, now, now, expiresAt);
+    .run(params.userId, tokenHash, cleanIp, cleanDevice, deviceType, cleanUa, params.rememberDevice ? 1 : 0, now, now, expiresAt);
 
   authDb
-    .prepare('UPDATE users SET last_login_at = ?, last_ip = ?, last_device = ?, updated_at = ? WHERE id = ?')
-    .run(now, cleanIp, cleanDevice, now, params.userId);
+    .prepare(
+      `UPDATE users
+       SET last_login_at = ?, last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ?,
+           access_count = COALESCE(access_count, 0) + 1,
+           desktop_access_count = COALESCE(desktop_access_count, 0) + ?,
+           mobile_access_count = COALESCE(mobile_access_count, 0) + ?,
+           updated_at = ?
+       WHERE id = ?`
+    )
+    .run(
+      now,
+      cleanIp,
+      cleanDevice,
+      now,
+      deviceType,
+      deviceType === 'desktop' ? 1 : 0,
+      deviceType === 'mobile' ? 1 : 0,
+      now,
+      params.userId
+    );
 
   const session = authDb
     .prepare('SELECT * FROM auth_sessions WHERE id = ?')
@@ -422,8 +558,10 @@ export function resolveSessionByToken(
 
   const row = authDb
     .prepare(
-      `SELECT s.*, u.id as u_id, u.username, u.display_name, u.role, u.avatar_color, u.bio,
+      `SELECT s.*, u.id as u_id, u.username, u.display_name, u.role, u.avatar_color, u.avatar_url, u.bio,
               u.db_key, u.password_hash, u.encrypted_secret, u.last_login_at, u.last_ip, u.last_device,
+              u.access_count, u.desktop_access_count, u.mobile_access_count,
+              u.last_seen_at as u_last_seen_at, u.last_device_type as u_last_device_type,
               u.deleted_at, u.created_at as u_created_at, u.updated_at as u_updated_at
        FROM auth_sessions s
        JOIN users u ON u.id = s.user_id
@@ -436,6 +574,7 @@ export function resolveSessionByToken(
       display_name: string;
       role: UserRole;
       avatar_color: string;
+      avatar_url: string | null;
       bio: string | null;
       db_key: string;
       password_hash: string | null;
@@ -443,6 +582,11 @@ export function resolveSessionByToken(
       last_login_at: number | null;
       last_ip: string | null;
       last_device: string | null;
+      access_count: number;
+      desktop_access_count: number;
+      mobile_access_count: number;
+      u_last_seen_at: number | null;
+      u_last_device_type: 'desktop' | 'mobile' | null;
       deleted_at: number | null;
       u_created_at: number;
       u_updated_at: number;
@@ -452,10 +596,17 @@ export function resolveSessionByToken(
 
   const nextIp = meta?.ipAddress ? normalizeIpAddress(meta.ipAddress) : row.ip_address;
   const nextDevice = meta?.deviceLabel ? meta.deviceLabel.slice(0, 120) : row.device_label;
+  const nextDeviceType: 'desktop' | 'mobile' = meta?.userAgent
+    ? parseDeviceType(meta.userAgent)
+    : row.device_type === 'mobile' || row.device_type === 'desktop'
+      ? row.device_type
+      : parseDeviceType(row.user_agent);
+
   const shouldTouch =
     now - row.last_seen_at > 5 * 60 * 1000 ||
     nextIp !== row.ip_address ||
-    nextDevice !== row.device_label;
+    nextDevice !== row.device_label ||
+    nextDeviceType !== row.device_type;
 
   let lastSeenAt = row.last_seen_at;
   let expiresAt = row.expires_at;
@@ -466,11 +617,11 @@ export function resolveSessionByToken(
       expiresAt = now + REMEMBER_DEVICE_TTL_MS;
     }
     authDb
-      .prepare('UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip_address = ?, device_label = ? WHERE id = ?')
-      .run(lastSeenAt, expiresAt, nextIp, nextDevice, row.id);
+      .prepare('UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip_address = ?, device_label = ?, device_type = ? WHERE id = ?')
+      .run(lastSeenAt, expiresAt, nextIp, nextDevice, nextDeviceType, row.id);
     authDb
-      .prepare('UPDATE users SET last_ip = ?, last_device = ? WHERE id = ?')
-      .run(nextIp, nextDevice, row.u_id);
+      .prepare('UPDATE users SET last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ? WHERE id = ?')
+      .run(nextIp, nextDevice, now, nextDeviceType, row.u_id);
   }
 
   return {
@@ -480,6 +631,7 @@ export function resolveSessionByToken(
       display_name: row.display_name,
       role: row.role,
       avatar_color: row.avatar_color,
+      avatar_url: row.avatar_url ?? null,
       bio: row.bio,
       db_key: row.db_key,
       password_hash: row.password_hash,
@@ -487,6 +639,11 @@ export function resolveSessionByToken(
       last_login_at: row.last_login_at,
       last_ip: nextIp,
       last_device: nextDevice,
+      access_count: Number(row.access_count ?? 0),
+      desktop_access_count: Number(row.desktop_access_count ?? 0),
+      mobile_access_count: Number(row.mobile_access_count ?? 0),
+      last_seen_at: shouldTouch ? now : row.u_last_seen_at ?? lastSeenAt,
+      last_device_type: shouldTouch ? nextDeviceType : row.u_last_device_type ?? nextDeviceType,
       deleted_at: row.deleted_at,
       created_at: row.u_created_at,
       updated_at: row.u_updated_at,
@@ -497,6 +654,7 @@ export function resolveSessionByToken(
       token_hash: row.token_hash,
       ip_address: nextIp,
       device_label: nextDevice,
+      device_type: nextDeviceType,
       user_agent: row.user_agent,
       remember_device: row.remember_device,
       created_at: row.created_at,

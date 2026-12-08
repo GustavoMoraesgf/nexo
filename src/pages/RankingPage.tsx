@@ -16,6 +16,7 @@ import {
   TrendingUp,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -27,7 +28,8 @@ import {
   YAxis,
 } from 'recharts';
 import { api, ApiError } from '../lib/api';
-import { SegmentedPills } from '../components/MotionPrimitives';
+import { SegmentedPills, SpringModal } from '../components/MotionPrimitives';
+import { UserAvatar } from '../components/UserAvatar';
 import { useAppStore } from '../stores/useAppStore';
 import { formatDateBR, formatEssayScore, formatHM } from '../shared/rules';
 import type {
@@ -221,40 +223,6 @@ function getRankMedalColor(positionIndex: number): string {
   return 'text-[var(--text-tertiary)]';
 }
 
-function UserAvatar({
-  displayName,
-  color,
-  size = 'md',
-}: {
-  displayName: string;
-  color: string;
-  size?: 'sm' | 'md' | 'lg';
-}) {
-  const cls =
-    size === 'sm'
-      ? 'w-7 h-7 text-[10px]'
-      : size === 'lg'
-        ? 'w-11 h-11 text-sm'
-        : 'w-9 h-9 text-xs';
-  const initials =
-    displayName
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0] || '')
-      .join('')
-      .toUpperCase() || '?';
-
-  return (
-    <span
-      className={`${cls} rounded-full text-white font-bold flex items-center justify-center shrink-0 shadow-sm`}
-      style={{ backgroundColor: color || '#FF7A1F' }}
-    >
-      {initials}
-    </span>
-  );
-}
-
 export function RankingSection({ embedded = false }: { embedded?: boolean }) {
   const { currentUser, dataVersion, pushToast, navigate } = useAppStore();
   const [period, setPeriod] = useState<RankingPeriod>('week');
@@ -267,6 +235,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
   const [chartMetric, setChartMetric] = useState<'period_hours' | 'essay_pct'>('period_hours');
   const [search, setSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  const [profileModalUser, setProfileModalUser] = useState<UserRankingEntry | null>(null);
 
   const loadRanking = useCallback(async () => {
     setLoading(true);
@@ -594,6 +563,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 <UserAvatar
                   displayName={periodStudyLeader.display_name}
                   color={periodStudyLeader.avatar_color}
+                  avatarUrl={periodStudyLeader.avatar_url}
                   size="sm"
                 />
                 <div className="min-w-0">
@@ -636,6 +606,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 <UserAvatar
                   displayName={periodEssaysCountLeader.display_name}
                   color={periodEssaysCountLeader.avatar_color}
+                  avatarUrl={periodEssaysCountLeader.avatar_url}
                   size="sm"
                 />
                 <div className="min-w-0">
@@ -679,6 +650,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 <UserAvatar
                   displayName={periodEssayScoreLeader.display_name}
                   color={periodEssayScoreLeader.avatar_color}
+                  avatarUrl={periodEssayScoreLeader.avatar_url}
                   size="sm"
                 />
                 <div className="min-w-0">
@@ -733,6 +705,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 <UserAvatar
                   displayName={streakLeader.display_name}
                   color={streakLeader.avatar_color}
+                  avatarUrl={streakLeader.avatar_url}
                   size="sm"
                 />
                 <div className="min-w-0">
@@ -815,7 +788,10 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                   return (
                     <tr
                       key={u.id}
-                      onClick={() => setSelectedUserId(u.id)}
+                      onClick={() => {
+                        setSelectedUserId(u.id);
+                        setProfileModalUser(u);
+                      }}
                       className={`cursor-pointer transition-colors ${
                         isSelected
                           ? 'bg-[var(--accent-soft)]/55'
@@ -831,7 +807,12 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
 
                       <td className="py-3.5 px-3 align-middle">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <UserAvatar displayName={u.display_name} color={u.avatar_color} size="sm" />
+                          <UserAvatar
+                            displayName={u.display_name}
+                            color={u.avatar_color}
+                            avatarUrl={u.avatar_url}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <div className="font-semibold text-[var(--text-primary)] truncate">
                               {u.display_name}
@@ -1067,10 +1048,15 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
           {selectedUser && selectedUserBoardStats ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]/60">
-                <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setProfileModalUser(selectedUser)}
+                  className="flex items-center gap-3 min-w-0 text-left hover:opacity-90 transition-opacity"
+                >
                   <UserAvatar
                     displayName={selectedUser.display_name}
                     color={selectedUser.avatar_color}
+                    avatarUrl={selectedUser.avatar_url}
                     size="lg"
                   />
                   <div className="min-w-0">
@@ -1085,7 +1071,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                       {selectedUser.bio ? ` · ${selectedUser.bio}` : ''}
                     </div>
                   </div>
-                </div>
+                </button>
 
                 <div className="text-right font-mono-tabular text-xs">
                   <div className="text-[var(--text-tertiary)]">
@@ -1327,6 +1313,149 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
           )}
         </div>
       </section>
+
+      {/* User Public Summary Profile Modal */}
+      <SpringModal
+        open={Boolean(profileModalUser)}
+        onClose={() => setProfileModalUser(null)}
+        ariaLabel="Resumo do perfil no ranking"
+        panelClassName="w-full max-w-lg rounded-[26px] liquid-modal p-5 sm:p-6 space-y-5"
+      >
+        {profileModalUser && (
+          <>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <UserAvatar
+                  displayName={profileModalUser.display_name}
+                  color={profileModalUser.avatar_color}
+                  avatarUrl={profileModalUser.avatar_url}
+                  size="xl"
+                  rounded="2xl"
+                  className="w-16 h-16 text-lg"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-lg font-display font-bold truncate">
+                      {profileModalUser.display_name}
+                    </h2>
+                    {profileModalUser.is_current_user && (
+                      <span className="text-xs font-semibold text-[var(--accent)]">· Você</span>
+                    )}
+                  </div>
+                  <div className="text-xs font-mono text-[var(--text-tertiary)] truncate">
+                    @{profileModalUser.username}
+                  </div>
+                  {profileModalUser.bio && (
+                    <p className="text-xs text-[var(--text-secondary)] pt-0.5">{profileModalUser.bio}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar perfil"
+                onClick={() => setProfileModalUser(null)}
+                className="p-2 rounded-full hover:bg-[var(--surface-2)] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3.5 space-y-1">
+                <div className="text-[11px] text-[var(--text-secondary)]">Simulados feitos</div>
+                <div className="text-xl font-display font-bold font-mono-tabular">
+                  {profileModalUser.exams_done_count}
+                </div>
+                <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                  Média geral: {profileModalUser.exams_avg_pct !== null ? `${profileModalUser.exams_avg_pct}%` : '—'}
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3.5 space-y-1">
+                <div className="text-[11px] text-[var(--text-secondary)]">Redações feitas</div>
+                <div className="text-xl font-display font-bold font-mono-tabular">
+                  {profileModalUser.essays_total}
+                </div>
+                <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                  Média:{' '}
+                  {profileModalUser.essay_avg_enem_score !== null
+                    ? `${profileModalUser.essay_avg_enem_score} pts`
+                    : profileModalUser.essay_avg_pct !== null
+                      ? `${profileModalUser.essay_avg_pct}%`
+                      : '—'}
+                  {' · '}Máx:{' '}
+                  {profileModalUser.essay_best_enem_score !== null
+                    ? `${profileModalUser.essay_best_enem_score} pts`
+                    : profileModalUser.essay_best_pct !== null
+                      ? `${profileModalUser.essay_best_pct}%`
+                      : '—'}
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3.5 space-y-1">
+                <div className="text-[11px] text-[var(--text-secondary)]">Horas estudadas</div>
+                <div className="text-xl font-display font-bold font-mono-tabular text-[var(--accent)]">
+                  {formatHM(profileModalUser.total_study_sec)}
+                </div>
+                <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                  Na semana: {formatHM(profileModalUser.week_study_sec)}
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3.5 space-y-1">
+                <div className="text-[11px] text-[var(--text-secondary)]">Sequência e ritmo</div>
+                <div className="text-xl font-display font-bold font-mono-tabular">
+                  {profileModalUser.current_streak_days} dia(s)
+                </div>
+                <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                  Recorde: {profileModalUser.best_streak_days}d · {profileModalUser.total_sessions_count} sessões
+                </div>
+              </div>
+            </div>
+
+            {profileModalUser.essays_by_board.some((b) => b.total_count > 0) && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                  Resumo geral por banca
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {profileModalUser.essays_by_board
+                    .filter((b) => b.total_count > 0)
+                    .map((b) => {
+                      const maxS = b.board === 'UNIRV' ? 8 : b.board === 'UFG' ? 24 : 1000;
+                      return (
+                        <div
+                          key={b.board}
+                          className="rounded-xl bg-[var(--surface-2)]/55 border border-[var(--border-hairline)] px-3 py-2 text-xs flex items-center justify-between"
+                        >
+                          <div>
+                            <div className="font-semibold">{b.board}</div>
+                            <div className="text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular">
+                              {b.total_count} red.
+                            </div>
+                          </div>
+                          <div className="font-mono-tabular font-bold">
+                            {b.avg_native !== null ? formatEssayScore(b.avg_native, maxS, b.board) : '—'}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setProfileModalUser(null)}
+                className="px-4 py-2 rounded-full bg-[var(--surface-2)] text-xs font-semibold hover:bg-[var(--surface-3)] transition-colors"
+              >
+                Fechar
+              </button>
+            </div>
+          </>
+        )}
+      </SpringModal>
     </div>
   );
 }

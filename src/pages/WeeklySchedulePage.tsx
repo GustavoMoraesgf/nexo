@@ -1,11 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarRange,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Clock,
+  Copy,
   Edit3,
+  Layers,
   MessageSquare,
   Plus,
   Printer,
@@ -37,6 +42,8 @@ import {
   resolveBlockTypeMeta,
 } from '../shared/weeklySchedule';
 import type {
+  StudyFrontRecord,
+  StudyFrontsOverviewPayload,
   Subject,
   WeeklyBlockPriority,
   WeeklyBlockType,
@@ -116,6 +123,7 @@ export function WeeklySchedulePage() {
   );
   const [payload, setPayload] = useState<WeeklySchedulePayload | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [fronts, setFronts] = useState<StudyFrontRecord[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Cell Inspector (for clicking a filled table cell)
@@ -132,10 +140,12 @@ export function WeeklySchedulePage() {
   const [blockStartTime, setBlockStartTime] = useState('08:00');
   const [blockEndTime, setBlockEndTime] = useState('09:00');
   const [blockSubjectId, setBlockSubjectId] = useState<string>('');
+  const [blockFrontId, setBlockFrontId] = useState<string>('');
   const [blockColor, setBlockColor] = useState('#EA6A12');
   const [blockPriority, setBlockPriority] = useState<WeeklyBlockPriority>('normal');
   const [blockNotes, setBlockNotes] = useState('');
   const [savingBlock, setSavingBlock] = useState(false);
+  const lastAutoTitleRef = useRef<string>('');
 
   // Inline quick-create custom block type inside cell modal
   const [inlineNewTypeOpen, setInlineNewTypeOpen] = useState(false);
@@ -175,15 +185,59 @@ export function WeeklySchedulePage() {
 
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
+  // Clear entire table (requiring uppercase APAGAR DADOS)
+  const [clearTableModalOpen, setClearTableModalOpen] = useState(false);
+  const [clearConfirmText, setClearConfirmText] = useState('');
+  const [clearingTable, setClearingTable] = useState(false);
+
+  // Clipboard & Right-Click Context Menu
+  const [copiedCellBlock, setCopiedCellBlock] = useState<{
+    title: string;
+    block_type: WeeklyBlockType;
+    subject_id: number | null;
+    front_id: number | null;
+    syllabus_key: string | null;
+    color: string;
+    priority: WeeklyBlockPriority;
+    notes: string | null;
+  } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    item?: WeeklyScheduleEntry | WeeklyScheduleTemplate | null;
+  } | null>(null);
+
+  // Excel-like click-hold drag-fill state
+  const [dragFillState, setDragFillState] = useState<{
+    originRowIdx: number;
+    originDay: number;
+    currentRowIdx: number;
+    currentDay: number;
+    sourceItem: WeeklyScheduleEntry | WeeklyScheduleTemplate;
+  } | null>(null);
+  const pendingDragRef = useRef<{
+    originRowIdx: number;
+    originDay: number;
+    startX: number;
+    startY: number;
+    item: WeeklyScheduleEntry | WeeklyScheduleTemplate;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [sched, subs] = await Promise.all([
+      const [sched, subs, frontsOverview] = await Promise.all([
         api.get<WeeklySchedulePayload>(`/weekly-schedule?weekStart=${encodeURIComponent(selectedWeekStart)}`),
         api.get<Subject[]>('/subjects'),
+        api.get<StudyFrontsOverviewPayload>('/study-fronts').catch(() => null),
       ]);
       setPayload(sched);
       setSubjects(subs.filter((s) => !s.deleted_at && !s.archived));
+      setFronts((frontsOverview?.fronts ?? []).filter((f) => f.archived === 0));
     } catch {
       pushToast({ message: 'Não foi possível carregar o cronograma semanal.', tone: 'error' });
     } finally {
@@ -199,6 +253,11 @@ export function WeeklySchedulePage() {
   const allBlockTypeOptions = useMemo(() => getAllBlockTypeOptions(customBlockTypes), [customBlockTypes]);
   const configuredTimeSlots = useMemo(() => payload?.timeSlots ?? [], [payload]);
 
+  const formatFrontBlockTitle = (front: StudyFrontRecord): string => {
+    const prefix = front.subject_name ? `${front.subject_name} — ` : '';
+    return `${prefix}${front.code}${front.name ? `: ${front.name}` : ''}`;
+  };
+
   const openCreateModal = useCallback(
     (
       defaultDay = 1,
@@ -206,33 +265,56 @@ export function WeeklySchedulePage() {
         title?: string;
         startTime?: string;
         endTime?: string;
+        blockType?: WeeklyBlockType;
+        frontId?: number | null;
         subject?: { id?: number | null; name?: string; color?: string };
       }
     ) => {
       setEditingEntry(null);
       setEditingTemplate(null);
       setBlockScope('template');
-      const matchedSub = prefill?.subject?.id ? subjects.find((s) => s.id === prefill.subject?.id) : undefined;
-      setBlockTitle(prefill?.title || (matchedSub ? matchedSub.name : ''));
-      setBlockType('study');
+      const matchedFront = prefill?.frontId ? fronts.find((f) => f.id === prefill.frontId) : undefined;
+      const effectiveSubjectId = prefill?.subject?.id ?? matchedFront?.subject_id ?? null;
+      const matchedSub = effectiveSubjectId ? subjects.find((s) => s.id === effectiveSubjectId) : undefined;
+      const initialType: WeeklyBlockType = prefill?.blockType || (matchedFront ? 'front' : 'study');
+      const initialTitle =
+        prefill?.title ||
+        (matchedFront
+          ? formatFrontBlockTitle(matchedFront)
+          : matchedSub
+            ? matchedSub.name
+            : '');
+      lastAutoTitleRef.current = initialTitle;
+      setBlockTitle(initialTitle);
+      setBlockType(initialType);
       setBlockDays([defaultDay]);
       setBlockStartTime(prefill?.startTime || configuredTimeSlots[0]?.start_time || '08:00');
       setBlockEndTime(prefill?.endTime || configuredTimeSlots[0]?.end_time || '09:00');
       setBlockSubjectId(matchedSub ? String(matchedSub.id) : '');
-      setBlockColor(matchedSub?.color || '#EA6A12');
+      setBlockFrontId(matchedFront ? String(matchedFront.id) : '');
+      setBlockColor(
+        matchedFront?.color ||
+          matchedSub?.color ||
+          (initialType === 'front' ? '#8B5CF6' : '#EA6A12')
+      );
       setBlockPriority('normal');
       setBlockNotes('');
       setInlineNewTypeOpen(false);
       setInlineTypeName('');
       setBlockModalOpen(true);
     },
-    [subjects, configuredTimeSlots]
+    [subjects, fronts, configuredTimeSlots]
   );
 
   useEffect(() => {
     const onNewBlock = (ev: Event) => {
       const custom = ev as CustomEvent<{
-        prefill?: { title?: string; subject?: { id?: number | null; name?: string; color?: string } };
+        prefill?: {
+          title?: string;
+          blockType?: WeeklyBlockType;
+          frontId?: number | null;
+          subject?: { id?: number | null; name?: string; color?: string };
+        };
       }>;
       openCreateModal(1, custom.detail?.prefill);
     };
@@ -240,17 +322,37 @@ export function WeeklySchedulePage() {
     return () => window.removeEventListener('enemhub:new-schedule-block', onNewBlock);
   }, [openCreateModal]);
 
+  useEffect(() => {
+    if (loading) return;
+    let rawFrontId: string | null = null;
+    try {
+      rawFrontId = window.sessionStorage.getItem('nexo:schedule-prefill-front-id');
+      if (!rawFrontId) return;
+      window.sessionStorage.removeItem('nexo:schedule-prefill-front-id');
+    } catch {
+      return;
+    }
+    const targetFrontId = Number(rawFrontId);
+    if (!Number.isFinite(targetFrontId) || targetFrontId <= 0) return;
+    const matched = fronts.find((f) => f.id === targetFrontId);
+    if (matched) {
+      openCreateModal(1, { blockType: 'front', frontId: matched.id });
+    }
+  }, [loading, fronts, openCreateModal]);
+
   const openEditEntryModal = (entry: WeeklyScheduleEntry) => {
     setInspectedItem(null);
     setEditingTemplate(null);
     setEditingEntry(entry);
     setBlockScope('week');
+    lastAutoTitleRef.current = '';
     setBlockTitle(entry.title);
     setBlockType(entry.block_type);
     setBlockDays([entry.day_of_week]);
     setBlockStartTime(entry.start_time);
     setBlockEndTime(entry.end_time);
     setBlockSubjectId(entry.subject_id ? String(entry.subject_id) : '');
+    setBlockFrontId(entry.front_id ? String(entry.front_id) : '');
     setBlockColor(entry.color || resolveBlockTypeMeta(entry.block_type, customBlockTypes).defaultColor);
     setBlockPriority(entry.priority || 'normal');
     setBlockNotes(entry.notes || '');
@@ -263,12 +365,14 @@ export function WeeklySchedulePage() {
     setEditingEntry(null);
     setEditingTemplate(tpl);
     setBlockScope('template');
+    lastAutoTitleRef.current = '';
     setBlockTitle(tpl.title);
     setBlockType(tpl.block_type);
     setBlockDays([tpl.day_of_week]);
     setBlockStartTime(tpl.start_time);
     setBlockEndTime(tpl.end_time);
     setBlockSubjectId(tpl.subject_id ? String(tpl.subject_id) : '');
+    setBlockFrontId(tpl.front_id ? String(tpl.front_id) : '');
     setBlockColor(tpl.color || resolveBlockTypeMeta(tpl.block_type, customBlockTypes).defaultColor);
     setBlockPriority(tpl.priority || 'normal');
     setBlockNotes(tpl.notes || '');
@@ -276,28 +380,110 @@ export function WeeklySchedulePage() {
     setBlockModalOpen(true);
   };
 
+  const canReplaceTitleAutomatically = () =>
+    !editingEntry &&
+    !editingTemplate &&
+    (!blockTitle.trim() || blockTitle.trim() === lastAutoTitleRef.current);
+
   const handleSelectBlockType = (nextType: string) => {
     setBlockType(nextType);
     const meta = resolveBlockTypeMeta(nextType, customBlockTypes);
+
+    if (nextType === 'front') {
+      const candidates = blockSubjectId
+        ? fronts.filter((f) => String(f.subject_id ?? '') === blockSubjectId)
+        : fronts;
+      const firstFront =
+        (blockFrontId ? fronts.find((f) => String(f.id) === blockFrontId) : undefined) ||
+        candidates[0];
+      if (firstFront) {
+        setBlockFrontId(String(firstFront.id));
+        if (firstFront.subject_id) {
+          setBlockSubjectId(String(firstFront.subject_id));
+        }
+        setBlockColor(firstFront.color || firstFront.subject_color || meta.defaultColor);
+        if (canReplaceTitleAutomatically()) {
+          const nextTitle = formatFrontBlockTitle(firstFront);
+          lastAutoTitleRef.current = nextTitle;
+          setBlockTitle(nextTitle);
+        }
+      } else if (!blockSubjectId) {
+        setBlockColor(meta.defaultColor);
+      }
+      return;
+    }
+
+    setBlockFrontId('');
     if (!blockSubjectId) {
       setBlockColor(meta.defaultColor);
     }
-    if (!editingEntry && !editingTemplate && !blockTitle.trim()) {
-      if (nextType === 'exam') setBlockTitle('Simulado');
-      else if (nextType === 'exam_correction') setBlockTitle('Correção do Simulado');
-      else if (nextType === 'essay') setBlockTitle('Redação');
-      else if (nextType === 'review') setBlockTitle('Revisão Ativa');
-      else if (nextType === 'reading') setBlockTitle('Leitura');
-      else if (nextType !== 'study') setBlockTitle(meta.label);
+    if (canReplaceTitleAutomatically()) {
+      let autoTitle = '';
+      if (nextType === 'exam') autoTitle = 'Simulado';
+      else if (nextType === 'exam_correction') autoTitle = 'Correção do Simulado';
+      else if (nextType === 'essay') autoTitle = 'Redação';
+      else if (nextType === 'review') autoTitle = 'Revisão Ativa';
+      else if (nextType === 'reading') autoTitle = 'Leitura';
+      else if (nextType !== 'study') autoTitle = meta.label;
+      if (autoTitle) {
+        lastAutoTitleRef.current = autoTitle;
+        setBlockTitle(autoTitle);
+      }
     }
   };
 
   const handleSelectSubject = (nextIdStr: string) => {
     setBlockSubjectId(nextIdStr);
     const sub = subjects.find((s) => String(s.id) === nextIdStr);
+
+    if (blockType === 'front') {
+      const matchingFronts = nextIdStr
+        ? fronts.filter((f) => String(f.subject_id ?? '') === nextIdStr)
+        : fronts;
+      const stillValid = matchingFronts.find((f) => String(f.id) === blockFrontId);
+      const chosenFront = stillValid || matchingFronts[0] || null;
+      if (chosenFront) {
+        setBlockFrontId(String(chosenFront.id));
+        setBlockColor(chosenFront.color || sub?.color || '#8B5CF6');
+        if (canReplaceTitleAutomatically()) {
+          const nextTitle = formatFrontBlockTitle(chosenFront);
+          lastAutoTitleRef.current = nextTitle;
+          setBlockTitle(nextTitle);
+        }
+      } else {
+        setBlockFrontId('');
+        if (sub) {
+          setBlockColor(sub.color);
+          if (canReplaceTitleAutomatically()) {
+            lastAutoTitleRef.current = sub.name;
+            setBlockTitle(sub.name);
+          }
+        }
+      }
+      return;
+    }
+
     if (sub) {
       setBlockColor(sub.color);
-      if (!blockTitle.trim()) setBlockTitle(sub.name);
+      if (canReplaceTitleAutomatically()) {
+        lastAutoTitleRef.current = sub.name;
+        setBlockTitle(sub.name);
+      }
+    }
+  };
+
+  const handleSelectFront = (nextFrontIdStr: string) => {
+    setBlockFrontId(nextFrontIdStr);
+    const front = fronts.find((f) => String(f.id) === nextFrontIdStr);
+    if (!front) return;
+    if (front.subject_id) {
+      setBlockSubjectId(String(front.subject_id));
+    }
+    setBlockColor(front.color || front.subject_color || '#8B5CF6');
+    if (canReplaceTitleAutomatically()) {
+      const nextTitle = formatFrontBlockTitle(front);
+      lastAutoTitleRef.current = nextTitle;
+      setBlockTitle(nextTitle);
     }
   };
 
@@ -473,11 +659,105 @@ export function WeeklySchedulePage() {
   };
 
   const handleRemoveSlotRow = async (slot: WeeklyTimeSlotRow) => {
-    const nextSlots = configuredTimeSlots.filter(
-      (s) => s.id !== slot.id && !(s.start_time === slot.start_time && s.end_time === slot.end_time)
-    );
-    await saveTimeSlots(nextSlots, `Linha ${slot.start_time}–${slot.end_time} removida da grade.`);
-    setSlotModalOpen(false);
+    try {
+      const res = await api.post<{
+        ok: boolean;
+        removedTemplates: number;
+        removedEntries: number;
+      }>('/weekly-schedule/remove-slot', {
+        slotId: slot.id,
+        start_time: slot.start_time,
+        end_time: slot.end_time,
+      });
+      setSlotModalOpen(false);
+      const removedTotal = (res.removedTemplates ?? 0) + (res.removedEntries ?? 0);
+      pushToast({
+        message:
+          removedTotal > 0
+            ? `Horário ${slot.start_time}–${slot.end_time} excluído de todas as tabelas (${removedTotal} bloco(s) removido(s)).`
+            : `Linha ${slot.start_time}–${slot.end_time} removida de todas as tabelas.`,
+        tone: 'info',
+      });
+      bumpData();
+      await loadData();
+    } catch {
+      pushToast({ message: 'Erro ao excluir esta faixa de horário.', tone: 'error' });
+    }
+  };
+
+  const handleClearAllTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (clearConfirmText.trim() !== 'APAGAR DADOS') {
+      pushToast({
+        message: 'Digite APAGAR DADOS exatamente em maiúsculo para confirmar.',
+        tone: 'warning',
+      });
+      return;
+    }
+    setClearingTable(true);
+    try {
+      await api.post('/weekly-schedule/clear-all', { confirmText: 'APAGAR DADOS' });
+      setClearTableModalOpen(false);
+      setClearConfirmText('');
+      setInspectedItem(null);
+      setContextMenu(null);
+      pushToast({
+        message: 'Toda a tabela e os horários cadastrados foram apagados.',
+        tone: 'info',
+      });
+      bumpData();
+      await loadData();
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : 'Erro ao limpar a tabela.',
+        tone: 'error',
+      });
+    } finally {
+      setClearingTable(false);
+    }
+  };
+
+  const toClipboardBlock = (item: WeeklyScheduleEntry | WeeklyScheduleTemplate) => ({
+    title: item.title,
+    block_type: item.block_type,
+    subject_id: item.subject_id ?? null,
+    front_id: item.front_id ?? null,
+    syllabus_key: item.syllabus_key ?? null,
+    color: item.subject_color || item.color || resolveBlockTypeMeta(item.block_type, customBlockTypes).defaultColor,
+    priority: item.priority || 'normal',
+    notes: item.notes || null,
+  });
+
+  const handleCopyCellBlock = (item: WeeklyScheduleEntry | WeeklyScheduleTemplate) => {
+    const copied = toClipboardBlock(item);
+    setCopiedCellBlock(copied);
+    setContextMenu(null);
+    pushToast({
+      message: `"${copied.title}" copiado! Clique com o botão direito em qualquer célula para colar.`,
+      tone: 'success',
+    });
+  };
+
+  const handlePasteToCell = async (dayOfWeek: number, startTime: string, endTime: string) => {
+    if (!copiedCellBlock) return;
+    setContextMenu(null);
+    try {
+      await api.post('/weekly-schedule/batch-create', {
+        mode: viewMode,
+        week_start: payload?.weekStart || selectedWeekStart,
+        cells: [{ day_of_week: dayOfWeek, start_time: startTime, end_time: endTime }],
+        block: copiedCellBlock,
+        skipDuplicates: false,
+      });
+      pushToast({
+        message: `"${copiedCellBlock.title}" colado em ${WEEKLY_DAYS_META[dayOfWeek - 1]?.shortLabel ?? ''} ${startTime}–${endTime}.`,
+        tone: 'success',
+      });
+      bumpData();
+      await loadData();
+    } catch {
+      pushToast({ message: 'Não foi possível colar neste horário.', tone: 'error' });
+    }
   };
 
   const handleGenerateTableRange = async (e: React.FormEvent) => {
@@ -506,6 +786,7 @@ export function WeeklySchedulePage() {
     setSavingBlock(true);
     try {
       const subIdNum = blockSubjectId ? Number(blockSubjectId) : null;
+      const frontIdNum = blockType === 'front' && blockFrontId ? Number(blockFrontId) : null;
       if (editingTemplate) {
         await api.patch(`/weekly-schedule/templates/${editingTemplate.id}`, {
           title,
@@ -514,6 +795,7 @@ export function WeeklySchedulePage() {
           start_time: blockStartTime,
           end_time: blockEndTime,
           subject_id: subIdNum,
+          front_id: frontIdNum,
           color: blockColor,
           priority: blockPriority,
           notes: blockNotes.trim() || null,
@@ -527,6 +809,7 @@ export function WeeklySchedulePage() {
           start_time: blockStartTime,
           end_time: blockEndTime,
           subject_id: subIdNum,
+          front_id: frontIdNum,
           color: blockColor,
           priority: blockPriority,
           notes: blockNotes.trim() || null,
@@ -547,9 +830,11 @@ export function WeeklySchedulePage() {
           start_time: blockStartTime,
           end_time: blockEndTime,
           subject_id: subIdNum,
+          front_id: frontIdNum,
           color: blockColor,
           priority: blockPriority,
           notes: blockNotes.trim() || null,
+          splitBySlots: true,
         });
         pushToast({
           message:
@@ -568,9 +853,11 @@ export function WeeklySchedulePage() {
             title,
             block_type: blockType,
             subject_id: subIdNum,
+            front_id: frontIdNum,
             color: blockColor,
             priority: blockPriority,
             notes: blockNotes.trim() || null,
+            splitBySlots: true,
           });
         }
         pushToast({ message: 'Horário encaixado apenas nesta semana!', tone: 'success' });
@@ -801,6 +1088,129 @@ export function WeeklySchedulePage() {
     [configuredTimeSlots, activeItems]
   );
 
+  // Close context menu cleanly on outside click, Escape, or scroll
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handleClose = () => setContextMenu(null);
+    const handleKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('click', handleClose);
+    window.addEventListener('scroll', handleClose, true);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('click', handleClose);
+      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [contextMenu]);
+
+  // Excel-style click-hold drag-fill lifecycle
+  const tableRowsRef = useRef(tableRows);
+  tableRowsRef.current = tableRows;
+  const dragFillStateRef = useRef(dragFillState);
+  dragFillStateRef.current = dragFillState;
+
+  useEffect(() => {
+    const handleMouseMove = (ev: MouseEvent) => {
+      const pending = pendingDragRef.current;
+      if (!pending || dragFillStateRef.current) return;
+      const dx = Math.abs(ev.clientX - pending.startX);
+      const dy = Math.abs(ev.clientY - pending.startY);
+      if (dx > 8 || dy > 8) {
+        suppressNextClickRef.current = true;
+        setDragFillState({
+          originRowIdx: pending.originRowIdx,
+          originDay: pending.originDay,
+          currentRowIdx: pending.originRowIdx,
+          currentDay: pending.originDay,
+          sourceItem: pending.item,
+        });
+      }
+    };
+
+    const handleMouseUp = async () => {
+      pendingDragRef.current = null;
+      const activeDrag = dragFillStateRef.current;
+      if (!activeDrag) return;
+      setDragFillState(null);
+
+      const minRow = Math.min(activeDrag.originRowIdx, activeDrag.currentRowIdx);
+      const maxRow = Math.max(activeDrag.originRowIdx, activeDrag.currentRowIdx);
+      const minDay = Math.min(activeDrag.originDay, activeDrag.currentDay);
+      const maxDay = Math.max(activeDrag.originDay, activeDrag.currentDay);
+
+      const rowsSnap = tableRowsRef.current;
+      const targetCells: Array<{ day_of_week: number; start_time: string; end_time: string }> = [];
+      for (let rIdx = minRow; rIdx <= maxRow; rIdx += 1) {
+        const slotRow = rowsSnap[rIdx]?.slot;
+        if (!slotRow) continue;
+        for (let day = minDay; day <= maxDay; day += 1) {
+          if (rIdx === activeDrag.originRowIdx && day === activeDrag.originDay) continue;
+          targetCells.push({
+            day_of_week: day,
+            start_time: slotRow.start_time,
+            end_time: slotRow.end_time,
+          });
+        }
+      }
+
+      if (targetCells.length === 0) return;
+
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 150);
+
+      const item = activeDrag.sourceItem;
+      const typeMeta = resolveBlockTypeMeta(item.block_type, customBlockTypes);
+      try {
+        const res = await api.post<{ ok: boolean; createdCount: number }>('/weekly-schedule/batch-create', {
+          mode: viewMode,
+          week_start: payload?.weekStart || selectedWeekStart,
+          cells: targetCells,
+          block: {
+            title: item.title,
+            block_type: item.block_type,
+            subject_id: item.subject_id ?? null,
+            front_id: item.front_id ?? null,
+            syllabus_key: item.syllabus_key ?? null,
+            color: item.subject_color || item.color || typeMeta.defaultColor,
+            priority: item.priority || 'normal',
+            notes: item.notes || null,
+          },
+          skipDuplicates: true,
+        });
+        if (res.createdCount > 0) {
+          pushToast({
+            message: `${res.createdCount} célula(s) preenchida(s) com "${item.title}"!`,
+            tone: 'success',
+          });
+          bumpData();
+          await loadData();
+        }
+      } catch {
+        pushToast({ message: 'Erro ao preencher células arrastadas.', tone: 'error' });
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [bumpData, customBlockTypes, loadData, payload?.weekStart, pushToast, selectedWeekStart, viewMode]);
+
+  const isCellInDragSelection = (rowIdx: number, dayOfWeek: number): boolean => {
+    if (!dragFillState) return false;
+    const minRow = Math.min(dragFillState.originRowIdx, dragFillState.currentRowIdx);
+    const maxRow = Math.max(dragFillState.originRowIdx, dragFillState.currentRowIdx);
+    const minDay = Math.min(dragFillState.originDay, dragFillState.currentDay);
+    const maxDay = Math.max(dragFillState.originDay, dragFillState.currentDay);
+    return rowIdx >= minRow && rowIdx <= maxRow && dayOfWeek >= minDay && dayOfWeek <= maxDay;
+  };
+
   const entriesById = useMemo(() => {
     const map = new Map<number, WeeklyScheduleEntry>();
     for (const e of payload?.entries ?? []) map.set(e.id, e);
@@ -857,6 +1267,37 @@ export function WeeklySchedulePage() {
         sublabel: opt.isCustom ? 'Personalizado' : undefined,
       })),
     [allBlockTypeOptions]
+  );
+
+  const filteredModalFronts = useMemo(() => {
+    if (!blockSubjectId) return fronts;
+    return fronts.filter((f) => String(f.subject_id ?? '') === blockSubjectId);
+  }, [fronts, blockSubjectId]);
+
+  const frontSelectOptions = useMemo(
+    () => [
+      {
+        value: '',
+        label:
+          filteredModalFronts.length > 0
+            ? 'Selecionar frente...'
+            : 'Nenhuma frente nesta matéria',
+      },
+      ...filteredModalFronts.map((f) => ({
+        value: String(f.id),
+        label: blockSubjectId
+          ? `${f.code} — ${f.name}`
+          : `${f.subject_name ? `${f.subject_name} · ` : ''}${f.code} — ${f.name}`,
+        dotColor: f.color || f.subject_color || '#8B5CF6',
+        sublabel: `${f.topics_count} tópico(s) · ${f.progress_pct}%`,
+      })),
+    ],
+    [filteredModalFronts, blockSubjectId]
+  );
+
+  const selectedModalFront = useMemo(
+    () => fronts.find((f) => String(f.id) === blockFrontId) ?? null,
+    [fronts, blockFrontId]
   );
 
   const priorityOptions = useMemo(
@@ -934,6 +1375,17 @@ export function WeeklySchedulePage() {
               <Printer className="w-4 h-4 text-[var(--accent)]" />
               <span>Imprimir / PDF</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setClearConfirmText('');
+                setClearTableModalOpen(true);
+              }}
+              className="px-3.5 py-2 rounded-full liquid-glass border border-[var(--semantic-error)]/30 text-[var(--semantic-error)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--semantic-error)]/10 whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Limpar tabela</span>
+            </button>
           </div>
         </div>
 
@@ -1010,7 +1462,7 @@ export function WeeklySchedulePage() {
       <div className="no-print space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--text-tertiary)]">
           <span>
-            Clique em qualquer célula vazia para encaixar · Tudo conta como feito por padrão — clique no <strong>✕</strong> da célula apenas se não fizer.
+            Clique em uma célula vazia para encaixar · Botão direito copia/cola · Arraste segurando para preencher como no Excel.
           </span>
           {activeSummary && (
             <span className="font-mono-tabular text-[var(--text-secondary)] font-medium">
@@ -1019,7 +1471,11 @@ export function WeeklySchedulePage() {
           )}
         </div>
 
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-1)]/80 backdrop-blur-md overflow-x-auto shadow-sm">
+        <div
+          className={`rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-1)]/80 backdrop-blur-md overflow-x-auto shadow-sm ${
+            dragFillState ? 'select-none' : ''
+          }`}
+        >
           {loading && !payload ? (
             <div className="p-12 text-center text-sm text-[var(--text-secondary)]">
               Carregando grade semanal...
@@ -1102,7 +1558,7 @@ export function WeeklySchedulePage() {
                     </td>
                   </tr>
                 ) : (
-                  tableRows.map((row) => {
+                  tableRows.map((row, rowIdx) => {
                     const rowDur = computeBlockDurationMinutes(row.slot.start_time, row.slot.end_time);
                     return (
                       <tr
@@ -1111,22 +1567,36 @@ export function WeeklySchedulePage() {
                       >
                         {/* Horário Column */}
                         <td className="border-r border-[var(--border-hairline)] bg-[var(--surface-2)]/30 p-0 align-middle">
-                          <button
-                            type="button"
-                            onClick={() => openEditSlotModal(row.slot)}
-                            title="Editar ou remover esta linha de horário"
-                            className="w-full h-full min-h-[64px] px-3 py-2 text-left hover:bg-[var(--surface-2)]/80 transition-colors flex flex-col justify-center group"
-                          >
-                            <div className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] whitespace-nowrap group-hover:text-[var(--accent)] transition-colors">
-                              {row.slot.start_time} – {row.slot.end_time}
-                            </div>
-                            <div className="flex items-center justify-between text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
-                              <span>{formatDurationHM(rowDur)}</span>
-                              {!row.isConfiguredRow && (
-                                <span className="text-[9.5px] font-sans text-[var(--accent)]">Extra</span>
-                              )}
-                            </div>
-                          </button>
+                          <div className="flex items-stretch justify-between min-h-[64px] group">
+                            <button
+                              type="button"
+                              onClick={() => openEditSlotModal(row.slot)}
+                              title="Editar esta faixa de horário"
+                              className="flex-1 min-w-0 px-2.5 py-2 text-left hover:bg-[var(--surface-2)]/80 transition-colors flex flex-col justify-center"
+                            >
+                              <div className="text-[11.5px] font-mono-tabular font-semibold text-[var(--text-primary)] whitespace-nowrap group-hover:text-[var(--accent)] transition-colors">
+                                {row.slot.start_time} – {row.slot.end_time}
+                              </div>
+                              <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+                                <span>{formatDurationHM(rowDur)}</span>
+                                {!row.isConfiguredRow && (
+                                  <span className="text-[9.5px] font-sans text-[var(--accent)]">Extra</span>
+                                )}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleRemoveSlotRow(row.slot);
+                              }}
+                              title={`Excluir ${row.slot.start_time}–${row.slot.end_time} de todas as tabelas`}
+                              aria-label={`Excluir horário ${row.slot.start_time} às ${row.slot.end_time}`}
+                              className="px-2 flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10 transition-colors shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
 
                         {/* 7 Day Cells */}
@@ -1138,24 +1608,65 @@ export function WeeklySchedulePage() {
 
                           const dayDateIso = payload ? addDaysISO(payload.weekStart, dayMeta.dayOfWeek - 1) : '';
                           const isToday = viewMode === 'week' && payload && dayDateIso === payload.todayIso;
+                          const inDragSelection = isCellInDragSelection(rowIdx, dayMeta.dayOfWeek);
+
+                          const handleCellMouseEnter = () => {
+                            if (pendingDragRef.current && !dragFillStateRef.current) {
+                              const pending = pendingDragRef.current;
+                              if (pending.originRowIdx !== rowIdx || pending.originDay !== dayMeta.dayOfWeek) {
+                                suppressNextClickRef.current = true;
+                                setDragFillState({
+                                  originRowIdx: pending.originRowIdx,
+                                  originDay: pending.originDay,
+                                  currentRowIdx: rowIdx,
+                                  currentDay: dayMeta.dayOfWeek,
+                                  sourceItem: pending.item,
+                                });
+                                return;
+                              }
+                            }
+                            if (dragFillStateRef.current) {
+                              setDragFillState((prev) =>
+                                prev ? { ...prev, currentRowIdx: rowIdx, currentDay: dayMeta.dayOfWeek } : null
+                              );
+                            }
+                          };
 
                           if (cell.kind === 'empty' || cell.items.length === 0) {
                             return (
                               <td
                                 key={`cell-${row.slot.id}-${dayMeta.dayOfWeek}`}
-                                className={`border-r last:border-r-0 border-[var(--border-hairline)] p-0 align-middle ${
-                                  isToday ? 'bg-[var(--accent-soft)]/18' : ''
+                                onMouseEnter={handleCellMouseEnter}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setContextMenu({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    dayOfWeek: dayMeta.dayOfWeek,
+                                    startTime: row.slot.start_time,
+                                    endTime: row.slot.end_time,
+                                    item: null,
+                                  });
+                                }}
+                                className={`border-r last:border-r-0 border-[var(--border-hairline)] p-0 align-middle transition-colors ${
+                                  inDragSelection
+                                    ? 'bg-[var(--accent-soft)]/45 ring-2 ring-inset ring-[var(--accent)]'
+                                    : isToday
+                                      ? 'bg-[var(--accent-soft)]/18'
+                                      : ''
                                 }`}
                               >
                                 <button
                                   type="button"
                                   aria-label={`Encaixar em ${dayMeta.label} ${row.slot.start_time} às ${row.slot.end_time}`}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    if (suppressNextClickRef.current) return;
                                     openCreateModal(dayMeta.dayOfWeek, {
                                       startTime: row.slot.start_time,
                                       endTime: row.slot.end_time,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="w-full h-full min-h-[64px] px-2 py-2 flex items-center justify-center text-[11px] text-transparent hover:text-[var(--accent)] hover:bg-[var(--accent-soft)]/35 transition-all group cursor-pointer"
                                 >
                                   <span className="inline-flex items-center gap-1 font-medium opacity-0 group-hover:opacity-100 transition-opacity">
@@ -1172,8 +1683,13 @@ export function WeeklySchedulePage() {
                             <td
                               key={`cell-${row.slot.id}-${dayMeta.dayOfWeek}`}
                               rowSpan={cell.rowSpan}
-                              className={`border-r last:border-r-0 border-[var(--border-hairline)] p-1 align-top ${
-                                isToday ? 'bg-[var(--accent-soft)]/18' : ''
+                              onMouseEnter={handleCellMouseEnter}
+                              className={`border-r last:border-r-0 border-[var(--border-hairline)] p-1 align-top transition-colors ${
+                                inDragSelection
+                                  ? 'bg-[var(--accent-soft)]/45 ring-2 ring-inset ring-[var(--accent)]'
+                                  : isToday
+                                    ? 'bg-[var(--accent-soft)]/18'
+                                    : ''
                               }`}
                             >
                               <div className="flex flex-col gap-1 h-full">
@@ -1183,20 +1699,45 @@ export function WeeklySchedulePage() {
                                   const typeMeta = resolveBlockTypeMeta(item.block_type, customBlockTypes);
                                   const accentHex = item.subject_color || item.color || typeMeta.defaultColor;
                                   const status = entry?.status ?? 'pending';
-                                  const durMin = computeBlockDurationMinutes(item.start_time, item.end_time);
                                   const targetEntry = entry?.rescheduled_to_entry_id
                                     ? entriesById.get(entry.rescheduled_to_entry_id)
                                     : null;
                                   const origDayMeta = entry?.rescheduled_from_day
                                     ? WEEKLY_DAYS_META[entry.rescheduled_from_day - 1]
                                     : null;
-                                  const timeDiffersFromRow =
-                                    item.start_time !== row.slot.start_time || item.end_time !== row.slot.end_time;
 
                                   return (
                                     <div
-                                      key={`${viewMode}-${item.id}`}
-                                      onClick={() => setInspectedItem(item)}
+                                      key={`${viewMode}-${row.slot.id}-${item.id}`}
+                                      onMouseDown={(e) => {
+                                        if (e.button !== 0) return;
+                                        pendingDragRef.current = {
+                                          originRowIdx: rowIdx,
+                                          originDay: dayMeta.dayOfWeek,
+                                          startX: e.clientX,
+                                          startY: e.clientY,
+                                          item,
+                                        };
+                                      }}
+                                      onClick={() => {
+                                        if (suppressNextClickRef.current) {
+                                          suppressNextClickRef.current = false;
+                                          return;
+                                        }
+                                        setInspectedItem(item);
+                                      }}
+                                      onContextMenu={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setContextMenu({
+                                          x: e.clientX,
+                                          y: e.clientY,
+                                          dayOfWeek: dayMeta.dayOfWeek,
+                                          startTime: row.slot.start_time,
+                                          endTime: row.slot.end_time,
+                                          item,
+                                        });
+                                      }}
                                       role="button"
                                       tabIndex={0}
                                       onKeyDown={(e) => {
@@ -1230,13 +1771,12 @@ export function WeeklySchedulePage() {
                                           </span>
                                         </div>
 
-                                        <div className="text-[10.5px] text-[var(--text-secondary)] pl-3.5 leading-tight">
-                                          <span>{typeMeta.shortLabel}</span>
-                                          {(cell.rowSpan > 1 || timeDiffersFromRow) && (
-                                            <span className="font-mono-tabular">
-                                              {' '}· {item.start_time}–{item.end_time} ({formatDurationHM(durMin)})
-                                            </span>
-                                          )}
+                                        <div className="text-[10.5px] text-[var(--text-secondary)] pl-3.5 leading-tight truncate">
+                                          <span>
+                                            {item.front_code
+                                              ? `${typeMeta.shortLabel} · ${item.front_code}`
+                                              : typeMeta.shortLabel}
+                                          </span>
                                         </div>
                                       </div>
 
@@ -1268,6 +1808,7 @@ export function WeeklySchedulePage() {
 
                                       {/* Quick Hover Actions (Stop propagation so click opens inspector cleanly) */}
                                       <div
+                                        onMouseDown={(e) => e.stopPropagation()}
                                         onClick={(e) => e.stopPropagation()}
                                         className="absolute top-1.5 right-1.5 flex opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100 transition-opacity items-center gap-0.5 rounded-lg bg-[var(--surface-1)]/92 border border-[var(--border-hairline)] p-0.5 shadow-sm"
                                       >
@@ -1292,6 +1833,15 @@ export function WeeklySchedulePage() {
                                         )}
                                         <button
                                           type="button"
+                                          title="Copiar célula"
+                                          aria-label="Copiar célula"
+                                          onClick={() => handleCopyCellBlock(item)}
+                                          className="p-1 rounded-md text-[var(--text-secondary)] hover:bg-[var(--surface-2)]"
+                                        >
+                                          <Copy className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
                                           title="Editar"
                                           aria-label="Editar célula"
                                           onClick={() => (entry ? openEditEntryModal(entry) : tpl && openEditTemplateModal(tpl))}
@@ -1300,6 +1850,27 @@ export function WeeklySchedulePage() {
                                           <Edit3 className="w-3 h-3" />
                                         </button>
                                       </div>
+
+                                      {/* Bottom-right Excel Fill Handle */}
+                                      <button
+                                        type="button"
+                                        aria-label="Arrastar para preencher outras células"
+                                        title="Arraste para preencher outras células"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          suppressNextClickRef.current = true;
+                                          setDragFillState({
+                                            originRowIdx: rowIdx,
+                                            originDay: dayMeta.dayOfWeek,
+                                            currentRowIdx: rowIdx,
+                                            currentDay: dayMeta.dayOfWeek,
+                                            sourceItem: item,
+                                          });
+                                        }}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="absolute bottom-1 right-1 w-2.5 h-2.5 rounded-[2px] bg-[var(--accent)] opacity-0 group-hover/cell:opacity-90 transition-opacity cursor-crosshair shadow-sm"
+                                      />
                                     </div>
                                   );
                                 })}
@@ -1614,7 +2185,7 @@ export function WeeklySchedulePage() {
                             const accentHex = item.subject_color || item.color || typeMeta.defaultColor;
                             return (
                               <div
-                                key={`print-it-${item.id}`}
+                                key={`print-it-${row.slot.id}-${item.id}`}
                                 style={{ backgroundColor: hexToRgba(accentHex, 0.12) }}
                                 className={`rounded px-1.5 py-1 leading-tight ${
                                   entry?.status === 'missed' ? 'opacity-50 line-through' : ''
@@ -1628,7 +2199,9 @@ export function WeeklySchedulePage() {
                                   <span>{item.title}</span>
                                 </div>
                                 <div className="text-[8px] text-gray-700">
-                                  {typeMeta.shortLabel} · {item.start_time}–{item.end_time}
+                                  {item.front_code
+                                    ? `${typeMeta.shortLabel} · ${item.front_code}`
+                                    : typeMeta.shortLabel}
                                 </div>
                                 {entry?.rescheduled_from_day && (
                                   <div className="text-[7.5px] text-gray-700 font-medium">
@@ -1723,6 +2296,9 @@ export function WeeklySchedulePage() {
                   <p className="text-xs text-[var(--text-tertiary)] mt-0.5">
                     {resolveBlockTypeMeta(inspectedItem.block_type, customBlockTypes).label}
                     {inspectedItem.subject_name ? ` · ${inspectedItem.subject_name}` : ''}
+                    {inspectedItem.front_code
+                      ? ` · ${inspectedItem.front_code}${inspectedItem.front_name ? ` (${inspectedItem.front_name})` : ''}`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -1917,6 +2493,69 @@ export function WeeklySchedulePage() {
               />
             </div>
           </div>
+
+          {blockType === 'front' && (
+            <div className="rounded-2xl bg-[var(--surface-2)]/65 border border-[var(--border-hairline)] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Frente da matéria</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBlockModalOpen(false);
+                    navigate('/frentes');
+                  }}
+                  className="text-[11px] font-semibold text-[var(--accent)] hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Gerenciar frentes</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+              </div>
+
+              {filteredModalFronts.length > 0 ? (
+                <>
+                  <LiquidSelect
+                    value={blockFrontId}
+                    onChange={handleSelectFront}
+                    options={frontSelectOptions}
+                    ariaLabel="Frente da matéria"
+                    className="w-full"
+                  />
+                  {selectedModalFront && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)] font-mono-tabular pt-0.5">
+                      <span>
+                        {selectedModalFront.topics_count} tópico(s) do edital · {selectedModalFront.completed_topics_count} dominado(s) ({selectedModalFront.progress_pct}%)
+                      </span>
+                      <span>
+                        Meta: {formatDurationHM(selectedModalFront.weekly_goal_minutes)}/sem
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                  <span>
+                    {blockSubjectId
+                      ? 'Esta matéria ainda não possui frentes cadastradas.'
+                      : 'Nenhuma frente de estudo cadastrada ainda.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBlockModalOpen(false);
+                      navigate('/frentes');
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Criar frentes</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {inlineNewTypeOpen && (
             <div className="rounded-2xl bg-[var(--surface-2)]/80 border border-[var(--border-hairline)] p-3 space-y-2.5">
@@ -2695,6 +3334,170 @@ export function WeeklySchedulePage() {
           </button>
         </div>
       </SpringModal>
+
+      {/* ==================== CLEAR ALL TABLE MODAL (REQUIRES "APAGAR DADOS") ==================== */}
+      <SpringModal
+        open={clearTableModalOpen}
+        onClose={() => {
+          if (!clearingTable) setClearTableModalOpen(false);
+        }}
+        ariaLabel="Limpar toda a tabela do cronograma"
+        panelClassName="w-full max-w-md rounded-[26px] liquid-modal p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[var(--semantic-error)]/15 text-[var(--semantic-error)] flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-display font-bold">Limpar toda a tabela?</h2>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              Esta ação apaga todas as linhas de horário, todos os blocos da Semana Padrão e todos os horários de todas as semanas. Não é possível desfazer.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleClearAllTable} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+              Para confirmar, digite <span className="font-mono font-bold text-[var(--semantic-error)]">APAGAR DADOS</span> em maiúsculo:
+            </label>
+            <input
+              type="text"
+              autoFocus
+              value={clearConfirmText}
+              onChange={(e) => setClearConfirmText(e.target.value)}
+              placeholder="APAGAR DADOS"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] focus:border-[var(--semantic-error)] focus:outline-none text-sm font-mono font-semibold"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={clearingTable}
+              onClick={() => setClearTableModalOpen(false)}
+              className="px-4 py-2 rounded-full bg-[var(--surface-2)] text-xs font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={clearingTable || clearConfirmText.trim() !== 'APAGAR DADOS'}
+              className="px-4 py-2 rounded-full bg-[var(--semantic-error)] text-white text-xs font-semibold disabled:opacity-45"
+            >
+              {clearingTable ? 'Apagando...' : 'Apagar toda a tabela'}
+            </button>
+          </div>
+        </form>
+      </SpringModal>
+
+      {/* ==================== RIGHT-CLICK CONTEXT MENU (COPY / PASTE / EDIT) ==================== */}
+      {contextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="menu"
+            aria-label="Ações da célula"
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            style={{
+              position: 'fixed',
+              top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 220)),
+              left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 236)),
+              zIndex: 130,
+            }}
+            className="w-56 rounded-2xl liquid-popover p-1.5 shadow-xl border border-[var(--border-hairline)] space-y-0.5 text-xs"
+          >
+            {contextMenu.item ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleCopyCellBlock(contextMenu.item!)}
+                  className="w-full px-3 py-2 rounded-xl text-left font-medium hover:bg-[var(--surface-2)] flex items-center gap-2 transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Copiar</span>
+                </button>
+                {copiedCellBlock && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() =>
+                      void handlePasteToCell(contextMenu.dayOfWeek, contextMenu.startTime, contextMenu.endTime)
+                    }
+                    className="w-full px-3 py-2 rounded-xl text-left font-medium hover:bg-[var(--surface-2)] flex items-center gap-2 transition-colors"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span className="truncate">Colar &ldquo;{copiedCellBlock.title}&rdquo;</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.item!;
+                    setContextMenu(null);
+                    if (viewMode === 'week') openEditEntryModal(target as WeeklyScheduleEntry);
+                    else openEditTemplateModal(target as WeeklyScheduleTemplate);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left font-medium hover:bg-[var(--surface-2)] flex items-center gap-2 transition-colors"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+                  <span>Editar horário</span>
+                </button>
+                <div className="my-1 border-t border-[var(--border-hairline)]/70" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.item!;
+                    setContextMenu(null);
+                    if (viewMode === 'week') void handleDeleteEntry(target as WeeklyScheduleEntry);
+                    else void handleDeleteTemplate(target as WeeklyScheduleTemplate);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left font-medium text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10 flex items-center gap-2 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Excluir</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {copiedCellBlock && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() =>
+                      void handlePasteToCell(contextMenu.dayOfWeek, contextMenu.startTime, contextMenu.endTime)
+                    }
+                    className="w-full px-3 py-2 rounded-xl text-left font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)] flex items-center gap-2 transition-colors"
+                  >
+                    <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Colar &ldquo;{copiedCellBlock.title}&rdquo;</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const { dayOfWeek, startTime, endTime } = contextMenu;
+                    setContextMenu(null);
+                    openCreateModal(dayOfWeek, { startTime, endTime });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl text-left font-medium hover:bg-[var(--surface-2)] flex items-center gap-2 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>Encaixar novo horário</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

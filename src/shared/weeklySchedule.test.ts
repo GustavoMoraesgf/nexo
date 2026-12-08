@@ -210,14 +210,21 @@ test('generateTimeSlotsRange, normalizeAndSortTimeSlots, and buildScheduleTableG
   assert.equal(grid.length, 4); // 3 configured + 1 extra row (13:15-15:15)
   assert.equal(grid[0].isConfiguredRow, true);
   assert.equal(grid[0].cells[1].kind, 'item');
-  assert.equal(grid[0].cells[1].rowSpan, 2);
-  assert.equal(grid[1].cells[1].kind, 'spanned');
+  assert.equal(grid[0].cells[1].rowSpan, 1);
+  assert.equal(grid[0].cells[1].items[0].title, 'Matemática');
+  assert.equal(grid[1].cells[1].kind, 'item');
+  assert.equal(grid[1].cells[1].rowSpan, 1);
+  assert.equal(grid[1].cells[1].items[0].title, 'Matemática');
   assert.equal(grid[2].cells[3].kind, 'item');
   assert.equal(grid[2].cells[3].rowSpan, 1);
   assert.equal(grid[3].isConfiguredRow, false);
   assert.equal(grid[3].slot.start_time, '13:15');
   assert.equal(grid[3].cells[5].kind, 'item');
   assert.equal(grid[3].cells[5].items[0].title, 'Física');
+
+  const mergedGrid = buildScheduleTableGrid(generated, items, { repeatMultiHourRows: false });
+  assert.equal(mergedGrid[0].cells[1].rowSpan, 2);
+  assert.equal(mergedGrid[1].cells[1].kind, 'spanned');
 });
 
 test('resolveExamTargetSeconds honors exam override, custom session setting, and board defaults + projected end clock', () => {

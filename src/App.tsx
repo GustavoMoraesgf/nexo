@@ -30,6 +30,7 @@ import { AdminUsersPage } from './pages/AdminUsersPage';
 import { RankingPage } from './pages/RankingPage';
 import { FeedbacksPage } from './pages/FeedbacksPage';
 import { ContentReviewsPage } from './pages/ContentReviewsPage';
+import { FrentesPage } from './pages/FrentesPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
@@ -74,6 +75,7 @@ function renderPageForPath(path: string, role?: string) {
   if (path.startsWith('/todo')) return <TodoPage />;
   if (path.startsWith('/calendario')) return <CalendarPage />;
   if (path.startsWith('/cronograma')) return <WeeklySchedulePage />;
+  if (path.startsWith('/frentes')) return <FrentesPage />;
   if (path.startsWith('/redacoes')) return <EssaysPage />;
   if (path.startsWith('/simulados')) return <ExamsPage mode="simulados" />;
   if (path.startsWith('/enem')) return <ExamsPage mode="enem" />;

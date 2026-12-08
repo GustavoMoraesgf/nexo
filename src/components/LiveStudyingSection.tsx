@@ -1,15 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Radio, Users } from 'lucide-react';
 import { api, getBackendEngine } from '../lib/api';
-import { formatHMS, isLightColor } from '../shared/rules';
+import { formatHMS } from '../shared/rules';
+import { UserAvatar } from './UserAvatar';
 import type { LiveStudyingEntry, LiveStudyingPayload, RunningTimer } from '../shared/types';
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
-}
 
 function computeLiveElapsedSec(entry: LiveStudyingEntry, nowMs: number): number {
   const refEnd = entry.is_paused && entry.paused_at ? entry.paused_at : nowMs;
@@ -204,7 +198,6 @@ export function LiveStudyingSection({ runningTimer }: LiveStudyingSectionProps) 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
           {items.map((item) => {
             const liveSec = computeLiveElapsedSec(item, nowMs);
-            const lightAvatar = isLightColor(item.avatar_color || '#FF7A1F');
             return (
               <div
                 key={item.user_id}
@@ -212,14 +205,13 @@ export function LiveStudyingSection({ runningTimer }: LiveStudyingSectionProps) 
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <div className="relative shrink-0">
-                    <div
-                      className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold ${
-                        lightAvatar ? 'text-[#1A0E05]' : 'text-white'
-                      }`}
-                      style={{ backgroundColor: item.avatar_color || '#FF7A1F' }}
-                    >
-                      {getInitials(item.display_name)}
-                    </div>
+                    <UserAvatar
+                      displayName={item.display_name}
+                      color={item.avatar_color}
+                      avatarUrl={item.avatar_url}
+                      size="md"
+                      className="w-8 h-8 text-[11px]"
+                    />
                     <span
                       className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--surface-1)] ${
                         item.is_paused ? 'bg-[var(--semantic-warning)]' : 'bg-[var(--semantic-success)]'

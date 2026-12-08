@@ -38,7 +38,9 @@ import {
   LogOut,
   ShieldCheck,
   UserCog,
+  Camera,
 } from 'lucide-react';
+import { UserAvatar } from '../components/UserAvatar';
 import { api, ApiError, getBackendEngine } from '../lib/api';
 import { downloadOfflineWindowsBundle } from '../lib/localFiles';
 import { playSoundEffect } from '../lib/sounds';
@@ -799,7 +801,7 @@ export function SettingsPage() {
   const [backupFrequencyDays, setBackupFrequencyDays] = useState(Number(settings.backupFrequencyDays ?? 7));
   const [backupVolumeThreshold, setBackupVolumeThreshold] = useState(Number(settings.backupVolumeThreshold ?? 30));
 
-  const [cycleName, setCycleName] = useState(activeCycle?.name || 'ENEM');
+  const [cycleName, setCycleName] = useState(activeCycle?.name || 'ENEM 2027');
   const [enemDay1, setEnemDay1] = useState(activeCycle?.enem_day1 || '');
   const [enemDay2, setEnemDay2] = useState(activeCycle?.enem_day2 || '');
   const [confirmReset, setConfirmReset] = useState(false);
@@ -2221,14 +2223,47 @@ function formatSessionTimeBR(ts: number | null): string {
   }
 }
 
+async function resizeAvatarImageToDataUrl(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Falha ao ler o arquivo de imagem.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Formato de imagem não suportado.'));
+    el.src = dataUrl;
+  });
+
+  const targetSize = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = targetSize;
+  canvas.height = targetSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+
+  const minSide = Math.min(img.width, img.height);
+  const sx = Math.max(0, (img.width - minSide) / 2);
+  const sy = Math.max(0, (img.height - minSide) / 2);
+  ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+
+  return canvas.toDataURL('image/jpeg', 0.86);
+}
+
 function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) {
-  const { currentUser, clientIp, clientDevice, refreshAuth, refreshMeta, logout, navigate, pushToast } =
+  const { currentUser, clientIp, clientDevice, refreshAuth, refreshMeta, bumpData, logout, navigate, pushToast } =
     useAppStore();
 
   const [displayName, setDisplayName] = useState(currentUser?.display_name || '');
   const [bio, setBio] = useState(currentUser?.bio || '');
   const [avatarColor, setAvatarColor] = useState(currentUser?.avatar_color || AUTH_PROFILE_COLORS[0]);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(currentUser?.avatar_url ?? null);
+  const [processingPhoto, setProcessingPhoto] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -2243,8 +2278,35 @@ function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) 
       setDisplayName(currentUser.display_name || '');
       setBio(currentUser.bio || '');
       setAvatarColor(currentUser.avatar_color || AUTH_PROFILE_COLORS[0]);
+      setAvatarUrl(currentUser.avatar_url ?? null);
     }
   }, [currentUser]);
+
+  const handleSelectPhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      pushToast({ message: 'Selecione um arquivo de imagem (PNG, JPG ou WebP).', tone: 'warning' });
+      return;
+    }
+    setProcessingPhoto(true);
+    try {
+      const compressed = await resizeAvatarImageToDataUrl(file);
+      setAvatarUrl(compressed);
+      pushToast({
+        message: 'Foto carregada! Clique em "Atualizar perfil" para salvar.',
+        tone: 'info',
+      });
+    } catch (err) {
+      pushToast({
+        message: err instanceof Error ? err.message : 'Não foi possível processar esta imagem.',
+        tone: 'error',
+      });
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
 
   const loadSessions = async () => {
     setLoadingSessions(true);
@@ -2276,9 +2338,11 @@ function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) 
         displayName: displayName.trim(),
         bio: bio.trim() || null,
         avatarColor,
+        avatarUrl,
       });
       await refreshAuth();
       await refreshMeta();
+      bumpData();
       pushToast({ message: 'Dados do seu perfil atualizados!', tone: 'success' });
     } catch (err) {
       pushToast({
@@ -2345,12 +2409,14 @@ function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) 
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-display font-bold text-base shrink-0 shadow"
-            style={{ backgroundColor: currentUser.avatar_color || '#FF7A1F' }}
-          >
-            {currentUser.display_name.slice(0, 2).toUpperCase()}
-          </div>
+          <UserAvatar
+            displayName={currentUser.display_name}
+            color={currentUser.avatar_color}
+            avatarUrl={currentUser.avatar_url}
+            size="lg"
+            rounded="2xl"
+            className="w-12 h-12 text-base"
+          />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-display font-semibold flex items-center gap-1.5">
@@ -2422,32 +2488,75 @@ function AccountAndSessionsCard({ highlightClass }: { highlightClass: string }) 
             </div>
           </div>
 
-          <div>
-            <span className="block text-[11px] text-[var(--text-secondary)] mb-1.5">Cor do avatar</span>
-            <div className="flex flex-wrap gap-1.5">
-              {AUTH_PROFILE_COLORS.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  aria-label={`Selecionar cor ${hex}`}
-                  onClick={() => setAvatarColor(hex)}
-                  className={`w-7 h-7 rounded-lg flex items-center justify-center ${
-                    avatarColor === hex
-                      ? 'ring-2 ring-[var(--text-primary)] ring-offset-2 ring-offset-[var(--surface-2)]'
-                      : ''
-                  }`}
-                  style={{ backgroundColor: hex }}
-                >
-                  {avatarColor === hex && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-              ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="rounded-xl bg-[var(--surface-1)]/80 border border-[var(--border-hairline)] p-3 space-y-2">
+              <span className="block text-[11px] text-[var(--text-secondary)]">Foto do perfil</span>
+              <div className="flex items-center gap-2.5">
+                <UserAvatar
+                  displayName={displayName || currentUser.display_name}
+                  color={avatarColor}
+                  avatarUrl={avatarUrl}
+                  size="lg"
+                  rounded="2xl"
+                  className="w-12 h-12 text-base"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => void handleSelectPhotoFile(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={processingPhoto}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>{processingPhoto ? 'Carregando...' : avatarUrl ? 'Trocar foto' : 'Escolher foto'}</span>
+                  </button>
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatarUrl(null)}
+                      className="px-2 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--semantic-error)] text-[11px] font-medium text-[var(--semantic-error)] transition-colors"
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-1)]/80 border border-[var(--border-hairline)] p-3 space-y-2">
+              <span className="block text-[11px] text-[var(--text-secondary)]">Cor do avatar</span>
+              <div className="flex flex-wrap gap-1.5">
+                {AUTH_PROFILE_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Selecionar cor ${hex}`}
+                    onClick={() => setAvatarColor(hex)}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      avatarColor === hex
+                        ? 'ring-2 ring-[var(--text-primary)] ring-offset-2 ring-offset-[var(--surface-1)]'
+                        : ''
+                    }`}
+                    style={{ backgroundColor: hex }}
+                  >
+                    {avatarColor === hex && <Check className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={savingProfile}
+              disabled={savingProfile || processingPhoto}
               className="px-4 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50"
             >
               {savingProfile ? 'Salvando...' : 'Atualizar perfil'}

@@ -5,6 +5,7 @@ import {
   computeBlockDurationMinutes,
   findNextAvailableSlotInWeek,
   getMondayOfWeekISO,
+  minutesToTimeStr,
   normalizeAndSortTimeSlots,
   parseTimeToMinutes,
   sortScheduleBlocks,
@@ -47,6 +48,53 @@ function getScheduleConfig(db: DbLike): {
   return { timeSlots, customBlockTypes };
 }
 
+function expandTimeRangeToSlots(
+  configuredSlots: WeeklyTimeSlotRow[],
+  startTime: string,
+  endTime: string,
+  splitBySlots?: boolean
+): Array<{ start_time: string; end_time: string }> {
+  if (!splitBySlots) {
+    return [{ start_time: startTime, end_time: endTime }];
+  }
+
+  const baseSlots = normalizeAndSortTimeSlots(configuredSlots);
+  const startIdx = baseSlots.findIndex((s) => s.start_time === startTime);
+  const targetEndMin = parseTimeToMinutes(endTime);
+  const targetStartMin = parseTimeToMinutes(startTime);
+
+  if (startIdx >= 0) {
+    const matched: Array<{ start_time: string; end_time: string }> = [];
+    let idx = startIdx;
+    while (idx < baseSlots.length) {
+      const cur = baseSlots[idx];
+      const curEndMin = parseTimeToMinutes(cur.end_time);
+      matched.push({ start_time: cur.start_time, end_time: cur.end_time });
+      if (curEndMin === targetEndMin) {
+        return matched;
+      }
+      if (curEndMin > targetEndMin) break;
+      const next = baseSlots[idx + 1];
+      if (!next || next.start_time !== cur.end_time) break;
+      idx += 1;
+    }
+  }
+
+  const durMin = targetEndMin - targetStartMin;
+  if (durMin >= 120 && durMin % 60 === 0 && targetStartMin % 60 === 0) {
+    const slices: Array<{ start_time: string; end_time: string }> = [];
+    for (let cur = targetStartMin; cur + 60 <= targetEndMin; cur += 60) {
+      slices.push({
+        start_time: minutesToTimeStr(cur),
+        end_time: minutesToTimeStr(cur + 60),
+      });
+    }
+    if (slices.length > 0) return slices;
+  }
+
+  return [{ start_time: startTime, end_time: endTime }];
+}
+
 function hydrateTemplate(row: Record<string, unknown>): WeeklyScheduleTemplate {
   return {
     id: Number(row.id),
@@ -58,6 +106,9 @@ function hydrateTemplate(row: Record<string, unknown>): WeeklyScheduleTemplate {
     subject_id: row.subject_id !== null && row.subject_id !== undefined ? Number(row.subject_id) : null,
     subject_name: row.subject_name ? String(row.subject_name) : null,
     subject_color: row.subject_color ? String(row.subject_color) : null,
+    front_id: row.front_id !== null && row.front_id !== undefined ? Number(row.front_id) : null,
+    front_code: row.front_code ? String(row.front_code) : null,
+    front_name: row.front_name ? String(row.front_name) : null,
     syllabus_key: row.syllabus_key ? String(row.syllabus_key) : null,
     color: String(row.color || row.subject_color || '#EA6A12'),
     notes: row.notes ? String(row.notes) : null,
@@ -83,6 +134,9 @@ function hydrateEntry(row: Record<string, unknown>): WeeklyScheduleEntry {
     subject_id: row.subject_id !== null && row.subject_id !== undefined ? Number(row.subject_id) : null,
     subject_name: row.subject_name ? String(row.subject_name) : null,
     subject_color: row.subject_color ? String(row.subject_color) : null,
+    front_id: row.front_id !== null && row.front_id !== undefined ? Number(row.front_id) : null,
+    front_code: row.front_code ? String(row.front_code) : null,
+    front_name: row.front_name ? String(row.front_name) : null,
     syllabus_key: row.syllabus_key ? String(row.syllabus_key) : null,
     color: String(row.color || row.subject_color || '#EA6A12'),
     notes: row.notes ? String(row.notes) : null,
@@ -112,9 +166,11 @@ function hydrateEntry(row: Record<string, unknown>): WeeklyScheduleEntry {
 function getTemplatesList(db: DbLike): WeeklyScheduleTemplate[] {
   const rows = db
     .prepare(
-      `SELECT t.*, s.name as subject_name, s.color as subject_color
+      `SELECT t.*, s.name as subject_name, s.color as subject_color,
+              sf.code as front_code, sf.name as front_name
        FROM weekly_schedule_templates t
        LEFT JOIN subjects s ON s.id = t.subject_id
+       LEFT JOIN study_fronts sf ON sf.id = t.front_id AND sf.deleted_at IS NULL
        WHERE t.deleted_at IS NULL
        ORDER BY t.day_of_week ASC, t.start_time ASC, t.id ASC`
     )
@@ -125,9 +181,11 @@ function getTemplatesList(db: DbLike): WeeklyScheduleTemplate[] {
 function getEntriesListForWeek(db: DbLike, weekStart: string): WeeklyScheduleEntry[] {
   const rows = db
     .prepare(
-      `SELECT e.*, s.name as subject_name, s.color as subject_color
+      `SELECT e.*, s.name as subject_name, s.color as subject_color,
+              sf.code as front_code, sf.name as front_name
        FROM weekly_schedule_entries e
        LEFT JOIN subjects s ON s.id = e.subject_id
+       LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
        WHERE e.week_start = ? AND e.deleted_at IS NULL
        ORDER BY e.day_of_week ASC, e.start_time ASC, e.id ASC`
     )
@@ -156,9 +214,9 @@ export function ensureWeekMaterialized(db: DbLike, weekStart: string): {
     const stmt = db.prepare(
       `INSERT INTO weekly_schedule_entries (
         week_start, entry_date, template_id, day_of_week, start_time, end_time,
-        title, block_type, subject_id, syllabus_key, color, notes, priority,
+        title, block_type, subject_id, front_id, syllabus_key, color, notes, priority,
         status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
     );
     const tx = db.transaction(() => {
       for (const tpl of toCreate) {
@@ -172,6 +230,7 @@ export function ensureWeekMaterialized(db: DbLike, weekStart: string): {
           tpl.title,
           tpl.block_type,
           tpl.subject_id ?? null,
+          tpl.front_id ?? null,
           tpl.syllabus_key ?? null,
           tpl.color,
           tpl.notes ?? null,
@@ -292,10 +351,12 @@ export function registerWeeklyScheduleRoutes(
       start_time: z.string().regex(TIME_REGEX, 'Horário inicial inválido'),
       end_time: z.string().regex(TIME_REGEX, 'Horário final inválido'),
       subject_id: z.number().int().nullable().optional(),
+      front_id: z.number().int().nullable().optional(),
       syllabus_key: z.string().max(160).nullable().optional(),
       color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
       notes: z.string().max(600).nullable().optional(),
       priority: PRIORITY_ENUM.default('normal'),
+      splitBySlots: z.boolean().optional(),
     });
 
     const parsed = schema.safeParse(req.body);
@@ -318,9 +379,22 @@ export function registerWeeklyScheduleRoutes(
       ? Array.from(new Set(d.days_of_week))
       : [d.day_of_week ?? 1];
 
+    const { timeSlots } = getScheduleConfig(db);
+    const slotSlices = expandTimeRangeToSlots(timeSlots, d.start_time, d.end_time, d.splitBySlots);
+
+    let resolvedSubjectId = d.subject_id ?? null;
     let resolvedColor = d.color;
-    if (!resolvedColor && d.subject_id) {
-      const sub = db.prepare('SELECT color FROM subjects WHERE id = ?').get(d.subject_id) as { color: string } | undefined;
+    if (d.front_id) {
+      const fRow = db
+        .prepare('SELECT subject_id, color FROM study_fronts WHERE id = ? AND deleted_at IS NULL')
+        .get(d.front_id) as { subject_id: number | null; color: string } | undefined;
+      if (fRow) {
+        if (!resolvedSubjectId && fRow.subject_id) resolvedSubjectId = Number(fRow.subject_id);
+        if (!resolvedColor && fRow.color) resolvedColor = fRow.color;
+      }
+    }
+    if (!resolvedColor && resolvedSubjectId) {
+      const sub = db.prepare('SELECT color FROM subjects WHERE id = ?').get(resolvedSubjectId) as { color: string } | undefined;
       if (sub?.color) resolvedColor = sub.color;
     }
     const finalColor = resolvedColor || '#EA6A12';
@@ -331,27 +405,30 @@ export function registerWeeklyScheduleRoutes(
       const stmt = db.prepare(
         `INSERT INTO weekly_schedule_templates (
           title, block_type, day_of_week, start_time, end_time,
-          subject_id, syllabus_key, color, notes, priority, active, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          subject_id, front_id, syllabus_key, color, notes, priority, active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       );
       for (const day of days) {
-        const info = stmt.run(
-          d.title,
-          d.block_type,
-          day,
-          d.start_time,
-          d.end_time,
-          d.subject_id ?? null,
-          d.syllabus_key ?? null,
-          finalColor,
-          d.notes?.trim() || null,
-          d.priority,
-          now,
-          now
-        );
-        const tplId = Number(info.lastInsertRowid);
-        createdIds.push(tplId);
-        logActivity(db, 'weekly_schedule_template', tplId, 'create', `Bloco padrão "${d.title}" adicionado (${d.start_time}–${d.end_time})`);
+        for (const slice of slotSlices) {
+          const info = stmt.run(
+            d.title,
+            d.block_type,
+            day,
+            slice.start_time,
+            slice.end_time,
+            resolvedSubjectId,
+            d.front_id ?? null,
+            d.syllabus_key ?? null,
+            finalColor,
+            d.notes?.trim() || null,
+            d.priority,
+            now,
+            now
+          );
+          const tplId = Number(info.lastInsertRowid);
+          createdIds.push(tplId);
+          logActivity(db, 'weekly_schedule_template', tplId, 'create', `Bloco padrão "${d.title}" adicionado (${slice.start_time}–${slice.end_time})`);
+        }
       }
     });
     tx();
@@ -360,8 +437,11 @@ export function registerWeeklyScheduleRoutes(
       hydrateTemplate(
         db
           .prepare(
-            `SELECT t.*, s.name as subject_name, s.color as subject_color
-             FROM weekly_schedule_templates t LEFT JOIN subjects s ON s.id = t.subject_id
+            `SELECT t.*, s.name as subject_name, s.color as subject_color,
+                    sf.code as front_code, sf.name as front_name
+             FROM weekly_schedule_templates t
+             LEFT JOIN subjects s ON s.id = t.subject_id
+             LEFT JOIN study_fronts sf ON sf.id = t.front_id AND sf.deleted_at IS NULL
              WHERE t.id = ?`
           )
           .get(id) as Record<string, unknown>
@@ -388,6 +468,7 @@ export function registerWeeklyScheduleRoutes(
       start_time: z.string().regex(TIME_REGEX).optional(),
       end_time: z.string().regex(TIME_REGEX).optional(),
       subject_id: z.number().int().nullable().optional(),
+      front_id: z.number().int().nullable().optional(),
       syllabus_key: z.string().max(160).nullable().optional(),
       color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
       notes: z.string().max(600).nullable().optional(),
@@ -416,6 +497,7 @@ export function registerWeeklyScheduleRoutes(
     const nextType = d.block_type ?? String(existing.block_type);
     const nextDay = d.day_of_week ?? Number(existing.day_of_week);
     const nextSubId = d.subject_id !== undefined ? d.subject_id : (existing.subject_id !== null ? Number(existing.subject_id) : null);
+    const nextFrontId = d.front_id !== undefined ? d.front_id : (existing.front_id !== null && existing.front_id !== undefined ? Number(existing.front_id) : null);
     const nextSylKey = d.syllabus_key !== undefined ? d.syllabus_key : (existing.syllabus_key ? String(existing.syllabus_key) : null);
     const nextColor = d.color ?? String(existing.color);
     const nextNotes = d.notes !== undefined ? (d.notes?.trim() || null) : (existing.notes ? String(existing.notes) : null);
@@ -426,7 +508,7 @@ export function registerWeeklyScheduleRoutes(
       db.prepare(
         `UPDATE weekly_schedule_templates SET
           title = ?, block_type = ?, day_of_week = ?, start_time = ?, end_time = ?,
-          subject_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, active = ?, updated_at = ?
+          subject_id = ?, front_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, active = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         nextTitle,
@@ -435,6 +517,7 @@ export function registerWeeklyScheduleRoutes(
         nextStart,
         nextEnd,
         nextSubId,
+        nextFrontId,
         nextSylKey,
         nextColor,
         nextNotes,
@@ -460,7 +543,7 @@ export function registerWeeklyScheduleRoutes(
         const updStmt = db.prepare(
           `UPDATE weekly_schedule_entries SET
             title = ?, block_type = ?, day_of_week = ?, entry_date = ?, start_time = ?, end_time = ?,
-            subject_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, updated_at = ?
+            subject_id = ?, front_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, updated_at = ?
            WHERE id = ?`
         );
         for (const row of pendingRows) {
@@ -472,6 +555,7 @@ export function registerWeeklyScheduleRoutes(
             nextStart,
             nextEnd,
             nextSubId,
+            nextFrontId,
             nextSylKey,
             nextColor,
             nextNotes,
@@ -487,8 +571,11 @@ export function registerWeeklyScheduleRoutes(
 
     const updated = db
       .prepare(
-        `SELECT t.*, s.name as subject_name, s.color as subject_color
-         FROM weekly_schedule_templates t LEFT JOIN subjects s ON s.id = t.subject_id
+        `SELECT t.*, s.name as subject_name, s.color as subject_color,
+                sf.code as front_code, sf.name as front_name
+         FROM weekly_schedule_templates t
+         LEFT JOIN subjects s ON s.id = t.subject_id
+         LEFT JOIN study_fronts sf ON sf.id = t.front_id AND sf.deleted_at IS NULL
          WHERE t.id = ?`
       )
       .get(id) as Record<string, unknown>;
@@ -514,7 +601,7 @@ export function registerWeeklyScheduleRoutes(
     res.json({ ok: true });
   });
 
-  // Add a one-off block ONLY to a specific week
+  // Add a one-off block ONLY to a specific week (splits hourly when splitBySlots=true)
   router.post('/weekly-schedule/entries', (req, res) => {
     const schema = z.object({
       week_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -524,10 +611,12 @@ export function registerWeeklyScheduleRoutes(
       title: z.string().trim().min(1).max(120),
       block_type: BLOCK_TYPE_SCHEMA.default('study'),
       subject_id: z.number().int().nullable().optional(),
+      front_id: z.number().int().nullable().optional(),
       syllabus_key: z.string().max(160).nullable().optional(),
       color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
       notes: z.string().max(600).nullable().optional(),
       priority: PRIORITY_ENUM.default('normal'),
+      splitBySlots: z.boolean().optional(),
     });
 
     const parsed = schema.safeParse(req.body);
@@ -542,46 +631,292 @@ export function registerWeeklyScheduleRoutes(
     }
     const weekStart = getMondayOfWeekISO(d.week_start);
     const entryDate = addDaysISO(weekStart, d.day_of_week - 1);
+    const { timeSlots } = getScheduleConfig(db);
+    const slotSlices = expandTimeRangeToSlots(timeSlots, d.start_time, d.end_time, d.splitBySlots);
+
+    let resolvedSubjectId = d.subject_id ?? null;
     let color = d.color;
-    if (!color && d.subject_id) {
-      const sub = db.prepare('SELECT color FROM subjects WHERE id = ?').get(d.subject_id) as { color: string } | undefined;
+    if (d.front_id) {
+      const fRow = db
+        .prepare('SELECT subject_id, color FROM study_fronts WHERE id = ? AND deleted_at IS NULL')
+        .get(d.front_id) as { subject_id: number | null; color: string } | undefined;
+      if (fRow) {
+        if (!resolvedSubjectId && fRow.subject_id) resolvedSubjectId = Number(fRow.subject_id);
+        if (!color && fRow.color) color = fRow.color;
+      }
+    }
+    if (!color && resolvedSubjectId) {
+      const sub = db.prepare('SELECT color FROM subjects WHERE id = ?').get(resolvedSubjectId) as { color: string } | undefined;
       if (sub?.color) color = sub.color;
     }
+    const finalColor = color || '#EA6A12';
     const now = Date.now();
-    const info = db
-      .prepare(
+    const createdIds: number[] = [];
+
+    const tx = db.transaction(() => {
+      const stmt = db.prepare(
         `INSERT INTO weekly_schedule_entries (
           week_start, entry_date, template_id, day_of_week, start_time, end_time,
-          title, block_type, subject_id, syllabus_key, color, notes, priority,
+          title, block_type, subject_id, front_id, syllabus_key, color, notes, priority,
           status, created_at, updated_at
-        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-      )
-      .run(
-        weekStart,
-        entryDate,
-        d.day_of_week,
-        d.start_time,
-        d.end_time,
-        d.title,
-        d.block_type,
-        d.subject_id ?? null,
-        d.syllabus_key ?? null,
-        color || '#EA6A12',
-        d.notes?.trim() || null,
-        d.priority,
-        now,
-        now
+        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
       );
-    const id = Number(info.lastInsertRowid);
-    logActivity(db, 'weekly_schedule_entry', id, 'create', `Bloco pontual "${d.title}" adicionado em ${entryDate}`);
-    const created = db
-      .prepare(
-        `SELECT e.*, s.name as subject_name, s.color as subject_color
-         FROM weekly_schedule_entries e LEFT JOIN subjects s ON s.id = e.subject_id
-         WHERE e.id = ?`
+      for (const slice of slotSlices) {
+        const info = stmt.run(
+          weekStart,
+          entryDate,
+          d.day_of_week,
+          slice.start_time,
+          slice.end_time,
+          d.title,
+          d.block_type,
+          resolvedSubjectId,
+          d.front_id ?? null,
+          d.syllabus_key ?? null,
+          finalColor,
+          d.notes?.trim() || null,
+          d.priority,
+          now,
+          now
+        );
+        const id = Number(info.lastInsertRowid);
+        createdIds.push(id);
+        logActivity(db, 'weekly_schedule_entry', id, 'create', `Bloco pontual "${d.title}" adicionado em ${entryDate} (${slice.start_time}–${slice.end_time})`);
+      }
+    });
+    tx();
+
+    const created = createdIds.map((id) =>
+      hydrateEntry(
+        db
+          .prepare(
+            `SELECT e.*, s.name as subject_name, s.color as subject_color,
+                    sf.code as front_code, sf.name as front_name
+             FROM weekly_schedule_entries e
+             LEFT JOIN subjects s ON s.id = e.subject_id
+             LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
+             WHERE e.id = ?`
+          )
+          .get(id) as Record<string, unknown>
       )
-      .get(id) as Record<string, unknown>;
-    res.status(201).json(hydrateEntry(created));
+    );
+    res.status(201).json(created.length === 1 ? created[0] : created);
+  });
+
+  // Batch create cells (used by Excel-like drag-fill and copy/paste)
+  router.post('/weekly-schedule/batch-create', (req, res) => {
+    const schema = z.object({
+      mode: z.enum(['week', 'template']),
+      week_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      cells: z
+        .array(
+          z.object({
+            day_of_week: z.number().int().min(1).max(7),
+            start_time: z.string().regex(TIME_REGEX),
+            end_time: z.string().regex(TIME_REGEX),
+          })
+        )
+        .min(1)
+        .max(168),
+      block: z.object({
+        title: z.string().trim().min(1).max(120),
+        block_type: BLOCK_TYPE_SCHEMA.default('study'),
+        subject_id: z.number().int().nullable().optional(),
+        front_id: z.number().int().nullable().optional(),
+        syllabus_key: z.string().max(160).nullable().optional(),
+        color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+        notes: z.string().max(600).nullable().optional(),
+        priority: PRIORITY_ENUM.default('normal'),
+      }),
+      skipDuplicates: z.boolean().default(true),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Dados inválidos para preenchimento em lote.' } });
+      return;
+    }
+
+    const d = parsed.data;
+    const weekStart = d.mode === 'week'
+      ? getMondayOfWeekISO(d.week_start || computeStudyDay(Date.now(), getSettingValue<number>(db, 'rolloverHour', 5)))
+      : '';
+
+    let color = d.block.color;
+    if (!color && d.block.subject_id) {
+      const sub = db.prepare('SELECT color FROM subjects WHERE id = ?').get(d.block.subject_id) as { color: string } | undefined;
+      if (sub?.color) color = sub.color;
+    }
+    const finalColor = color || '#EA6A12';
+    const now = Date.now();
+    let createdCount = 0;
+
+    const tx = db.transaction(() => {
+      if (d.mode === 'template') {
+        const dupStmt = db.prepare(
+          `SELECT id FROM weekly_schedule_templates
+           WHERE deleted_at IS NULL AND day_of_week = ? AND start_time = ? AND end_time = ? AND LOWER(title) = LOWER(?)
+           LIMIT 1`
+        );
+        const insStmt = db.prepare(
+          `INSERT INTO weekly_schedule_templates (
+            title, block_type, day_of_week, start_time, end_time,
+            subject_id, front_id, syllabus_key, color, notes, priority, active, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        );
+        for (const cell of d.cells) {
+          if (parseTimeToMinutes(cell.end_time) <= parseTimeToMinutes(cell.start_time)) continue;
+          if (d.skipDuplicates && dupStmt.get(cell.day_of_week, cell.start_time, cell.end_time, d.block.title)) {
+            continue;
+          }
+          const info = insStmt.run(
+            d.block.title,
+            d.block.block_type,
+            cell.day_of_week,
+            cell.start_time,
+            cell.end_time,
+            d.block.subject_id ?? null,
+            d.block.front_id ?? null,
+            d.block.syllabus_key ?? null,
+            finalColor,
+            d.block.notes?.trim() || null,
+            d.block.priority,
+            now,
+            now
+          );
+          createdCount += 1;
+          logActivity(db, 'weekly_schedule_template', Number(info.lastInsertRowid), 'create', `Bloco padrão "${d.block.title}" replicado (${cell.start_time}–${cell.end_time})`);
+        }
+      } else {
+        const dupStmt = db.prepare(
+          `SELECT id FROM weekly_schedule_entries
+           WHERE deleted_at IS NULL AND week_start = ? AND day_of_week = ? AND start_time = ? AND end_time = ? AND LOWER(title) = LOWER(?)
+           LIMIT 1`
+        );
+        const insStmt = db.prepare(
+          `INSERT INTO weekly_schedule_entries (
+            week_start, entry_date, template_id, day_of_week, start_time, end_time,
+            title, block_type, subject_id, front_id, syllabus_key, color, notes, priority,
+            status, created_at, updated_at
+          ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
+        );
+        for (const cell of d.cells) {
+          if (parseTimeToMinutes(cell.end_time) <= parseTimeToMinutes(cell.start_time)) continue;
+          if (d.skipDuplicates && dupStmt.get(weekStart, cell.day_of_week, cell.start_time, cell.end_time, d.block.title)) {
+            continue;
+          }
+          const entryDate = addDaysISO(weekStart, cell.day_of_week - 1);
+          const info = insStmt.run(
+            weekStart,
+            entryDate,
+            cell.day_of_week,
+            cell.start_time,
+            cell.end_time,
+            d.block.title,
+            d.block.block_type,
+            d.block.subject_id ?? null,
+            d.block.front_id ?? null,
+            d.block.syllabus_key ?? null,
+            finalColor,
+            d.block.notes?.trim() || null,
+            d.block.priority,
+            now,
+            now
+          );
+          createdCount += 1;
+          logActivity(db, 'weekly_schedule_entry', Number(info.lastInsertRowid), 'create', `Bloco "${d.block.title}" replicado em ${entryDate} (${cell.start_time}–${cell.end_time})`);
+        }
+      }
+    });
+    tx();
+
+    res.status(201).json({ ok: true, createdCount });
+  });
+
+  // Delete a specific time-slot row AND all blocks in that slot across all tables (Semana Padrão + todas as semanas)
+  router.post('/weekly-schedule/remove-slot', (req, res) => {
+    const schema = z.object({
+      slotId: z.string().trim().max(80).optional(),
+      start_time: z.string().regex(TIME_REGEX, 'Horário inicial inválido'),
+      end_time: z.string().regex(TIME_REGEX, 'Horário final inválido'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Horário inválido para remoção.' } });
+      return;
+    }
+
+    const { slotId, start_time, end_time } = parsed.data;
+    const now = Date.now();
+    const { timeSlots } = getScheduleConfig(db);
+    const nextSlots = timeSlots.filter(
+      (s) => !(s.start_time === start_time && s.end_time === end_time) && (!slotId || s.id !== slotId)
+    );
+
+    let removedTemplates = 0;
+    let removedEntries = 0;
+
+    const tx = db.transaction(() => {
+      setSettingValue(db, 'weeklyScheduleTimeSlots', nextSlots);
+      const tRes = db
+        .prepare('UPDATE weekly_schedule_templates SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL AND start_time = ? AND end_time = ?')
+        .run(now, now, start_time, end_time);
+      const eRes = db
+        .prepare('UPDATE weekly_schedule_entries SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL AND start_time = ? AND end_time = ?')
+        .run(now, now, start_time, end_time);
+      removedTemplates = Number(tRes.changes || 0);
+      removedEntries = Number(eRes.changes || 0);
+      logActivity(
+        db,
+        'weekly_schedule',
+        null,
+        'delete',
+        `Faixa ${start_time}–${end_time} removida de todas as tabelas (${removedTemplates} padrão, ${removedEntries} semanais)`
+      );
+    });
+    tx();
+
+    res.json({ ok: true, timeSlots: nextSlots, removedTemplates, removedEntries });
+  });
+
+  // Clear ALL schedule time slots, templates, and entries across every week after typing APAGAR DADOS
+  router.post('/weekly-schedule/clear-all', (req, res) => {
+    const confirmText = typeof req.body?.confirmText === 'string' ? req.body.confirmText.trim() : '';
+    if (confirmText !== 'APAGAR DADOS') {
+      res.status(400).json({
+        error: {
+          code: 'CONFIRMATION_REQUIRED',
+          message: 'Digite APAGAR DADOS exatamente em maiúsculo para limpar toda a tabela.',
+        },
+      });
+      return;
+    }
+
+    const now = Date.now();
+    let removedTemplates = 0;
+    let removedEntries = 0;
+
+    const tx = db.transaction(() => {
+      setSettingValue(db, 'weeklyScheduleTimeSlots', []);
+      const tRes = db
+        .prepare('UPDATE weekly_schedule_templates SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL')
+        .run(now, now);
+      const eRes = db
+        .prepare('UPDATE weekly_schedule_entries SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL')
+        .run(now, now);
+      removedTemplates = Number(tRes.changes || 0);
+      removedEntries = Number(eRes.changes || 0);
+      logActivity(
+        db,
+        'weekly_schedule',
+        null,
+        'delete',
+        `Toda a tabela do cronograma foi limpa (${removedTemplates} blocos padrão, ${removedEntries} blocos semanais)`
+      );
+    });
+    tx();
+
+    res.json({ ok: true, timeSlots: [], removedTemplates, removedEntries });
   });
 
   // Edit a block in a specific week (optionally also updating template if scope = 'template')
@@ -602,6 +937,7 @@ export function registerWeeklyScheduleRoutes(
       start_time: z.string().regex(TIME_REGEX).optional(),
       end_time: z.string().regex(TIME_REGEX).optional(),
       subject_id: z.number().int().nullable().optional(),
+      front_id: z.number().int().nullable().optional(),
       syllabus_key: z.string().max(160).nullable().optional(),
       color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
       notes: z.string().max(600).nullable().optional(),
@@ -629,6 +965,7 @@ export function registerWeeklyScheduleRoutes(
     const nextTitle = d.title ?? String(existingRow.title);
     const nextType = d.block_type ?? String(existingRow.block_type);
     const nextSubId = d.subject_id !== undefined ? d.subject_id : (existingRow.subject_id !== null ? Number(existingRow.subject_id) : null);
+    const nextFrontId = d.front_id !== undefined ? d.front_id : (existingRow.front_id !== null && existingRow.front_id !== undefined ? Number(existingRow.front_id) : null);
     const nextSylKey = d.syllabus_key !== undefined ? d.syllabus_key : (existingRow.syllabus_key ? String(existingRow.syllabus_key) : null);
     const nextColor = d.color ?? String(existingRow.color);
     const nextNotes = d.notes !== undefined ? (d.notes?.trim() || null) : (existingRow.notes ? String(existingRow.notes) : null);
@@ -640,7 +977,7 @@ export function registerWeeklyScheduleRoutes(
       db.prepare(
         `UPDATE weekly_schedule_entries SET
           title = ?, block_type = ?, day_of_week = ?, entry_date = ?, start_time = ?, end_time = ?,
-          subject_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, status = ?, updated_at = ?
+          subject_id = ?, front_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, status = ?, updated_at = ?
          WHERE id = ?`
       ).run(
         nextTitle,
@@ -650,6 +987,7 @@ export function registerWeeklyScheduleRoutes(
         nextStart,
         nextEnd,
         nextSubId,
+        nextFrontId,
         nextSylKey,
         nextColor,
         nextNotes,
@@ -664,7 +1002,7 @@ export function registerWeeklyScheduleRoutes(
         db.prepare(
           `UPDATE weekly_schedule_templates SET
             title = ?, block_type = ?, day_of_week = ?, start_time = ?, end_time = ?,
-            subject_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, updated_at = ?
+            subject_id = ?, front_id = ?, syllabus_key = ?, color = ?, notes = ?, priority = ?, updated_at = ?
            WHERE id = ?`
         ).run(
           nextTitle,
@@ -673,6 +1011,7 @@ export function registerWeeklyScheduleRoutes(
           nextStart,
           nextEnd,
           nextSubId,
+          nextFrontId,
           nextSylKey,
           nextColor,
           nextNotes,
@@ -687,8 +1026,11 @@ export function registerWeeklyScheduleRoutes(
 
     const updated = db
       .prepare(
-        `SELECT e.*, s.name as subject_name, s.color as subject_color
-         FROM weekly_schedule_entries e LEFT JOIN subjects s ON s.id = e.subject_id
+        `SELECT e.*, s.name as subject_name, s.color as subject_color,
+                sf.code as front_code, sf.name as front_name
+         FROM weekly_schedule_entries e
+         LEFT JOIN subjects s ON s.id = e.subject_id
+         LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
          WHERE e.id = ?`
       )
       .get(id) as Record<string, unknown>;
@@ -700,8 +1042,11 @@ export function registerWeeklyScheduleRoutes(
     const id = Number(req.params.id);
     const row = db
       .prepare(
-        `SELECT e.*, s.name as subject_name, s.color as subject_color
-         FROM weekly_schedule_entries e LEFT JOIN subjects s ON s.id = e.subject_id
+        `SELECT e.*, s.name as subject_name, s.color as subject_color,
+                sf.code as front_code, sf.name as front_name
+         FROM weekly_schedule_entries e
+         LEFT JOIN subjects s ON s.id = e.subject_id
+         LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
          WHERE e.id = ? AND e.deleted_at IS NULL`
       )
       .get(id) as Record<string, unknown> | undefined;
@@ -795,9 +1140,9 @@ export function registerWeeklyScheduleRoutes(
               .prepare(
                 `INSERT INTO weekly_schedule_entries (
                   week_start, entry_date, template_id, day_of_week, start_time, end_time,
-                  title, block_type, subject_id, syllabus_key, color, notes, priority,
+                  title, block_type, subject_id, front_id, syllabus_key, color, notes, priority,
                   status, rescheduled_from_id, rescheduled_from_day, created_at, updated_at
-                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'high', 'pending', ?, ?, ?, ?)`
+                ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'high', 'pending', ?, ?, ?, ?)`
               )
               .run(
                 entry.week_start,
@@ -808,6 +1153,7 @@ export function registerWeeklyScheduleRoutes(
                 entry.title,
                 entry.block_type,
                 entry.subject_id ?? null,
+                entry.front_id ?? null,
                 entry.syllabus_key ?? null,
                 entry.color,
                 entry.notes ?? null,
@@ -821,8 +1167,11 @@ export function registerWeeklyScheduleRoutes(
             rescheduleInfo = targetSlot;
             const cloneRow = db
               .prepare(
-                `SELECT e.*, s.name as subject_name, s.color as subject_color
-                 FROM weekly_schedule_entries e LEFT JOIN subjects s ON s.id = e.subject_id
+                `SELECT e.*, s.name as subject_name, s.color as subject_color,
+                        sf.code as front_code, sf.name as front_name
+                 FROM weekly_schedule_entries e
+                 LEFT JOIN subjects s ON s.id = e.subject_id
+                 LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
                  WHERE e.id = ?`
               )
               .get(cloneId) as Record<string, unknown>;
@@ -866,8 +1215,11 @@ export function registerWeeklyScheduleRoutes(
 
     const updatedRow = db
       .prepare(
-        `SELECT e.*, s.name as subject_name, s.color as subject_color
-         FROM weekly_schedule_entries e LEFT JOIN subjects s ON s.id = e.subject_id
+        `SELECT e.*, s.name as subject_name, s.color as subject_color,
+                sf.code as front_code, sf.name as front_name
+         FROM weekly_schedule_entries e
+         LEFT JOIN subjects s ON s.id = e.subject_id
+         LEFT JOIN study_fronts sf ON sf.id = e.front_id AND sf.deleted_at IS NULL
          WHERE e.id = ?`
       )
       .get(id) as Record<string, unknown>;

@@ -10,11 +10,13 @@ import {
   Lightbulb,
   LogOut,
   MessageSquare,
+  Monitor,
   Pencil,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Star,
   Trash2,
   Trophy,
@@ -26,11 +28,15 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { SpringModal } from '../components/MotionPrimitives';
+import { UserAvatar } from '../components/UserAvatar';
 import { AUTH_PROFILE_COLORS, normalizeUsername } from '../shared/backend/auth';
 import { useAppStore } from '../stores/useAppStore';
 import type {
   AdminFeedbacksPayload,
+  AdminOnlineUserItem,
+  AdminTopVisitorItem,
   AdminUserRecord,
+  AdminUsersPayload,
   FeedbackCategory,
   FeedbackStatus,
   UserFeedbackRecord,
@@ -85,6 +91,8 @@ export function AdminUsersPage() {
   }, [route]);
 
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
+  const [onlineNow, setOnlineNow] = useState<AdminOnlineUserItem[]>([]);
+  const [topVisitors, setTopVisitors] = useState<AdminTopVisitorItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
@@ -141,20 +149,27 @@ export function AdminUsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
 
-  const loadUsers = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.get<{ users: AdminUserRecord[] }>('/admin/users');
-      setUsers(res.users || []);
-    } catch (err) {
-      pushToast({
-        message: err instanceof ApiError ? err.message : 'Erro ao carregar lista de usuários.',
-        tone: 'error',
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, [pushToast]);
+  const loadUsers = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await api.get<AdminUsersPayload>('/admin/users');
+        setUsers(res.users || []);
+        setOnlineNow(res.onlineNow || []);
+        setTopVisitors(res.topVisitors || []);
+      } catch (err) {
+        if (!silent) {
+          pushToast({
+            message: err instanceof ApiError ? err.message : 'Erro ao carregar lista de usuários.',
+            tone: 'error',
+          });
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [pushToast]
+  );
 
   const loadFeedbacks = useCallback(async () => {
     setLoadingFeedbacks(true);
@@ -189,6 +204,16 @@ export function AdminUsersPage() {
     void loadUsers();
     void loadFeedbacks();
   }, [currentUser?.role, loadUsers, loadFeedbacks]);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'admin' || activeTab !== 'users') return;
+    const id = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void loadUsers(true);
+      }
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [currentUser?.role, activeTab, loadUsers]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -553,6 +578,131 @@ export function AdminUsersPage() {
 
       {activeTab === 'users' ? (
         <>
+      {/* Live Presence (Computador / Celular) & Top Visitors Spotlight */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  onlineNow.length > 0 ? 'bg-[var(--semantic-success)] animate-pulse' : 'bg-[var(--text-tertiary)]/50'
+                }`}
+              />
+              <h2 className="text-sm font-display font-bold truncate">
+                Com o site aberto agora
+              </h2>
+            </div>
+            <span className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
+              {onlineNow.length} {onlineNow.length === 1 ? 'online' : 'online'}
+            </span>
+          </div>
+
+          {onlineNow.length === 0 ? (
+            <p className="text-xs text-[var(--text-tertiary)]">
+              Nenhuma sessão ativa detectada nos últimos segundos.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {onlineNow.map((item) => (
+                <div
+                  key={item.user_id}
+                  className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] px-3 py-2.5 flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="relative shrink-0">
+                      <UserAvatar
+                        displayName={item.display_name}
+                        color={item.avatar_color}
+                        avatarUrl={item.avatar_url}
+                        size="md"
+                      />
+                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{item.display_name}</div>
+                      <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
+                        @{item.username}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                    {item.device_types.includes('desktop') && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10.5px] font-medium text-[var(--text-primary)]">
+                        <Monitor className="w-3 h-3 text-[var(--accent)]" />
+                        <span>Computador</span>
+                      </span>
+                    )}
+                    {item.device_types.includes('mobile') && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10.5px] font-medium text-[var(--text-primary)]">
+                        <Smartphone className="w-3 h-3 text-[var(--accent)]" />
+                        <span>Celular</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Trophy className="w-4 h-4 text-[var(--accent)] shrink-0" />
+              <h2 className="text-sm font-display font-bold truncate">Quem mais acessa o site</h2>
+            </div>
+            <span className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">Total de acessos</span>
+          </div>
+
+          {topVisitors.length === 0 || topVisitors[0].access_count === 0 ? (
+            <p className="text-xs text-[var(--text-tertiary)]">
+              Os acessos começam a ser contabilizados assim que os usuários abrem o site.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {topVisitors.slice(0, 4).map((v, idx) => (
+                <div
+                  key={v.user_id}
+                  className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 border ${
+                    idx === 0
+                      ? 'bg-[var(--accent-soft)]/45 border-[var(--accent)]/35'
+                      : 'bg-[var(--surface-2)]/60 border-[var(--border-hairline)]/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xs font-mono-tabular font-bold text-[var(--text-tertiary)] w-5 shrink-0">
+                      {idx + 1}º
+                    </span>
+                    <UserAvatar
+                      displayName={v.display_name}
+                      color={v.avatar_color}
+                      avatarUrl={v.avatar_url}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{v.display_name}</div>
+                      <div className="text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular flex items-center gap-2">
+                        <span className="inline-flex items-center gap-0.5">
+                          <Monitor className="w-3 h-3" /> {v.desktop_access_count}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <Smartphone className="w-3 h-3" /> {v.mobile_access_count}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right font-mono-tabular shrink-0">
+                    <div className="text-xs font-bold text-[var(--text-primary)]">{v.access_count}</div>
+                    <div className="text-[10px] text-[var(--text-tertiary)]">acessos</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* KPI Summary */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
@@ -618,11 +768,21 @@ export function AdminUsersPage() {
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                   {/* Identity */}
                   <div className="flex items-start gap-3.5 min-w-0">
-                    <div
-                      className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-display font-bold text-base shrink-0 shadow"
-                      style={{ backgroundColor: u.avatar_color || '#FF7A1F' }}
-                    >
-                      {u.display_name.slice(0, 2).toUpperCase()}
+                    <div className="relative shrink-0">
+                      <UserAvatar
+                        displayName={u.display_name}
+                        color={u.avatar_color}
+                        avatarUrl={u.avatar_url}
+                        size="lg"
+                        rounded="2xl"
+                        className="w-12 h-12 text-base"
+                      />
+                      {u.is_online && (
+                        <span
+                          title="Site aberto agora"
+                          className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]"
+                        />
+                      )}
                     </div>
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -634,6 +794,11 @@ export function AdminUsersPage() {
                           </span>
                         ) : (
                           <span className="text-[11px] text-[var(--text-secondary)]">Usuário</span>
+                        )}
+                        {u.is_online && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--semantic-success)]">
+                            · Online ({u.online_device_types?.includes('mobile') && !u.online_device_types?.includes('desktop') ? 'Celular' : u.online_device_types?.includes('desktop') && u.online_device_types?.includes('mobile') ? 'PC + Celular' : 'Computador'})
+                          </span>
                         )}
                         {isSelf && (
                           <span className="text-[11px] font-semibold text-[var(--semantic-success)]">· Você</span>
@@ -884,12 +1049,14 @@ export function AdminUsersPage() {
                   >
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-display font-bold text-xs shrink-0"
-                          style={{ backgroundColor: fb.avatar_color || '#FF7A1F' }}
-                        >
-                          {fb.display_name.slice(0, 2).toUpperCase()}
-                        </div>
+                        <UserAvatar
+                          displayName={fb.display_name}
+                          color={fb.avatar_color}
+                          avatarUrl={fb.avatar_url}
+                          size="md"
+                          rounded="xl"
+                          className="w-10 h-10"
+                        />
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold">{fb.display_name}</span>

@@ -34,6 +34,7 @@ import {
 import { api } from '../lib/api';
 import type { Subject } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
+import { UserAvatar } from './UserAvatar';
 import {
   ALL_APP_ROUTES_META,
   MAX_QUICK_DOCK_ITEMS,
@@ -395,7 +396,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color]);
+  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color, currentUser?.avatar_url]);
 
   const backupDotColor =
     backupStatus?.level === 'overdue'
@@ -821,12 +822,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       aria-label={`Conta: ${currentUser.display_name}`}
                       className="flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full hover:bg-[var(--surface-2)]/70 transition-colors whitespace-nowrap shrink-0"
                     >
-                      <span
-                        className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0 shadow-sm"
-                        style={{ backgroundColor: currentUser.avatar_color || '#FF7A1F' }}
-                      >
-                        {currentUser.display_name.slice(0, 2).toUpperCase()}
-                      </span>
+                      <UserAvatar
+                        displayName={currentUser.display_name}
+                        color={currentUser.avatar_color}
+                        avatarUrl={currentUser.avatar_url}
+                        size="xs"
+                      />
                       <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] max-w-[90px] truncate">
                         {currentUser.display_name.split(/\s+/)[0]}
                       </span>

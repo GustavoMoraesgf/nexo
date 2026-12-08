@@ -748,6 +748,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('focus', onFocus);
   }, [authStatus, refreshTimer]);
 
+  // Real-time online presence & device access tracking (Computador / Celular)
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !currentUser?.id) return;
+    const userId = currentUser.id;
+    const visitKey = `nexo_visit_ping_${userId}`;
+    let sentVisit = false;
+    try {
+      sentVisit = sessionStorage.getItem(visitKey) === '1';
+      if (!sentVisit) sessionStorage.setItem(visitKey, '1');
+    } catch {
+      sentVisit = false;
+    }
+
+    const ping = (isVisit: boolean) => {
+      api.post('/auth/presence/ping', { isVisit }).catch(() => {});
+    };
+
+    ping(!sentVisit);
+
+    const intervalId = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        ping(false);
+      }
+    }, 30_000);
+
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        ping(false);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [authStatus, currentUser?.id]);
+
   // Keep browser/app tab title cleanly synchronized with current route ("Nexo - <Página>")
   useEffect(() => {
     document.title = getPageTitleForRoute(route);

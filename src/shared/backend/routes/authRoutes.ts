@@ -5,7 +5,9 @@ import {
   createSessionRecord,
   normalizeIpAddress,
   normalizeUsername,
+  parseDeviceType,
   readWorkspaceSummaryStats,
+  sanitizeAvatarDataUrl,
   toAuthenticatedUser,
   toSessionInfo,
   type AuthCryptoAdapter,
@@ -18,6 +20,8 @@ import { buildLiveStudyingPayload } from '../liveStudying.ts';
 import type { AppRequest, AppResponse, AppRouterLike, DbLike } from '../types.ts';
 import type {
   AdminFeedbacksPayload,
+  AdminOnlineUserItem,
+  AdminTopVisitorItem,
   AdminUserRecord,
   AppSurveyAdminResponseItem,
   AppSurveyMyResponse,
@@ -408,7 +412,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     res.json({ ok: true });
   });
 
-  // Update current user's profile (display_name, avatar_color, bio)
+  // Update current user's profile (display_name, avatar_color, avatar_url, bio)
   router.patch('/auth/me', async (req, res) => {
     const resolved = requireAuth(req, res);
     if (!resolved) return;
@@ -416,12 +420,23 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const schema = z.object({
       displayName: z.string().trim().min(2).max(40).optional(),
       avatarColor: z.string().regex(colorRegex).optional(),
+      avatarUrl: z.string().max(900_000).nullable().optional(),
       bio: z.string().trim().max(120).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: { code: 'VALIDATION', message: 'Dados inválidos.' } });
       return;
+    }
+
+    let nextAvatarUrl = resolved.user.avatar_url ?? null;
+    if (parsed.data.avatarUrl !== undefined) {
+      try {
+        nextAvatarUrl = sanitizeAvatarDataUrl(parsed.data.avatarUrl) ?? null;
+      } catch (err) {
+        res.status(400).json({ error: { code: 'VALIDATION', message: (err as Error).message } });
+        return;
+      }
     }
 
     const u = resolved.user;
@@ -431,8 +446,8 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const nextBio = parsed.data.bio !== undefined ? parsed.data.bio : u.bio;
 
     authDb
-      .prepare('UPDATE users SET display_name = ?, avatar_color = ?, bio = ?, updated_at = ? WHERE id = ?')
-      .run(nextDisplay, nextColor, nextBio, now, u.id);
+      .prepare('UPDATE users SET display_name = ?, avatar_color = ?, avatar_url = ?, bio = ?, updated_at = ? WHERE id = ?')
+      .run(nextDisplay, nextColor, nextAvatarUrl, nextBio, now, u.id);
 
     const updated = authDb.prepare('SELECT * FROM users WHERE id = ?').get(u.id) as AuthUserRow;
     if (runtime.syncWorkspaceProfile) {
@@ -443,6 +458,58 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     res.json({
       user: toAuthenticatedUser(updated, Boolean(getValidatedAdminPasscode(runtime))),
     });
+  });
+
+  // Live device presence heartbeat & access telemetry (PC vs Mobile)
+  router.post('/auth/presence/ping', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      isVisit: z.boolean().optional().default(false),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Parâmetros inválidos.' } });
+      return;
+    }
+
+    const now = Date.now();
+    const meta = runtime.getClientMeta(req);
+    const cleanIp = normalizeIpAddress(meta.ipAddress);
+    const cleanDevice = (meta.deviceLabel || resolved.session.device_label || 'Navegador').slice(0, 120);
+    const deviceType = parseDeviceType(meta.userAgent ?? resolved.session.user_agent);
+
+    authDb
+      .prepare('UPDATE auth_sessions SET last_seen_at = ?, ip_address = ?, device_label = ?, device_type = ? WHERE id = ?')
+      .run(now, cleanIp, cleanDevice, deviceType, resolved.session.id);
+
+    if (parsed.data.isVisit) {
+      authDb
+        .prepare(
+          `UPDATE users
+           SET last_seen_at = ?, last_ip = ?, last_device = ?, last_device_type = ?,
+               access_count = COALESCE(access_count, 0) + 1,
+               desktop_access_count = COALESCE(desktop_access_count, 0) + ?,
+               mobile_access_count = COALESCE(mobile_access_count, 0) + ?
+           WHERE id = ?`
+        )
+        .run(
+          now,
+          cleanIp,
+          cleanDevice,
+          deviceType,
+          deviceType === 'desktop' ? 1 : 0,
+          deviceType === 'mobile' ? 1 : 0,
+          resolved.user.id
+        );
+    } else {
+      authDb
+        .prepare('UPDATE users SET last_seen_at = ?, last_ip = ?, last_device = ?, last_device_type = ? WHERE id = ?')
+        .run(now, cleanIp, cleanDevice, deviceType, resolved.user.id);
+    }
+
+    res.json({ ok: true, deviceType, lastSeenAt: now });
   });
 
   // Change own password
@@ -565,6 +632,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     if (!resolved) return;
 
     const now = Date.now();
+    const ONLINE_WINDOW_MS = 90_000;
     const userRows = authDb
       .prepare(
         `SELECT * FROM users
@@ -589,16 +657,86 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     const result: AdminUserRecord[] = [];
+    const onlineNow: AdminOnlineUserItem[] = [];
+    const topVisitors: AdminTopVisitorItem[] = [];
+
     for (const u of userRows) {
       const wsDb = await runtime.getWorkspaceDbIfExists(u.db_key);
       const stats = readWorkspaceSummaryStats(wsDb);
       const uSessions = (sessionsByUser.get(u.id) || []).map((s) => toSessionInfo(s, resolved.session.id));
+
+      const activeOnlineSessions = uSessions.filter((s) => now - Number(s.last_seen_at || 0) <= ONLINE_WINDOW_MS);
+      const userLastSeen = u.last_seen_at ? Number(u.last_seen_at) : null;
+      const maxSessionSeen = uSessions.reduce((m, s) => Math.max(m, Number(s.last_seen_at || 0)), 0);
+      const effectiveLastSeen = Math.max(userLastSeen ?? 0, maxSessionSeen) || null;
+
+      const onlineDeviceTypesSet = new Set<'desktop' | 'mobile'>();
+      for (const s of activeOnlineSessions) {
+        onlineDeviceTypesSet.add(s.device_type === 'mobile' ? 'mobile' : 'desktop');
+      }
+      if (activeOnlineSessions.length === 0 && effectiveLastSeen && now - effectiveLastSeen <= ONLINE_WINDOW_MS) {
+        onlineDeviceTypesSet.add(u.last_device_type === 'mobile' ? 'mobile' : 'desktop');
+      }
+      const isOnline = onlineDeviceTypesSet.size > 0;
+      const onlineDeviceTypes = Array.from(onlineDeviceTypesSet);
+
+      const accessCount = Math.max(0, Number(u.access_count ?? 0));
+      const desktopAccessCount = Math.max(0, Number(u.desktop_access_count ?? 0));
+      const mobileAccessCount = Math.max(0, Number(u.mobile_access_count ?? 0));
+      const lastDeviceType: 'desktop' | 'mobile' | null =
+        u.last_device_type === 'mobile' || u.last_device_type === 'desktop'
+          ? u.last_device_type
+          : uSessions[0]?.device_type ?? null;
+
+      if (isOnline) {
+        onlineNow.push({
+          user_id: u.id,
+          username: u.username,
+          display_name: u.display_name,
+          avatar_color: u.avatar_color,
+          avatar_url: u.avatar_url ?? null,
+          role: u.role,
+          device_types: onlineDeviceTypes,
+          devices:
+            activeOnlineSessions.length > 0
+              ? activeOnlineSessions.map((s) => ({
+                  device_label: s.device_label,
+                  device_type: s.device_type === 'mobile' ? 'mobile' : 'desktop',
+                  last_seen_at: s.last_seen_at,
+                }))
+              : [
+                  {
+                    device_label: u.last_device || 'Navegador',
+                    device_type: onlineDeviceTypes[0] ?? 'desktop',
+                    last_seen_at: effectiveLastSeen || now,
+                  },
+                ],
+          last_seen_at: effectiveLastSeen || now,
+        });
+      }
+
+      topVisitors.push({
+        user_id: u.id,
+        username: u.username,
+        display_name: u.display_name,
+        avatar_color: u.avatar_color,
+        avatar_url: u.avatar_url ?? null,
+        role: u.role,
+        access_count: accessCount,
+        desktop_access_count: desktopAccessCount,
+        mobile_access_count: mobileAccessCount,
+        last_seen_at: effectiveLastSeen,
+        last_device_type: lastDeviceType,
+        is_online: isOnline,
+      });
+
       result.push({
         id: u.id,
         username: u.username,
         display_name: u.display_name,
         role: u.role,
         avatar_color: u.avatar_color,
+        avatar_url: u.avatar_url ?? null,
         bio: u.bio,
         db_key: u.db_key,
         has_password: Boolean(u.password_hash),
@@ -608,12 +746,27 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         last_login_at: u.last_login_at,
         last_ip: u.last_ip,
         last_device: u.last_device,
+        access_count: accessCount,
+        desktop_access_count: desktopAccessCount,
+        mobile_access_count: mobileAccessCount,
+        last_seen_at: effectiveLastSeen,
+        last_device_type: lastDeviceType,
+        is_online: isOnline,
+        online_device_types: onlineDeviceTypes,
         sessions: uSessions,
         stats,
       });
     }
 
-    res.json({ users: result });
+    onlineNow.sort((a, b) => b.last_seen_at - a.last_seen_at);
+    topVisitors.sort(
+      (a, b) =>
+        b.access_count - a.access_count ||
+        Number(b.is_online) - Number(a.is_online) ||
+        (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0)
+    );
+
+    res.json({ users: result, onlineNow, topVisitors });
   });
 
   router.post('/admin/users', async (req, res) => {
@@ -711,6 +864,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       username: z.string().trim().min(2).max(32).optional(),
       role: z.enum(['admin', 'user']).optional(),
       avatarColor: z.string().regex(colorRegex).optional(),
+      avatarUrl: z.string().max(900_000).nullable().optional(),
       bio: z.string().trim().max(120).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body);
@@ -720,6 +874,15 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     const d = parsed.data;
+    let nextAvatarUrl = target.avatar_url ?? null;
+    if (d.avatarUrl !== undefined) {
+      try {
+        nextAvatarUrl = sanitizeAvatarDataUrl(d.avatarUrl) ?? null;
+      } catch (err) {
+        res.status(400).json({ error: { code: 'VALIDATION', message: (err as Error).message } });
+        return;
+      }
+    }
     const nextRole: UserRole = d.role ?? target.role;
     if (target.role === 'admin' && nextRole !== 'admin') {
       if (target.id === resolved.user.id) {
@@ -766,10 +929,10 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     authDb
       .prepare(
         `UPDATE users
-         SET username = ?, display_name = ?, role = ?, avatar_color = ?, bio = ?, encrypted_secret = ?, updated_at = ?
+         SET username = ?, display_name = ?, role = ?, avatar_color = ?, avatar_url = ?, bio = ?, encrypted_secret = ?, updated_at = ?
          WHERE id = ?`
       )
-      .run(nextUsername, nextDisplay, nextRole, nextColor, nextBio, nextEncryptedSecret, now, targetId);
+      .run(nextUsername, nextDisplay, nextRole, nextColor, nextAvatarUrl, nextBio, nextEncryptedSecret, now, targetId);
 
     const updated = authDb.prepare('SELECT * FROM users WHERE id = ?').get(targetId) as AuthUserRow;
     if (runtime.syncWorkspaceProfile) {
@@ -934,6 +1097,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     username: string;
     display_name: string;
     avatar_color: string;
+    avatar_url?: string | null;
     user_role: UserRole;
     category: string;
     title: string;
@@ -950,6 +1114,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     username: row.username,
     display_name: row.display_name,
     avatar_color: row.avatar_color,
+    avatar_url: row.avatar_url ?? null,
     user_role: row.user_role,
     category: (row.category || 'melhoria') as FeedbackCategory,
     title: row.title,
@@ -1012,7 +1177,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     const inserted = authDb
       .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
          FROM user_feedbacks f
          JOIN users u ON u.id = f.user_id
          WHERE f.id = ?`
@@ -1031,7 +1196,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     const rows = authDb
       .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
          FROM user_feedbacks f
          JOIN users u ON u.id = f.user_id
          WHERE f.user_id = ?
@@ -1051,7 +1216,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     const rows = authDb
       .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
          FROM user_feedbacks f
          JOIN users u ON u.id = f.user_id
          WHERE u.deleted_at IS NULL
@@ -1130,7 +1295,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     const updated = authDb
       .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.role as user_role
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
          FROM user_feedbacks f
          JOIN users u ON u.id = f.user_id
          WHERE f.id = ?`
@@ -1274,7 +1439,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       const allRespRows = authDb
         .prepare(
           `SELECT r.id, r.survey_id, r.user_id, r.selected_options_json, r.text_answer, r.dismissed, r.updated_at,
-                  u.display_name, u.username, u.avatar_color
+                  u.display_name, u.username, u.avatar_color, u.avatar_url
            FROM app_survey_responses r
            JOIN users u ON u.id = r.user_id
            WHERE u.deleted_at IS NULL
@@ -1291,6 +1456,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         display_name: string;
         username: string;
         avatar_color: string;
+        avatar_url: string | null;
       }>;
 
       for (const rr of allRespRows) {
@@ -1305,6 +1471,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
           display_name: rr.display_name,
           username: rr.username,
           avatar_color: rr.avatar_color || '#8B5CF6',
+          avatar_url: rr.avatar_url ?? null,
           selected_options: selectedOptions,
           text_answer: textAnswer,
           updated_at: Number(rr.updated_at),

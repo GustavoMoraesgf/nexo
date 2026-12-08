@@ -453,6 +453,81 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
     const secretRes = await callApi('GET', `/admin/users/${biaId}/secret`);
     assert.equal(secretRes.status, 200);
     assert.equal((secretRes.data as { password: string }).password, 'BiaPassword!88');
+
+    // Verify ENEM 2027 cycle and D-Days dates (2027-11-07 and 2027-11-14)
+    const settingsRes = await callApi('GET', '/settings');
+    assert.equal(settingsRes.status, 200);
+    const activeCycle = ((settingsRes.data as { cycles: Array<{ name: string; enem_day1: string; enem_day2: string }> }).cycles || [])[0];
+    assert.equal(activeCycle.name, 'ENEM 2027');
+    assert.equal(activeCycle.enem_day1, '2027-11-07');
+    assert.equal(activeCycle.enem_day2, '2027-11-14');
+
+    const ddaysRes = await callApi('GET', '/ddays');
+    assert.equal(ddaysRes.status, 200);
+    const ddays = ddaysRes.data as Array<{ title: string; date: string }>;
+    assert.equal(ddays.find((d) => d.title.includes('1º dia'))?.date, '2027-11-07');
+    assert.equal(ddays.find((d) => d.title.includes('2º dia'))?.date, '2027-11-14');
+
+    // Upload profile photo on Gustavo and verify propagation in ranking + rejection of invalid non-image URL
+    const sampleDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const invalidAvatarRes = await callApi('PATCH', '/auth/me', {
+      avatarUrl: 'https://evil.example/avatar.png',
+    });
+    assert.equal(invalidAvatarRes.status, 400);
+
+    const avatarPatchRes = await callApi('PATCH', '/auth/me', {
+      avatarUrl: sampleDataUrl,
+    });
+    assert.equal(avatarPatchRes.status, 200);
+    assert.equal((avatarPatchRes.data as { user: { avatar_url: string | null } }).user.avatar_url, sampleDataUrl);
+
+    // Presence ping as desktop + mobile (via Bia) and verify Admin gets onlineNow & topVisitors
+    const deskPing = await callApi('POST', '/auth/presence/ping', { isVisit: true });
+    assert.equal(deskPing.status, 200);
+    assert.equal((deskPing.data as { deviceType: string }).deviceType, 'desktop');
+
+    // Login as Bia with mobile User-Agent, verify non-admin cannot read /admin/users, and send mobile ping
+    await callApi('POST', '/auth/logout', {});
+    const mobileHeaders = {
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+    };
+    await callApi(
+      'POST',
+      '/auth/login',
+      { username: 'bia.oliveira', password: 'BiaPassword!88', rememberDevice: true },
+      mobileHeaders
+    );
+    const mobPing = await callApi('POST', '/auth/presence/ping', { isVisit: true }, mobileHeaders);
+    assert.equal(mobPing.status, 200);
+    assert.equal((mobPing.data as { deviceType: string }).deviceType, 'mobile');
+
+    const forbiddenAdmin = await callApi('GET', '/admin/users', undefined, mobileHeaders);
+    assert.equal(forbiddenAdmin.status, 403);
+
+    // Log back in as admin Gustavo on a separate desktop session (keeping Bia's mobile session open) and verify ranking avatar_url + admin onlineNow & topVisitors
+    cookieJar = '';
+    await callApi('POST', '/auth/login', {
+      username: gustavoUsername,
+      password: 'NodeAdminPassword#1',
+      rememberDevice: true,
+    });
+
+    const rankingRes = await callApi('GET', '/auth/ranking?period=all');
+    assert.equal(rankingRes.status, 200);
+    const rankUsers = (rankingRes.data as { users: Array<{ username: string; avatar_url: string | null }> }).users;
+    assert.equal(rankUsers.find((u) => u.username === gustavoUsername)?.avatar_url, sampleDataUrl);
+
+    const adminUsersRes = await callApi('GET', '/admin/users');
+    assert.equal(adminUsersRes.status, 200);
+    const adminData = adminUsersRes.data as {
+      onlineNow: Array<{ username: string; device_types: string[] }>;
+      topVisitors: Array<{ username: string; access_count: number; desktop_access_count: number; mobile_access_count: number }>;
+    };
+    const biaOnline = adminData.onlineNow.find((u) => u.username === 'bia.oliveira');
+    assert.ok(biaOnline);
+    assert.ok(biaOnline.device_types.includes('mobile'));
+    const biaTop = adminData.topVisitors.find((u) => u.username === 'bia.oliveira');
+    assert.ok(biaTop && biaTop.mobile_access_count >= 1 && biaTop.access_count >= 1);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     (apiRouter as express.Router & { closeWorkspaces?: () => void }).closeWorkspaces?.();
@@ -469,3 +544,4 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
+

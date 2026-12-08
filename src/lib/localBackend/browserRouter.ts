@@ -16,6 +16,7 @@ import { registerYieldRoutes } from '../../shared/backend/routes/yieldRoutes';
 import { registerPracticeRoutes } from '../../shared/backend/routes/practiceRoutes';
 import { registerReviewsAndFlashcardsRoutes } from '../../shared/backend/routes/reviewsAndFlashcardsRoutes';
 import { registerContentReviewsRoutes } from '../../shared/backend/routes/contentReviewsRoutes';
+import { registerStudyFrontsRoutes } from '../../shared/backend/routes/studyFrontsRoutes';
 import { registerPlannerRoutes } from '../../shared/backend/routes/plannerRoutes';
 import { registerWeeklyScheduleRoutes } from '../../shared/backend/routes/weeklyScheduleRoutes';
 import type {
@@ -342,6 +343,7 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
   registerPracticeRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerReviewsAndFlashcardsRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerContentReviewsRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerStudyFrontsRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerPlannerRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerWeeklyScheduleRoutes(router, scopedDbProxy, scopedPlatformProxy);
 

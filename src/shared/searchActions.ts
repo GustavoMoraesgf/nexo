@@ -1209,6 +1209,17 @@ export const ACTIONS: ActionDefinition[] = [
     run: (deps) => deps.navigate('/revisao-conteudos'),
   },
   {
+    id: 'open-frentes',
+    label: 'Abrir Frentes de Estudo',
+    subtitle: 'Organize matérias em Frente A, Frente B, Frente C ligadas ao edital',
+    group: 'Abrir',
+    icon: 'Layers',
+    verbs: ['open', 'create'],
+    nouns: ['frente', 'frentes', 'frente a', 'frente b', 'frente c', 'divisao materias'],
+    primaryRankBoost: 10,
+    run: (deps) => deps.navigate('/frentes'),
+  },
+  {
     id: 'open-goals',
     label: 'Abrir Metas',
     group: 'Abrir',

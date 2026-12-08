@@ -323,3 +323,91 @@ test('PUT /weekly-schedule/time-slots and /custom-types persist and work with cu
   assert.equal(afterUndo.data.entries.length, 1);
   assert.equal(afterUndo.data.summary.adherencePct, 100);
 });
+
+test('weekly schedule splitBySlots, batch-create, remove-slot across all tables, and clear-all require APAGAR DADOS', async () => {
+  const { call } = createTestHarness();
+
+  // Configure 05:00-08:00 hourly slots
+  const slotsRes = await call<{ timeSlots: Array<{ id: string; start_time: string; end_time: string }> }>(
+    'PUT',
+    '/weekly-schedule/time-slots',
+    {
+      timeSlots: [
+        { id: 'slot-0500-0600', start_time: '05:00', end_time: '06:00' },
+        { id: 'slot-0600-0700', start_time: '06:00', end_time: '07:00' },
+        { id: 'slot-0700-0800', start_time: '07:00', end_time: '08:00' },
+      ],
+    }
+  );
+  assert.equal(slotsRes.status, 200);
+
+  // Creating 05:00-08:00 with splitBySlots: true splits into 3 hourly blocks
+  const tplRes = await call<WeeklyScheduleTemplate[]>('POST', '/weekly-schedule/templates', {
+    title: 'Ferretto',
+    block_type: 'custom_curso',
+    day_of_week: 1,
+    start_time: '05:00',
+    end_time: '08:00',
+    splitBySlots: true,
+  });
+  assert.equal(tplRes.status, 201);
+  assert.equal(tplRes.data.length, 3);
+  assert.deepEqual(
+    tplRes.data.map((t) => `${t.start_time}-${t.end_time}`),
+    ['05:00-06:00', '06:00-07:00', '07:00-08:00']
+  );
+
+  // Batch create (Excel drag-fill across Tuesday/Wednesday)
+  const batchRes = await call<{ ok: boolean; createdCount: number }>('POST', '/weekly-schedule/batch-create', {
+    mode: 'template',
+    cells: [
+      { day_of_week: 2, start_time: '05:00', end_time: '06:00' },
+      { day_of_week: 3, start_time: '05:00', end_time: '06:00' },
+      { day_of_week: 1, start_time: '05:00', end_time: '06:00' }, // duplicate -> skipped
+    ],
+    block: {
+      title: 'Ferretto',
+      block_type: 'custom_curso',
+      priority: 'normal',
+    },
+    skipDuplicates: true,
+  });
+  assert.equal(batchRes.status, 201);
+  assert.equal(batchRes.data.createdCount, 2);
+
+  // Materialize week
+  const w1 = await call<WeeklySchedulePayload>('GET', '/weekly-schedule?weekStart=2026-11-30');
+  assert.equal(w1.data.entries.length, 5);
+
+  // Delete 05:00-06:00 via remove-slot -> removes row and all 3 matching blocks across templates & weeks
+  const rmRes = await call<{ ok: boolean; timeSlots: unknown[]; removedTemplates: number; removedEntries: number }>(
+    'POST',
+    '/weekly-schedule/remove-slot',
+    {
+      slotId: 'slot-0500-0600',
+      start_time: '05:00',
+      end_time: '06:00',
+    }
+  );
+  assert.equal(rmRes.status, 200);
+  assert.equal(rmRes.data.timeSlots.length, 2);
+  assert.equal(rmRes.data.removedTemplates, 3);
+  assert.equal(rmRes.data.removedEntries, 3);
+
+  // Clear all rejects lowercase confirmation
+  const badClear = await call('POST', '/weekly-schedule/clear-all', { confirmText: 'apagar dados' });
+  assert.equal(badClear.status, 400);
+
+  // Clear all succeeds with exact APAGAR DADOS
+  const okClear = await call<{ ok: boolean; timeSlots: unknown[] }>('POST', '/weekly-schedule/clear-all', {
+    confirmText: 'APAGAR DADOS',
+  });
+  assert.equal(okClear.status, 200);
+  assert.equal(okClear.data.timeSlots.length, 0);
+
+  const afterClear = await call<WeeklySchedulePayload>('GET', '/weekly-schedule?weekStart=2026-11-30');
+  assert.equal(afterClear.data.timeSlots.length, 0);
+  assert.equal(afterClear.data.templates.length, 0);
+  assert.equal(afterClear.data.entries.length, 0);
+});
+

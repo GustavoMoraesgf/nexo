@@ -970,7 +970,7 @@ export function generateGlassCssVars(transparencyPct: number, isDark: boolean): 
 
 // ---------- BARRA RÁPIDA & WIDGETS DO DASHBOARD ----------
 
-export const MAX_QUICK_DOCK_ITEMS = 24;
+export const MAX_QUICK_DOCK_ITEMS = 25;
 
 export interface AppRouteMeta {
   id: string;
@@ -983,6 +983,7 @@ export interface AppRouteMeta {
 export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'dashboard', path: '/', label: 'Dashboard', iconKey: 'LayoutDashboard', description: 'Visão geral e widgets modulares' },
   { id: 'weekly-schedule', path: '/cronograma', label: 'Cronograma', iconKey: 'CalendarRange', description: 'Grade semanal fixa, horários, reagendamento automático e PDF' },
+  { id: 'frentes', path: '/frentes', label: 'Frentes', iconKey: 'Layers', description: 'Organização de matérias por frentes (Frente A, B, C...) ligadas ao edital e ao cronograma' },
   { id: 'planner', path: '/plano', label: 'Plano Adaptativo', iconKey: 'Compass', description: 'Agenda semanal inteligente, prioridades e projeção de nota de corte' },
   { id: 'statistics', path: '/estatisticas', label: 'Estatísticas', iconKey: 'BarChart3', description: 'Central analítica completa de estudos, simulados e redações' },
   { id: 'syllabus', path: '/conteudos', label: 'Conteúdos', iconKey: 'PieChart', description: 'ENEM Anatomy, Medicina UniRV e Matriz UFG, gráficos, estrelas e checklist' },

@@ -6,6 +6,7 @@ interface LiveUserRow {
   username: string;
   display_name: string;
   avatar_color: string;
+  avatar_url?: string | null;
   db_key: string;
 }
 
@@ -36,7 +37,7 @@ export async function buildLiveStudyingPayload(params: {
 
   const userRows = authDb
     .prepare(
-      `SELECT id, username, display_name, avatar_color, db_key
+      `SELECT id, username, display_name, avatar_color, avatar_url, db_key
        FROM users
        WHERE deleted_at IS NULL
        ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC`
@@ -81,6 +82,7 @@ export async function buildLiveStudyingPayload(params: {
       username: user.username,
       display_name: user.display_name,
       avatar_color: user.avatar_color,
+      avatar_url: user.avatar_url ?? null,
       is_current_user: user.id === currentUserId,
       subject_id: Number(timerRow.subject_id),
       subject_name: timerRow.subject_name || 'Estudo',

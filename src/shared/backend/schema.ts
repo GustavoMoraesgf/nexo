@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 17;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -880,6 +880,73 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_content_review_files_parent ON content_review_files(content_review_id);
+    `,
+  },
+  {
+    version: 16,
+    sql: `
+      UPDATE cycles
+      SET name = 'ENEM 2027',
+          end_date = '2027-11-14',
+          enem_day1 = '2027-11-07',
+          enem_day2 = '2027-11-14',
+          updated_at = (strftime('%s','now') * 1000)
+      WHERE deleted_at IS NULL
+        AND (active = 1 OR name LIKE 'ENEM%');
+
+      UPDATE ddays
+      SET date = '2027-11-07',
+          updated_at = (strftime('%s','now') * 1000)
+      WHERE deleted_at IS NULL
+        AND (LOWER(title) LIKE '%enem%1º dia%' OR LOWER(title) LIKE '%enem%1o dia%' OR LOWER(title) LIKE '%enem - 1%');
+
+      UPDATE ddays
+      SET date = '2027-11-14',
+          updated_at = (strftime('%s','now') * 1000)
+      WHERE deleted_at IS NULL
+        AND (LOWER(title) LIKE '%enem%2º dia%' OR LOWER(title) LIKE '%enem%2o dia%' OR LOWER(title) LIKE '%enem - 2%');
+    `,
+  },
+  {
+    version: 17,
+    sql: `
+      CREATE TABLE IF NOT EXISTS study_fronts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+        code TEXT NOT NULL,
+        name TEXT NOT NULL,
+        board TEXT,
+        description TEXT,
+        professor TEXT,
+        material_name TEXT,
+        color TEXT NOT NULL DEFAULT '#8B5CF6',
+        weekly_goal_minutes INTEGER NOT NULL DEFAULT 180,
+        position INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_study_fronts_subject ON study_fronts(subject_id);
+
+      CREATE TABLE IF NOT EXISTS study_front_topics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        front_id INTEGER NOT NULL REFERENCES study_fronts(id) ON DELETE CASCADE,
+        syllabus_key TEXT,
+        custom_title TEXT,
+        status TEXT NOT NULL DEFAULT 'pendente',
+        position INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        studied_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_study_front_topics_front ON study_front_topics(front_id);
+
+      ALTER TABLE weekly_schedule_templates ADD COLUMN front_id INTEGER REFERENCES study_fronts(id) ON DELETE SET NULL;
+      ALTER TABLE weekly_schedule_entries ADD COLUMN front_id INTEGER REFERENCES study_fronts(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_weekly_templates_front ON weekly_schedule_templates(front_id);
+      CREATE INDEX IF NOT EXISTS idx_weekly_entries_front ON weekly_schedule_entries(front_id);
     `,
   },
 ];
