@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BarChart3,
   BookOpen,
+  BrainCircuit,
   CheckCircle2,
   Clock,
   Edit3,
@@ -462,11 +463,25 @@ export function ReviewsPage() {
     <div className="space-y-6">
       {/* Header + Primary Actions */}
       <div className="rounded-[20px] liquid-glass p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-xl font-display font-bold tracking-tight">Revisões Espaçadas & Flashcards</h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            Fila única SM-2 unificando flashcards, erros pendentes e repertórios socioculturais.
-          </p>
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--surface-2)]/80 border border-[var(--border-hairline)]">
+            <span className="px-3 py-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold inline-flex items-center gap-1.5">
+              <RotateCw className="w-3 h-3" /> Flashcards
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/revisao-conteudos')}
+              className="px-3 py-1 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors"
+            >
+              <BrainCircuit className="w-3 h-3" /> Revisão de Conteúdos
+            </button>
+          </div>
+          <div>
+            <h1 className="text-xl font-display font-bold tracking-tight">Flashcards</h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Fila única SM-2 unificando flashcards, erros pendentes e repertórios socioculturais.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -10,6 +10,7 @@ import {
   getStudiconForSeconds,
 } from '../shared/rules';
 import type {
+  AppUpdatesPayload,
   AuthAuthenticatedUser,
   AuthMePayload,
   AuthProfilesPayload,
@@ -144,6 +145,16 @@ interface AppContextValue {
   metaLoaded: boolean;
   dataVersion: number;
   bumpData: () => void;
+  updatesPayload: AppUpdatesPayload | null;
+  updatesModalOpen: boolean;
+  setUpdatesModalOpen: (v: boolean) => void;
+  refreshUpdates: () => Promise<void>;
+  markUpdatesSeen: (opts?: { updateId?: number; dismissPendingSurveys?: boolean }) => Promise<void>;
+  respondToSurvey: (
+    surveyId: number,
+    body: { selectedOptions: string[]; textAnswer?: string | null }
+  ) => Promise<AppUpdatesPayload>;
+  dismissSurvey: (surveyId: number) => Promise<void>;
 }
 
 const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
@@ -163,7 +174,8 @@ const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
   ['/calendario', 'Calendário'],
   ['/cronograma', 'Cronograma Semanal'],
   ['/erros', 'Central de Erros'],
-  ['/revisoes', 'Revisões'],
+  ['/revisoes', 'Flashcards'],
+  ['/revisao-conteudos', 'Revisão de Conteúdos'],
   ['/metas', 'Metas'],
   ['/biblioteca', 'Biblioteca'],
   ['/backup', 'Backup'],
@@ -228,8 +240,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [studyStreak, setStudyStreak] = useState<StudyStreakSummary | null>(null);
   const [metaLoaded, setMetaLoaded] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
+  const [updatesPayload, setUpdatesPayload] = useState<AppUpdatesPayload | null>(null);
+  const [updatesModalOpen, setUpdatesModalOpen] = useState(false);
 
   const lastStudiconLevelRef = useRef<number | null>(null);
+  const autoOpenedSignatureRef = useRef<string | null>(null);
 
   const bumpData = useCallback(() => setDataVersion((v) => v + 1), []);
 
@@ -252,6 +267,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setGamificationSummary(null);
     setStudyStreak(null);
     setMetaLoaded(false);
+    setUpdatesPayload(null);
+    setUpdatesModalOpen(false);
+    autoOpenedSignatureRef.current = null;
     lastStudiconLevelRef.current = null;
   }, []);
 
@@ -505,6 +523,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshUpdates = useCallback(async () => {
+    try {
+      const payload = await api.get<AppUpdatesPayload>('/auth/updates');
+      setUpdatesPayload(payload);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const markUpdatesSeen = useCallback(
+    async (opts?: { updateId?: number; dismissPendingSurveys?: boolean }) => {
+      try {
+        const payload = await api.post<AppUpdatesPayload>('/auth/updates/mark-seen', {
+          ...(opts?.updateId ? { updateId: opts.updateId } : { markAll: true }),
+          ...(opts?.dismissPendingSurveys ? { dismissPendingSurveys: true } : {}),
+        });
+        setUpdatesPayload(payload);
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  const respondToSurvey = useCallback(
+    async (surveyId: number, body: { selectedOptions: string[]; textAnswer?: string | null }) => {
+      const payload = await api.post<AppUpdatesPayload>(`/auth/surveys/${surveyId}/respond`, body);
+      setUpdatesPayload(payload);
+      return payload;
+    },
+    []
+  );
+
+  const dismissSurvey = useCallback(async (surveyId: number) => {
+    try {
+      const payload = await api.post<AppUpdatesPayload>(`/auth/surveys/${surveyId}/dismiss`, {});
+      setUpdatesPayload(payload);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const refreshMilestones = useCallback(async () => {
     try {
       const ms = await api.get<
@@ -653,6 +713,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (authStatus !== 'authenticated') return;
     refreshMeta();
     refreshTimer();
+    void refreshUpdates();
     refreshBackupStatus().then(() => {
       const snoozedUntil = Number(localStorage.getItem('enemhub_backup_snooze_until') || 0);
       if (Date.now() > snoozedUntil) {
@@ -666,7 +727,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .catch(() => {});
       }
     });
-  }, [authStatus, currentUser?.id, refreshMeta, refreshTimer, refreshBackupStatus]);
+  }, [authStatus, currentUser?.id, refreshMeta, refreshTimer, refreshUpdates, refreshBackupStatus]);
+
+  // Auto-open platform updates & surveys modal when there are unseen updates or pending surveys
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded || !updatesPayload) return;
+    if (focusModeOpenRef.current || showBackupModal) return;
+    const pendingSurveysCount = updatesPayload.pendingSurveysCount ?? 0;
+    if (updatesPayload.unreadCount <= 0 && pendingSurveysCount <= 0) return;
+    const sig = `${currentUser.id}:${updatesPayload.latestUnread?.id ?? 0}:${updatesPayload.pendingSurveys?.[0]?.id ?? 0}`;
+    if (autoOpenedSignatureRef.current === sig) return;
+    autoOpenedSignatureRef.current = sig;
+    setUpdatesModalOpen(true);
+  }, [authStatus, currentUser, metaLoaded, updatesPayload, showBackupModal]);
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return;
@@ -968,6 +1041,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         metaLoaded,
         dataVersion,
         bumpData,
+        updatesPayload,
+        updatesModalOpen,
+        setUpdatesModalOpen,
+        refreshUpdates,
+        markUpdatesSeen,
+        respondToSurvey,
+        dismissSurvey,
       }}
     >
       {children}

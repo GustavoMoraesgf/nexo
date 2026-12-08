@@ -32,6 +32,7 @@ import { registerYieldRoutes } from '../../src/shared/backend/routes/yieldRoutes
 import { registerReadingAndRepertoireRoutes } from '../../src/shared/backend/routes/readingAndRepertoireRoutes.ts';
 import { registerPracticeRoutes } from '../../src/shared/backend/routes/practiceRoutes.ts';
 import { registerReviewsAndFlashcardsRoutes } from '../../src/shared/backend/routes/reviewsAndFlashcardsRoutes.ts';
+import { registerContentReviewsRoutes } from '../../src/shared/backend/routes/contentReviewsRoutes.ts';
 import { registerPlannerRoutes } from '../../src/shared/backend/routes/plannerRoutes.ts';
 import { registerWeeklyScheduleRoutes } from '../../src/shared/backend/routes/weeklyScheduleRoutes.ts';
 import { createNodeAuthCrypto } from '../authCrypto.ts';
@@ -594,6 +595,7 @@ export function createApiRouter(
   registerReadingAndRepertoireRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerPracticeRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerReviewsAndFlashcardsRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerContentReviewsRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerPlannerRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerWeeklyScheduleRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
 

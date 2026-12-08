@@ -42,6 +42,9 @@ export const BACKUP_TABLES = [
   'flashcard_decks',
   'flashcards',
   'flashcard_reviews',
+  'content_reviews',
+  'content_review_logs',
+  'content_review_files',
   'study_plan_config',
   'study_plan_blocks',
   'weekly_schedule_templates',
@@ -151,6 +154,7 @@ export function buildCounts(db: DbLike): Record<string, number> {
     practice_log: countTable('practice_log'),
     flashcard_decks: countTable('flashcard_decks'),
     flashcards: countTable('flashcards'),
+    content_reviews: countTable('content_reviews'),
     weekly_schedule_templates: countTable('weekly_schedule_templates'),
     weekly_schedule_entries: countTable('weekly_schedule_entries'),
     goals: countTable('goals'),
@@ -158,7 +162,8 @@ export function buildCounts(db: DbLike): Record<string, number> {
     files:
       Number((db.prepare('SELECT COUNT(*) as c FROM essay_files').get() as { c: number }).c) +
       Number((db.prepare('SELECT COUNT(*) as c FROM exam_files').get() as { c: number }).c) +
-      Number((db.prepare('SELECT COUNT(*) as c FROM error_files').get() as { c: number }).c),
+      Number((db.prepare('SELECT COUNT(*) as c FROM error_files').get() as { c: number }).c) +
+      Number((db.prepare("SELECT COUNT(*) as c FROM content_review_files WHERE path != ''").get() as { c: number }).c),
     backups: Number((db.prepare('SELECT COUNT(*) as c FROM backups').get() as { c: number }).c),
   };
 }

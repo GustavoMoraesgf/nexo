@@ -970,7 +970,7 @@ export function generateGlassCssVars(transparencyPct: number, isDark: boolean): 
 
 // ---------- BARRA RÁPIDA & WIDGETS DO DASHBOARD ----------
 
-export const MAX_QUICK_DOCK_ITEMS = 23;
+export const MAX_QUICK_DOCK_ITEMS = 24;
 
 export interface AppRouteMeta {
   id: string;
@@ -998,7 +998,8 @@ export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'repertoires', path: '/repertorios', label: 'Repertórios', iconKey: 'Quote', description: 'Banco de repertórios socioculturais, eixos temáticos e treino ativo' },
   { id: 'calendar', path: '/calendario', label: 'Calendário', iconKey: 'Calendar', description: 'Agenda de provas, eventos, feriados e planejamento mensal' },
   { id: 'errors', path: '/erros', label: 'Central de Erros', iconKey: 'AlertCircle', description: 'Diagnóstico de erros por motivo, evolução em simulados e revisão' },
-  { id: 'reviews', path: '/revisoes', label: 'Revisões', iconKey: 'RotateCw', description: 'Fila espaçada de revisões e repertórios' },
+  { id: 'reviews', path: '/revisoes', label: 'Flashcards', iconKey: 'RotateCw', description: 'Baralhos de flashcards, erros e repertórios em SM-2' },
+  { id: 'content-reviews', path: '/revisao-conteudos', label: 'Revisão de Conteúdos', iconKey: 'BrainCircuit', description: 'Revisão espaçada de assuntos por acertos em listas, edital e cronograma' },
   { id: 'goals', path: '/metas', label: 'Metas', iconKey: 'Target', description: 'Metas de horas, redação e simulados' },
   { id: 'library', path: '/biblioteca', label: 'Biblioteca', iconKey: 'BookMarked', description: 'PDFs, links, resumos e fórmulas' },
   { id: 'backup', path: '/backup', label: 'Backup', iconKey: 'HardDrive', description: 'Cópias de segurança locais e restauração' },

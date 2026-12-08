@@ -29,6 +29,7 @@ import { AuthProfilesPage } from './pages/AuthProfilesPage';
 import { AdminUsersPage } from './pages/AdminUsersPage';
 import { RankingPage } from './pages/RankingPage';
 import { FeedbacksPage } from './pages/FeedbacksPage';
+import { ContentReviewsPage } from './pages/ContentReviewsPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
@@ -102,6 +103,7 @@ function renderPageForPath(path: string, role?: string) {
   }
   if (path.startsWith('/conteudos')) return <SyllabusPage />;
   if (path.startsWith('/erros')) return <ErrorsPage />;
+  if (path.startsWith('/revisao-conteudos')) return <ContentReviewsPage />;
   if (path.startsWith('/revisoes')) return <ReviewsPage />;
   if (path.startsWith('/metas')) return <GoalsPage />;
   if (path.startsWith('/biblioteca')) return <LibraryPage />;

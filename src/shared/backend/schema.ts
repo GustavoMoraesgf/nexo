@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -808,6 +808,78 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
 
       ALTER TABLE exams ADD COLUMN target_duration_sec INTEGER;
       ALTER TABLE exams ADD COLUMN essay_duration_sec INTEGER;
+    `,
+  },
+  {
+    version: 15,
+    sql: `
+      CREATE TABLE IF NOT EXISTS content_reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+        syllabus_key TEXT,
+        board TEXT,
+        area TEXT,
+        last_total_questions INTEGER NOT NULL DEFAULT 10,
+        last_correct_questions INTEGER NOT NULL DEFAULT 0,
+        last_wrong_questions INTEGER NOT NULL DEFAULT 0,
+        last_accuracy_pct REAL NOT NULL DEFAULT 0,
+        last_feeling TEXT NOT NULL DEFAULT 'bom',
+        notes TEXT,
+        ease_factor REAL NOT NULL DEFAULT 2.5,
+        difficulty_score REAL NOT NULL DEFAULT 5.0,
+        stability_days REAL NOT NULL DEFAULT 1.0,
+        interval_days INTEGER NOT NULL DEFAULT 1,
+        repetitions INTEGER NOT NULL DEFAULT 0,
+        lapses INTEGER NOT NULL DEFAULT 0,
+        last_reviewed_date TEXT NOT NULL,
+        next_review_date TEXT NOT NULL,
+        sync_schedule INTEGER NOT NULL DEFAULT 0,
+        linked_schedule_entry_id INTEGER REFERENCES weekly_schedule_entries(id) ON DELETE SET NULL,
+        status TEXT NOT NULL DEFAULT 'ativo',
+        last_algorithm_reason TEXT,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_content_reviews_next_date ON content_reviews(next_review_date);
+      CREATE INDEX IF NOT EXISTS idx_content_reviews_subject ON content_reviews(subject_id);
+      CREATE INDEX IF NOT EXISTS idx_content_reviews_syllabus ON content_reviews(syllabus_key);
+
+      CREATE TABLE IF NOT EXISTS content_review_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content_review_id INTEGER NOT NULL REFERENCES content_reviews(id) ON DELETE CASCADE,
+        reviewed_date TEXT NOT NULL,
+        reviewed_at INTEGER NOT NULL,
+        total_questions INTEGER NOT NULL,
+        correct_questions INTEGER NOT NULL,
+        wrong_questions INTEGER NOT NULL,
+        accuracy_pct REAL NOT NULL,
+        feeling TEXT NOT NULL DEFAULT 'bom',
+        note TEXT,
+        ease_before REAL NOT NULL,
+        ease_after REAL NOT NULL,
+        stability_before REAL NOT NULL,
+        stability_after REAL NOT NULL,
+        interval_before INTEGER NOT NULL,
+        interval_after INTEGER NOT NULL,
+        next_review_date TEXT NOT NULL,
+        algorithm_reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_content_review_logs_parent ON content_review_logs(content_review_id, reviewed_at DESC);
+
+      CREATE TABLE IF NOT EXISTS content_review_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        content_review_id INTEGER NOT NULL REFERENCES content_reviews(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL DEFAULT 'lista',
+        path TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        external_url TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_content_review_files_parent ON content_review_files(content_review_id);
     `,
   },
 ];

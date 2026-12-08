@@ -30,6 +30,7 @@ import {
   Hourglass,
   HelpCircle,
   Plus,
+  Info,
 } from 'lucide-react';
 import { SegmentedPills, StopActionIcon } from '../components/MotionPrimitives';
 import { LiquidDatePicker } from '../components/LiquidDatePicker';
@@ -413,6 +414,8 @@ export function DashboardPage() {
     studyStreak,
     metaLoaded,
     isDark,
+    updatesPayload,
+    setUpdatesModalOpen,
   } = useAppStore();
 
   const prefersReduced = useReducedMotion();
@@ -2800,11 +2803,12 @@ export function DashboardPage() {
           </span>
         )}
 
-        {/* Configurable Date Pill */}
+        {/* Configurable Date Pill + Platform Updates Trigger */}
         <motion.div
           initial={prefersReduced ? false : { opacity: 0, y: 8, filter: 'blur(6px)' }}
           animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0 }}
+          className="flex flex-wrap items-center justify-center gap-2"
         >
           <motion.button
             type="button"
@@ -2824,6 +2828,39 @@ export function DashboardPage() {
             <CalendarDays className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
             <span className="leading-none">{formattedHeaderDate}</span>
           </motion.button>
+
+          {updatesPayload &&
+            (updatesPayload.updates.length > 0 || (updatesPayload.surveys?.length ?? 0) > 0) && (() => {
+              const unread = updatesPayload.unreadCount ?? 0;
+              const pending = updatesPayload.pendingSurveysCount ?? 0;
+              const hasAttention = unread + pending > 0;
+              const label =
+                pending > 0 && unread === 0
+                  ? 'Pesquisa'
+                  : unread > 0
+                    ? 'Novidade'
+                    : 'Atualizações';
+              return (
+                <motion.button
+                  type="button"
+                  whileHover={prefersReduced ? undefined : { scale: 1.03 }}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => setUpdatesModalOpen(true)}
+                  aria-label="Ver novidades e pesquisas do Nexo"
+                  title="Ver atualizações, comunicados e pesquisas"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full liquid-glass border text-xs font-semibold transition-colors leading-none cursor-pointer ${
+                    hasAttention
+                      ? 'border-[var(--accent)]/55 text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Info className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  <span className="max-w-[200px] truncate">{label}</span>
+                  {hasAttention && <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" />}
+                </motion.button>
+              );
+            })()}
         </motion.div>
 
         {/* Typewriter Greeting (always single-line) */}

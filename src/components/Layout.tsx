@@ -29,6 +29,7 @@ import {
   UserCog,
   Trophy,
   MessageSquarePlus,
+  Info,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Subject } from '../shared/types';
@@ -46,6 +47,7 @@ import { DayDetailDrawer } from './DayDetailDrawer';
 import { GlobalSearchModal } from './GlobalSearchModal';
 import { PracticeLogModal } from './PracticeLogModal';
 import { BackupReminderModal } from './BackupReminderModal';
+import { UpdatesModal } from './UpdatesModal';
 import { DOCK_ICON_MAP, DockCustomizerModal } from './DockCustomizerModal';
 import { OfflineIndicator, PWAInstallButton, PWAInstallModal } from './PWAInstallUI';
 import { StudiconDisplay } from './StudiconDisplay';
@@ -102,6 +104,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
     clientIp,
     clientDevice,
     logout,
+    updatesPayload,
+    setUpdatesModalOpen,
   } = useAppStore();
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -749,6 +753,32 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                 <motion.button
                   type="button"
+                  aria-label="Novidades e pesquisas"
+                  title={(() => {
+                    const unread = updatesPayload?.unreadCount ?? 0;
+                    const pending = updatesPayload?.pendingSurveysCount ?? 0;
+                    if (pending > 0 && unread === 0) {
+                      return `Pesquisa pendente (${pending})`;
+                    }
+                    if (unread + pending > 0) {
+                      return `Novidades (${unread + pending})`;
+                    }
+                    return 'Novidades e pesquisas';
+                  })()}
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
+                  transition={IOS_ICON_SPRING}
+                  onClick={() => setUpdatesModalOpen(true)}
+                  className="relative flex p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
+                >
+                  <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  {((updatesPayload?.unreadCount ?? 0) + (updatesPayload?.pendingSurveysCount ?? 0)) > 0 && (
+                    <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-2 h-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-1)]" />
+                  )}
+                </motion.button>
+
+                <motion.button
+                  type="button"
                   aria-label="Feedbacks e sugestões"
                   title="Enviar feedback"
                   whileHover={{ scale: 1.08 }}
@@ -1005,6 +1035,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               { label: 'Nova tarefa', action: () => navigate('/todo') },
                               { label: 'Novo evento', action: () => navigate('/calendario') },
                               { label: 'Novo bloco semanal', action: () => { navigate('/cronograma'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-schedule-block')), 60); } },
+                              { label: 'Nova revisão de conteúdo', action: () => { navigate('/revisao-conteudos'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-content-review')), 60); } },
                               { label: 'Nova contagem regressiva', action: () => { navigate('/contagem'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-dday')), 60); } },
                               { label: 'Iniciar timer', action: () => navigate('/timer') },
                               { label: 'Fazer backup agora', action: () => navigate('/backup') },
@@ -1770,6 +1801,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <GlobalSearchModal />
           <PracticeLogModal />
           <BackupReminderModal />
+          <UpdatesModal />
           <PWAInstallModal open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
           <OfflineIndicator />
         </>

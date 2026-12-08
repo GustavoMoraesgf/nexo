@@ -836,6 +836,20 @@ export const ACTIONS: ActionDefinition[] = [
     },
   },
   {
+    id: 'new-content-review',
+    label: 'Nova revisão de conteúdo',
+    subtitle: 'Registrar lista de questões e agendar revisão espaçada',
+    group: 'Criar',
+    icon: 'RotateCcw',
+    verbs: ['create'],
+    nouns: NOUN_SYNONYMS.revisaoConteudos,
+    params: ['title', 'subject'],
+    primaryRankBoost: 5,
+    run: (deps, params) => {
+      dispatchAfterNav(deps.navigate, '/revisao-conteudos', 'enemhub:new-content-review', params);
+    },
+  },
+  {
     id: 'new-goal',
     label: 'Nova meta',
     subtitle: 'Criar meta personalizada de estudos',
@@ -1175,12 +1189,24 @@ export const ACTIONS: ActionDefinition[] = [
   },
   {
     id: 'open-reviews',
-    label: 'Abrir Revisões do Dia',
+    label: 'Abrir Flashcards',
+    subtitle: 'Baralhos, erros pendentes e repertórios em SM-2',
     group: 'Abrir',
     icon: 'RotateCcw',
     verbs: ['open'],
     nouns: NOUN_SYNONYMS.revisoes,
     run: (deps) => deps.navigate('/revisoes'),
+  },
+  {
+    id: 'open-content-reviews',
+    label: 'Abrir Revisão de Conteúdos',
+    subtitle: 'Lembretes espaçados por acertos em listas e cronograma',
+    group: 'Abrir',
+    icon: 'CalendarDays',
+    verbs: ['open'],
+    nouns: NOUN_SYNONYMS.revisaoConteudos,
+    primaryRankBoost: 10,
+    run: (deps) => deps.navigate('/revisao-conteudos'),
   },
   {
     id: 'open-goals',

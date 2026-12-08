@@ -165,9 +165,125 @@ export function initAuthSchema(authDb: DbLike): void {
     );
     CREATE INDEX IF NOT EXISTS idx_user_feedbacks_user ON user_feedbacks(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_user_feedbacks_status ON user_feedbacks(status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS app_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      version_label TEXT,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      highlights_json TEXT NOT NULL DEFAULT '[]',
+      category TEXT NOT NULL DEFAULT 'recurso',
+      display_mode TEXT NOT NULL DEFAULT 'full',
+      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      published_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_updates_published ON app_updates(published_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS user_seen_updates (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      update_id INTEGER NOT NULL REFERENCES app_updates(id) ON DELETE CASCADE,
+      seen_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, update_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_seen_updates_user ON user_seen_updates(user_id);
+
+    CREATE TABLE IF NOT EXISTS app_surveys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT,
+      question_type TEXT NOT NULL DEFAULT 'single_choice',
+      options_json TEXT NOT NULL DEFAULT '[]',
+      allow_custom_text INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1,
+      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      published_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_surveys_active ON app_surveys(active DESC, published_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS app_survey_responses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      survey_id INTEGER NOT NULL REFERENCES app_surveys(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      selected_options_json TEXT NOT NULL DEFAULT '[]',
+      text_answer TEXT,
+      dismissed INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(survey_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_survey_responses_survey ON app_survey_responses(survey_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_app_survey_responses_user ON app_survey_responses(user_id);
   `);
 
+  const appUpdatesCols = authDb.prepare('PRAGMA table_info(app_updates)').all() as Array<{ name: string }>;
+  if (!appUpdatesCols.some((c) => c.name === 'display_mode')) {
+    authDb.exec("ALTER TABLE app_updates ADD COLUMN display_mode TEXT NOT NULL DEFAULT 'full'");
+  }
+
   ensureAuthSeed(authDb);
+  ensureUpdatesSeed(authDb);
+}
+
+export function ensureUpdatesSeed(authDb: DbLike): void {
+  const existing = authDb.prepare('SELECT COUNT(*) as c FROM app_updates').get() as { c: number } | undefined;
+  if (existing && Number(existing.c) > 0) return;
+
+  const baseNow = Date.now();
+  const seeds = [
+    {
+      slug: '2026-12-revisao-conteudos',
+      version_label: 'Atualização recente',
+      title: 'Revisão Espaçada de Conteúdos, Flashcards e Central de Novidades',
+      summary:
+        'Agora você conta com uma revisão espaçada inteligente dedicada a assuntos e listas de questões, além de melhorias em Flashcards, Feedbacks e privacidade de acesso.',
+      highlights: [
+        'Nova aba Revisão de Conteúdos: calcule revisões pelo número de acertos e erros da lista, sensação de domínio e incidência no edital ENEM, UniRV e UFG.',
+        'Anexe listas de exercícios (PDF, imagem ou link) e visualize tudo em Prévia da Semana e Calendário mensal.',
+        'Integração inteligente com o Cronograma Semanal: encaixe revisões automaticamente no dia em que você já estuda aquela matéria.',
+        'Aba Revisões reorganizada como Flashcards para separar recordação ativa de cartões das revisões de assuntos.',
+        'Central de Feedbacks para enviar ideias diretamente ao administrador e ícone de atualizações no topo da tela.',
+      ],
+      category: 'recurso',
+      published_at: baseNow,
+    },
+    {
+      slug: '2026-12-cronograma-ranking-perfis',
+      version_label: 'Melhoria anterior',
+      title: 'Cronograma em Grade, Ranking Completo e Perfis Privados',
+      summary:
+        'Cronograma semanal estilo tabela personalizável, ranking por período (semana, mês, ano e histórico) e login privado sem exposição de perfis.',
+      highlights: [
+        'Cronograma Semanal em formato de tabela com horários flexíveis e blocos personalizados.',
+        'Ranking comparativo com horas estudadas, quantidade de redações e evolução de notas.',
+        'Login privado por usuário e senha com permanência inteligente por dispositivo.',
+      ],
+      category: 'melhoria',
+      published_at: baseNow - 86_400_000,
+    },
+  ];
+
+  const stmt = authDb.prepare(
+    `INSERT OR IGNORE INTO app_updates
+      (slug, version_label, title, summary, highlights_json, category, created_by_user_id, published_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+  );
+  for (const s of seeds) {
+    stmt.run(
+      s.slug,
+      s.version_label,
+      s.title,
+      s.summary,
+      JSON.stringify(s.highlights),
+      s.category,
+      s.published_at,
+      s.published_at
+    );
+  }
 }
 
 export function ensureAuthSeed(authDb: DbLike): void {

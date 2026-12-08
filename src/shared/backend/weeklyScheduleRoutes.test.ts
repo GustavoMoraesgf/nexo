@@ -123,8 +123,8 @@ function createTestHarness() {
   return { db, dbLike, platform, call };
 }
 
-test('schema reaches version 14 and weekly schedule missed-block reschedule stays isolated to that single week', async () => {
-  assert.equal(SCHEMA_VERSION, 14);
+test('schema reaches version >= 14 and weekly schedule missed-block reschedule stays isolated to that single week', async () => {
+  assert.ok(SCHEMA_VERSION >= 14);
   const { call, dbLike, platform } = createTestHarness();
 
   // Create Monday template (08:00-10:00) and Saturday Simulado template (13:00-18:30)

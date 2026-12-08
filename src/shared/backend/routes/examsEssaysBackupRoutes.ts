@@ -58,9 +58,13 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           ? (db.prepare('SELECT path, original_name, mime FROM error_files WHERE id = ?').get(id) as
               | { path: string; original_name: string; mime: string }
               | undefined)
-          : (db.prepare('SELECT path, original_name, mime FROM essay_files WHERE id = ?').get(id) as
-              | { path: string; original_name: string; mime: string }
-              | undefined);
+          : kind === 'content_review'
+            ? (db.prepare('SELECT path, original_name, mime FROM content_review_files WHERE id = ?').get(id) as
+                | { path: string; original_name: string; mime: string }
+                | undefined)
+            : (db.prepare('SELECT path, original_name, mime FROM essay_files WHERE id = ?').get(id) as
+                | { path: string; original_name: string; mime: string }
+                | undefined);
 
     if (!row) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Arquivo não encontrado' } });
@@ -2822,6 +2826,9 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       'errors',
       'syllabus_progress',
       'practice_log',
+      'content_review_files',
+      'content_review_logs',
+      'content_reviews',
       'weekly_schedule_entries',
       'weekly_schedule_templates',
       'goals',

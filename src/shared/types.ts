@@ -2176,4 +2176,234 @@ export interface AdminFeedbacksPayload {
   };
 }
 
+export type ContentFeeling = 'muito_dificil' | 'dificil' | 'bom' | 'facil' | 'dominado';
+export type ContentReviewStatus = 'ativo' | 'pausado' | 'concluido';
+export type ContentPerformanceTier = 'critico' | 'consolidacao' | 'bom' | 'alto' | 'gabaritado';
 
+export interface ContentReviewAlgorithmPreview {
+  accuracyPct: number;
+  wrongQuestions: number;
+  performanceTier: ContentPerformanceTier;
+  easeFactor: number;
+  difficultyScore: number;
+  stabilityDays: number;
+  intervalDays: number;
+  nextReviewDate: string;
+  algorithmReason: string;
+}
+
+export interface ContentReviewScheduleSuggestion {
+  suggestedDate: string;
+  dayOfWeek: number;
+  dayLabel: string;
+  startTime: string;
+  endTime: string;
+  matchedSubjectDay: boolean;
+  reason: string;
+}
+
+export interface ContentReviewFile {
+  id: number;
+  content_review_id: number;
+  kind: 'lista' | 'resumo' | 'gabarito';
+  path: string;
+  original_name: string;
+  mime: string;
+  size: number;
+  external_url: string | null;
+  created_at: number;
+}
+
+export interface ContentReviewLog {
+  id: number;
+  content_review_id: number;
+  reviewed_date: string;
+  reviewed_at: number;
+  total_questions: number;
+  correct_questions: number;
+  wrong_questions: number;
+  accuracy_pct: number;
+  feeling: ContentFeeling;
+  note: string | null;
+  ease_before: number;
+  ease_after: number;
+  stability_before: number;
+  stability_after: number;
+  interval_before: number;
+  interval_after: number;
+  next_review_date: string;
+  algorithm_reason: string | null;
+}
+
+export interface ContentReviewItem {
+  id: number;
+  title: string;
+  subject_id: number | null;
+  subject_name: string | null;
+  subject_color: string | null;
+  syllabus_key: string | null;
+  topic_title: string | null;
+  topic_discipline: string | null;
+  topic_incidence_label: string | null;
+  topic_percent: number | null;
+  board: string | null;
+  area: string | null;
+  last_total_questions: number;
+  last_correct_questions: number;
+  last_wrong_questions: number;
+  last_accuracy_pct: number;
+  last_feeling: ContentFeeling;
+  notes: string | null;
+  ease_factor: number;
+  difficulty_score: number;
+  stability_days: number;
+  interval_days: number;
+  repetitions: number;
+  lapses: number;
+  last_reviewed_date: string;
+  next_review_date: string;
+  sync_schedule: number;
+  linked_schedule_entry_id: number | null;
+  linked_schedule_date: string | null;
+  linked_schedule_time: string | null;
+  status: ContentReviewStatus;
+  retrievability_pct: number;
+  overdue_days: number;
+  is_due: boolean;
+  is_due_today: boolean;
+  is_overdue: boolean;
+  last_algorithm_reason: string | null;
+  files: ContentReviewFile[];
+  logs_count: number;
+  recent_logs: ContentReviewLog[];
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ContentReviewsOverviewPayload {
+  todayIso: string;
+  summary: {
+    totalActive: number;
+    dueTodayCount: number;
+    overdueCount: number;
+    upcoming7dCount: number;
+    masteredCount: number;
+    avgAccuracyPct: number | null;
+    avgRetrievabilityPct: number | null;
+    syncedScheduleCount: number;
+  };
+  dueQueue: ContentReviewItem[];
+  items: ContentReviewItem[];
+  weekPreview: Array<{
+    date: string;
+    dayOfWeek: number;
+    shortLabel: string;
+    label: string;
+    isToday: boolean;
+    hasScheduleMatchCount: number;
+    items: Array<{
+      id: number;
+      title: string;
+      subject_name: string | null;
+      subject_color: string | null;
+      last_accuracy_pct: number;
+      last_feeling: ContentFeeling;
+      synced_schedule: boolean;
+      is_overdue: boolean;
+    }>;
+  }>;
+  calendarDays: Record<
+    string,
+    {
+      count: number;
+      overdueCount: number;
+      syncedCount: number;
+      items: Array<{
+        id: number;
+        title: string;
+        subject_name: string | null;
+        subject_color: string | null;
+        last_accuracy_pct: number;
+        synced_schedule: boolean;
+      }>;
+    }
+  >;
+}
+
+export type AppUpdateCategory = 'recurso' | 'melhoria' | 'correcao' | 'aviso';
+export type AppUpdateDisplayMode = 'full' | 'text';
+
+export interface AppUpdateRecord {
+  id: number;
+  slug: string;
+  version_label: string | null;
+  title: string;
+  summary: string;
+  highlights: string[];
+  category: AppUpdateCategory;
+  display_mode: AppUpdateDisplayMode;
+  created_by_user_id: number | null;
+  created_by_name: string | null;
+  published_at: number;
+  created_at: number;
+  seen: boolean;
+  seen_at: number | null;
+}
+
+export type SurveyQuestionType = 'text' | 'single_choice' | 'multi_choice';
+
+export interface AppSurveyOptionStat {
+  option: string;
+  count: number;
+  pct: number;
+}
+
+export interface AppSurveyMyResponse {
+  selected_options: string[];
+  text_answer: string | null;
+  dismissed: boolean;
+  answered: boolean;
+  updated_at: number;
+}
+
+export interface AppSurveyAdminResponseItem {
+  id: number;
+  user_id: number;
+  display_name: string;
+  username: string;
+  avatar_color: string;
+  selected_options: string[];
+  text_answer: string | null;
+  updated_at: number;
+}
+
+export interface AppSurveyRecord {
+  id: number;
+  slug: string;
+  title: string;
+  description: string | null;
+  question_type: SurveyQuestionType;
+  options: string[];
+  allow_custom_text: boolean;
+  active: boolean;
+  created_by_user_id: number | null;
+  created_by_name: string | null;
+  published_at: number;
+  created_at: number;
+  updated_at: number;
+  myResponse: AppSurveyMyResponse | null;
+  totalResponses?: number;
+  optionStats?: AppSurveyOptionStat[];
+  responses?: AppSurveyAdminResponseItem[];
+}
+
+export interface AppUpdatesPayload {
+  updates: AppUpdateRecord[];
+  unreadUpdates: AppUpdateRecord[];
+  latestUnread: AppUpdateRecord | null;
+  unreadCount: number;
+  surveys: AppSurveyRecord[];
+  pendingSurveys: AppSurveyRecord[];
+  pendingSurveysCount: number;
+}

@@ -19,8 +19,17 @@ import type { AppRequest, AppResponse, AppRouterLike, DbLike } from '../types.ts
 import type {
   AdminFeedbacksPayload,
   AdminUserRecord,
+  AppSurveyAdminResponseItem,
+  AppSurveyMyResponse,
+  AppSurveyOptionStat,
+  AppSurveyRecord,
+  AppUpdateCategory,
+  AppUpdateDisplayMode,
+  AppUpdateRecord,
+  AppUpdatesPayload,
   FeedbackCategory,
   FeedbackStatus,
+  SurveyQuestionType,
   UserFeedbackRecord,
   UserRole,
 } from '../../types.ts';
@@ -1149,5 +1158,599 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     res.json({ ok: true });
+  });
+
+  // ==================== PLATFORM UPDATES & SURVEYS ("NOVIDADES E PESQUISAS") ====================
+
+  const parseJsonStringArray = (raw: string | null | undefined): string[] => {
+    try {
+      const parsed = JSON.parse(raw || '[]');
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      }
+    } catch {
+      // ignore invalid json
+    }
+    return [];
+  };
+
+  const mapUpdateRow = (row: {
+    id: number;
+    slug: string;
+    version_label: string | null;
+    title: string;
+    summary: string;
+    highlights_json: string;
+    category: string;
+    display_mode?: string | null;
+    created_by_user_id: number | null;
+    created_by_name: string | null;
+    published_at: number;
+    created_at: number;
+    seen_at: number | null;
+  }): AppUpdateRecord => ({
+    id: Number(row.id),
+    slug: row.slug,
+    version_label: row.version_label ?? null,
+    title: row.title,
+    summary: row.summary,
+    highlights: parseJsonStringArray(row.highlights_json),
+    category: (row.category || 'recurso') as AppUpdateCategory,
+    display_mode: row.display_mode === 'text' ? ('text' as AppUpdateDisplayMode) : 'full',
+    created_by_user_id:
+      row.created_by_user_id !== null && row.created_by_user_id !== undefined
+        ? Number(row.created_by_user_id)
+        : null,
+    created_by_name: row.created_by_name ?? null,
+    published_at: Number(row.published_at),
+    created_at: Number(row.created_at),
+    seen: row.seen_at !== null && row.seen_at !== undefined,
+    seen_at: row.seen_at !== null && row.seen_at !== undefined ? Number(row.seen_at) : null,
+  });
+
+  const buildUpdatesPayloadForUser = (userId: number, includeAdminDetails: boolean): AppUpdatesPayload => {
+    const rows = authDb
+      .prepare(
+        `SELECT a.*, u.display_name as created_by_name, usu.seen_at
+         FROM app_updates a
+         LEFT JOIN users u ON u.id = a.created_by_user_id
+         LEFT JOIN user_seen_updates usu ON usu.update_id = a.id AND usu.user_id = ?
+         ORDER BY a.published_at DESC, a.id DESC`
+      )
+      .all(userId) as Array<Parameters<typeof mapUpdateRow>[0]>;
+
+    const updates = rows.map(mapUpdateRow);
+    const unreadUpdates = updates.filter((u) => !u.seen);
+
+    const surveyRows = authDb
+      .prepare(
+        `SELECT s.*, u.display_name as created_by_name
+         FROM app_surveys s
+         LEFT JOIN users u ON u.id = s.created_by_user_id
+         ${includeAdminDetails ? '' : 'WHERE s.active = 1'}
+         ORDER BY s.active DESC, s.published_at DESC, s.id DESC`
+      )
+      .all() as Array<{
+      id: number;
+      slug: string;
+      title: string;
+      description: string | null;
+      question_type: string;
+      options_json: string;
+      allow_custom_text: number;
+      active: number;
+      created_by_user_id: number | null;
+      created_by_name: string | null;
+      published_at: number;
+      created_at: number;
+      updated_at: number;
+    }>;
+
+    const myResponseRows = authDb
+      .prepare('SELECT * FROM app_survey_responses WHERE user_id = ?')
+      .all(userId) as Array<{
+      survey_id: number;
+      selected_options_json: string;
+      text_answer: string | null;
+      dismissed: number;
+      updated_at: number;
+    }>;
+    const myResponseMap = new Map<number, AppSurveyMyResponse>();
+    for (const r of myResponseRows) {
+      const selectedOptions = parseJsonStringArray(r.selected_options_json);
+      const textAnswer = r.text_answer && r.text_answer.trim().length > 0 ? r.text_answer.trim() : null;
+      const answered = selectedOptions.length > 0 || textAnswer !== null;
+      myResponseMap.set(Number(r.survey_id), {
+        selected_options: selectedOptions,
+        text_answer: textAnswer,
+        dismissed: Boolean(r.dismissed) && !answered,
+        answered,
+        updated_at: Number(r.updated_at),
+      });
+    }
+
+    const adminResponsesBySurvey = new Map<number, AppSurveyAdminResponseItem[]>();
+    if (includeAdminDetails && surveyRows.length > 0) {
+      const allRespRows = authDb
+        .prepare(
+          `SELECT r.id, r.survey_id, r.user_id, r.selected_options_json, r.text_answer, r.dismissed, r.updated_at,
+                  u.display_name, u.username, u.avatar_color
+           FROM app_survey_responses r
+           JOIN users u ON u.id = r.user_id
+           WHERE u.deleted_at IS NULL
+           ORDER BY r.updated_at DESC, r.id DESC`
+        )
+        .all() as Array<{
+        id: number;
+        survey_id: number;
+        user_id: number;
+        selected_options_json: string;
+        text_answer: string | null;
+        dismissed: number;
+        updated_at: number;
+        display_name: string;
+        username: string;
+        avatar_color: string;
+      }>;
+
+      for (const rr of allRespRows) {
+        const selectedOptions = parseJsonStringArray(rr.selected_options_json);
+        const textAnswer = rr.text_answer && rr.text_answer.trim().length > 0 ? rr.text_answer.trim() : null;
+        if (selectedOptions.length === 0 && textAnswer === null) continue;
+        const sid = Number(rr.survey_id);
+        const list = adminResponsesBySurvey.get(sid) ?? [];
+        list.push({
+          id: Number(rr.id),
+          user_id: Number(rr.user_id),
+          display_name: rr.display_name,
+          username: rr.username,
+          avatar_color: rr.avatar_color || '#8B5CF6',
+          selected_options: selectedOptions,
+          text_answer: textAnswer,
+          updated_at: Number(rr.updated_at),
+        });
+        adminResponsesBySurvey.set(sid, list);
+      }
+    }
+
+    const surveys: AppSurveyRecord[] = surveyRows.map((row) => {
+      const id = Number(row.id);
+      const options = parseJsonStringArray(row.options_json);
+      const questionType = (
+        row.question_type === 'text' || row.question_type === 'multi_choice' ? row.question_type : 'single_choice'
+      ) as SurveyQuestionType;
+
+      const base: AppSurveyRecord = {
+        id,
+        slug: row.slug,
+        title: row.title,
+        description: row.description ?? null,
+        question_type: questionType,
+        options,
+        allow_custom_text: Boolean(row.allow_custom_text),
+        active: Boolean(row.active),
+        created_by_user_id:
+          row.created_by_user_id !== null && row.created_by_user_id !== undefined
+            ? Number(row.created_by_user_id)
+            : null,
+        created_by_name: row.created_by_name ?? null,
+        published_at: Number(row.published_at),
+        created_at: Number(row.created_at),
+        updated_at: Number(row.updated_at),
+        myResponse: myResponseMap.get(id) ?? null,
+      };
+
+      if (includeAdminDetails) {
+        const responses = adminResponsesBySurvey.get(id) ?? [];
+        const totalResponses = responses.length;
+        const optionCounts = new Map<string, number>();
+        for (const opt of options) optionCounts.set(opt, 0);
+        for (const resp of responses) {
+          for (const chosen of resp.selected_options) {
+            optionCounts.set(chosen, (optionCounts.get(chosen) ?? 0) + 1);
+          }
+        }
+        const optionStats: AppSurveyOptionStat[] = options.map((opt) => {
+          const count = optionCounts.get(opt) ?? 0;
+          return {
+            option: opt,
+            count,
+            pct: totalResponses > 0 ? Math.round((count / totalResponses) * 100) : 0,
+          };
+        });
+        base.totalResponses = totalResponses;
+        base.optionStats = optionStats;
+        base.responses = responses;
+      }
+
+      return base;
+    });
+
+    const pendingSurveys = surveys.filter(
+      (s) => s.active && (!s.myResponse || (!s.myResponse.answered && !s.myResponse.dismissed))
+    );
+
+    return {
+      updates,
+      unreadUpdates,
+      latestUnread: unreadUpdates[0] ?? null,
+      unreadCount: unreadUpdates.length,
+      surveys,
+      pendingSurveys,
+      pendingSurveysCount: pendingSurveys.length,
+    };
+  };
+
+  router.get('/auth/updates', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+    res.json(buildUpdatesPayloadForUser(resolved.user.id, resolved.user.role === 'admin'));
+  });
+
+  router.post('/auth/updates/mark-seen', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      updateId: z.number().int().positive().optional(),
+      markAll: z.boolean().optional(),
+      dismissPendingSurveys: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Parâmetros inválidos.' } });
+      return;
+    }
+
+    const now = Date.now();
+    const { updateId, dismissPendingSurveys } = parsed.data;
+    if (updateId) {
+      authDb
+        .prepare('INSERT OR IGNORE INTO user_seen_updates (user_id, update_id, seen_at) VALUES (?, ?, ?)')
+        .run(resolved.user.id, updateId, now);
+    } else {
+      const allIds = authDb.prepare('SELECT id FROM app_updates').all() as Array<{ id: number }>;
+      const stmt = authDb.prepare(
+        'INSERT OR IGNORE INTO user_seen_updates (user_id, update_id, seen_at) VALUES (?, ?, ?)'
+      );
+      for (const row of allIds) {
+        stmt.run(resolved.user.id, Number(row.id), now);
+      }
+    }
+
+    if (dismissPendingSurveys) {
+      const activeSurveys = authDb.prepare('SELECT id FROM app_surveys WHERE active = 1').all() as Array<{
+        id: number;
+      }>;
+      const upsertDismiss = authDb.prepare(
+        `INSERT INTO app_survey_responses (survey_id, user_id, selected_options_json, text_answer, dismissed, created_at, updated_at)
+         VALUES (?, ?, '[]', NULL, 1, ?, ?)
+         ON CONFLICT(survey_id, user_id) DO NOTHING`
+      );
+      for (const s of activeSurveys) {
+        upsertDismiss.run(Number(s.id), resolved.user.id, now, now);
+      }
+    }
+
+    res.json(buildUpdatesPayloadForUser(resolved.user.id, resolved.user.role === 'admin'));
+  });
+
+  // Respond to an active survey (any authenticated user)
+  router.post('/auth/surveys/:id/respond', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const surveyId = Number(req.params.id);
+    if (!Number.isInteger(surveyId) || surveyId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Pesquisa inválida.' } });
+      return;
+    }
+
+    const surveyRow = authDb.prepare('SELECT * FROM app_surveys WHERE id = ?').get(surveyId) as
+      | {
+          id: number;
+          question_type: string;
+          options_json: string;
+          allow_custom_text: number;
+          active: number;
+        }
+      | undefined;
+
+    if (!surveyRow) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Pesquisa não encontrada.' } });
+      return;
+    }
+    if (!surveyRow.active) {
+      res.status(400).json({ error: { code: 'CLOSED', message: 'Esta pesquisa já foi encerrada.' } });
+      return;
+    }
+
+    const schema = z.object({
+      selectedOptions: z.array(z.string().trim().min(1).max(200)).max(25).default([]),
+      textAnswer: z.string().trim().max(2000).nullable().optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Dados da resposta inválidos.' } });
+      return;
+    }
+
+    const allowedOptions = parseJsonStringArray(surveyRow.options_json);
+    const allowedSet = new Set(allowedOptions);
+    const dedupedSelected = Array.from(new Set(parsed.data.selectedOptions.filter((opt) => allowedSet.has(opt))));
+    const textAnswer =
+      parsed.data.textAnswer && parsed.data.textAnswer.trim().length > 0 ? parsed.data.textAnswer.trim() : null;
+
+    if (surveyRow.question_type === 'text') {
+      if (!textAnswer || textAnswer.length < 2) {
+        res.status(400).json({ error: { code: 'VALIDATION', message: 'Escreva sua resposta antes de enviar.' } });
+        return;
+      }
+    } else if (surveyRow.question_type === 'single_choice') {
+      if (dedupedSelected.length !== 1 && !(surveyRow.allow_custom_text && textAnswer)) {
+        res.status(400).json({ error: { code: 'VALIDATION', message: 'Selecione uma opção para responder.' } });
+        return;
+      }
+    } else if (dedupedSelected.length === 0 && !(surveyRow.allow_custom_text && textAnswer)) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Selecione ao menos uma opção.' } });
+      return;
+    }
+
+    const finalSelected =
+      surveyRow.question_type === 'text'
+        ? []
+        : surveyRow.question_type === 'single_choice'
+          ? dedupedSelected.slice(0, 1)
+          : dedupedSelected;
+
+    const now = Date.now();
+    authDb
+      .prepare(
+        `INSERT INTO app_survey_responses (survey_id, user_id, selected_options_json, text_answer, dismissed, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(survey_id, user_id) DO UPDATE SET
+           selected_options_json = excluded.selected_options_json,
+           text_answer = excluded.text_answer,
+           dismissed = 0,
+           updated_at = excluded.updated_at`
+      )
+      .run(surveyId, resolved.user.id, JSON.stringify(finalSelected), textAnswer, now, now);
+
+    res.json(buildUpdatesPayloadForUser(resolved.user.id, resolved.user.role === 'admin'));
+  });
+
+  // Dismiss a survey prompt without answering yet (stops auto-popup)
+  router.post('/auth/surveys/:id/dismiss', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const surveyId = Number(req.params.id);
+    if (!Number.isInteger(surveyId) || surveyId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Pesquisa inválida.' } });
+      return;
+    }
+
+    const now = Date.now();
+    authDb
+      .prepare(
+        `INSERT INTO app_survey_responses (survey_id, user_id, selected_options_json, text_answer, dismissed, created_at, updated_at)
+         VALUES (?, ?, '[]', NULL, 1, ?, ?)
+         ON CONFLICT(survey_id, user_id) DO NOTHING`
+      )
+      .run(surveyId, resolved.user.id, now, now);
+
+    res.json(buildUpdatesPayloadForUser(resolved.user.id, resolved.user.role === 'admin'));
+  });
+
+  // Strictly ADMIN-ONLY: publish a new update announcement (full release note or text-only message)
+  router.post('/admin/updates', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const schema = z
+      .object({
+        displayMode: z.enum(['full', 'text']).default('full'),
+        title: z.string().trim().max(140).optional().default(''),
+        summary: z.string().trim().max(2000),
+        highlights: z.array(z.string().trim().min(2).max(260)).max(10).default([]),
+        versionLabel: z.string().trim().max(40).nullable().optional(),
+        category: z.enum(['recurso', 'melhoria', 'correcao', 'aviso']).default('recurso'),
+      })
+      .superRefine((val, ctx) => {
+        if (val.displayMode === 'text') {
+          if (val.summary.trim().length < 2) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: 'Digite o texto do comunicado para publicar.',
+              path: ['summary'],
+            });
+          }
+        } else {
+          if (val.title.trim().length < 3) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: 'Informe o título da atualização.',
+              path: ['title'],
+            });
+          }
+          if (val.summary.trim().length < 5) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: 'Descreva o resumo da atualização.',
+              path: ['summary'],
+            });
+          }
+        }
+      });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const d = parsed.data;
+    const now = Date.now();
+    const slug = `update-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const isTextMode = d.displayMode === 'text';
+
+    const info = authDb
+      .prepare(
+        `INSERT INTO app_updates
+          (slug, version_label, title, summary, highlights_json, category, display_mode, created_by_user_id, published_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        slug,
+        isTextMode ? null : d.versionLabel || 'Nova atualização',
+        d.title.trim(),
+        d.summary.trim(),
+        JSON.stringify(isTextMode ? [] : d.highlights),
+        isTextMode ? 'aviso' : d.category,
+        d.displayMode,
+        resolved.user.id,
+        now,
+        now
+      );
+
+    const createdId = Number(info.lastInsertRowid);
+    const payload = buildUpdatesPayloadForUser(resolved.user.id, true);
+    const created = payload.updates.find((u) => u.id === createdId) ?? null;
+
+    res.status(201).json({ update: created, payload });
+  });
+
+  router.delete('/admin/updates/:id', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+    const info = authDb.prepare('DELETE FROM app_updates WHERE id = ?').run(id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Atualização não encontrada.' } });
+      return;
+    }
+    res.json({ ok: true, payload: buildUpdatesPayloadForUser(resolved.user.id, true) });
+  });
+
+  // Strictly ADMIN-ONLY: create, toggle, and delete user surveys ("Pesquisas")
+  router.post('/admin/surveys', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const schema = z
+      .object({
+        title: z.string().trim().min(3, 'Informe a pergunta ou título da pesquisa.').max(200),
+        description: z.string().trim().max(600).nullable().optional(),
+        questionType: z.enum(['text', 'single_choice', 'multi_choice']).default('single_choice'),
+        options: z.array(z.string().trim().min(1).max(160)).max(15).default([]),
+        allowCustomText: z.boolean().default(false),
+      })
+      .superRefine((val, ctx) => {
+        if (val.questionType !== 'text') {
+          const uniqueOpts = Array.from(new Set(val.options.map((o) => o.trim()).filter(Boolean)));
+          if (uniqueOpts.length < 2) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: 'Adicione pelo menos 2 opções diferentes para seleção.',
+              path: ['options'],
+            });
+          }
+        }
+      });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados da pesquisa inválidos.' },
+      });
+      return;
+    }
+
+    const d = parsed.data;
+    const cleanOptions =
+      d.questionType === 'text' ? [] : Array.from(new Set(d.options.map((o) => o.trim()).filter(Boolean)));
+    const now = Date.now();
+    const slug = `survey-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const info = authDb
+      .prepare(
+        `INSERT INTO app_surveys
+          (slug, title, description, question_type, options_json, allow_custom_text, active, created_by_user_id, published_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+      )
+      .run(
+        slug,
+        d.title.trim(),
+        d.description && d.description.trim().length > 0 ? d.description.trim() : null,
+        d.questionType,
+        JSON.stringify(cleanOptions),
+        d.questionType !== 'text' && d.allowCustomText ? 1 : 0,
+        resolved.user.id,
+        now,
+        now,
+        now
+      );
+
+    const createdId = Number(info.lastInsertRowid);
+    const payload = buildUpdatesPayloadForUser(resolved.user.id, true);
+    const created = payload.surveys.find((s) => s.id === createdId) ?? null;
+
+    res.status(201).json({ survey: created, payload });
+  });
+
+  router.patch('/admin/surveys/:id', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Pesquisa inválida.' } });
+      return;
+    }
+
+    const schema = z.object({
+      active: z.boolean(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Parâmetro inválido.' } });
+      return;
+    }
+
+    const info = authDb
+      .prepare('UPDATE app_surveys SET active = ?, updated_at = ? WHERE id = ?')
+      .run(parsed.data.active ? 1 : 0, Date.now(), id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Pesquisa não encontrada.' } });
+      return;
+    }
+
+    res.json({ payload: buildUpdatesPayloadForUser(resolved.user.id, true) });
+  });
+
+  router.delete('/admin/surveys/:id', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Pesquisa inválida.' } });
+      return;
+    }
+
+    const info = authDb.prepare('DELETE FROM app_surveys WHERE id = ?').run(id);
+    if (info.changes === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Pesquisa não encontrada.' } });
+      return;
+    }
+
+    res.json({ ok: true, payload: buildUpdatesPayloadForUser(resolved.user.id, true) });
   });
 }
