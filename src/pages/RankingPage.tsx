@@ -133,6 +133,7 @@ const ESSAY_ORIGIN_LABELS: Record<string, string> = {
   enem_past: 'ENEM Anterior',
   unirv_past: 'UniRV Anterior',
   ufg_past: 'UFG Anterior',
+  fuvest_past: 'FUVEST Anterior',
   course: 'Cursinho',
 };
 
@@ -189,7 +190,7 @@ function getPeriodBoardEssayMetrics(
   }
 
   const boardSummary = user.period_essays_by_board.find((b) => b.board === boardFilter);
-  const maxForBoard = boardFilter === 'UNIRV' ? 8 : boardFilter === 'UFG' ? 24 : 1000;
+  const maxForBoard = boardFilter === 'UNIRV' ? 8 : boardFilter === 'UFG' ? 24 : boardFilter === 'FUVEST' ? 50 : 1000;
   const gradedInBoard = filteredScores.filter((e) => (e.status === 'graded' || e.status === 'zero') && e.total !== null);
   return {
     totalCount: boardSummary?.total_count ?? 0,
@@ -525,6 +526,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 { value: 'ENEM', label: 'ENEM' },
                 { value: 'UNIRV', label: 'UniRV' },
                 { value: 'UFG', label: 'UFG' },
+                { value: 'FUVEST', label: 'FUVEST' },
               ]}
             />
 
@@ -1180,11 +1182,11 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
 
               {/* Multi-board breakdown if user has essays in this period */}
               {selectedUser.period_essays_by_board.some((b) => b.total_count > 0) && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   {selectedUser.period_essays_by_board
                     .filter((b) => b.total_count > 0)
                     .map((b) => {
-                      const maxS = b.board === 'UNIRV' ? 8 : b.board === 'UFG' ? 24 : 1000;
+                      const maxS = b.board === 'UNIRV' ? 8 : b.board === 'UFG' ? 24 : b.board === 'FUVEST' ? 50 : 1000;
                       return (
                         <div
                           key={b.board}
@@ -1422,7 +1424,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                   {profileModalUser.essays_by_board
                     .filter((b) => b.total_count > 0)
                     .map((b) => {
-                      const maxS = b.board === 'UNIRV' ? 8 : b.board === 'UFG' ? 24 : 1000;
+                      const maxS = b.board === 'UNIRV' ? 8 : b.board === 'UFG' ? 24 : b.board === 'FUVEST' ? 50 : 1000;
                       return (
                         <div
                           key={b.board}

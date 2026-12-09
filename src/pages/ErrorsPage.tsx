@@ -945,6 +945,7 @@ export function ErrorsPage() {
               { value: 'ENEM' as BoardFilter, label: 'ENEM' },
               { value: 'UNIRV' as BoardFilter, label: 'UniRV' },
               { value: 'UFG' as BoardFilter, label: 'UFG' },
+              { value: 'FUVEST' as BoardFilter, label: 'FUVEST' },
             ]}
           />
         </div>
@@ -1035,6 +1036,7 @@ export function ErrorsPage() {
                     { value: 'enem_past', label: 'Provas Antigas ENEM' },
                     { value: 'unirv_past', label: 'Provas Antigas UniRV' },
                     { value: 'ufg_past', label: 'Provas Antigas UFG' },
+                    { value: 'fuvest_past', label: 'Provas Antigas FUVEST' },
                     { value: 'all_exams', label: 'Todos Simulados & Provas' },
                     { value: 'standalone', label: 'Avulsos / Listas' },
                   ]}
@@ -1962,6 +1964,7 @@ export function ErrorsPage() {
                   { value: 'ENEM', label: 'ENEM' },
                   { value: 'UNIRV', label: 'UniRV Medicina' },
                   { value: 'UFG', label: 'UFG' },
+                  { value: 'FUVEST', label: 'FUVEST — USP' },
                 ]}
                 className="w-full text-xs"
               />

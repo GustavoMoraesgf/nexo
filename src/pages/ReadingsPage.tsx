@@ -40,6 +40,7 @@ import {
   formatHMS,
   formatHM,
 } from '../shared/rules';
+import { FUVEST_LITERARY_WORKS } from '../shared/syllabusData';
 import { computeRequiredReadingPace } from '../shared/readingAnalytics';
 import type {
   Axis,
@@ -72,6 +73,14 @@ const MEDIUM_ICON_MAP: Record<ReadingMedium, React.ComponentType<{ className?: s
   computador: Monitor,
   audiobook: Headphones,
 };
+
+function normalizeWorkTitle(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 function generateBookCoverStyle(title: string, customColor?: string | null): React.CSSProperties {
   const palette = ['#EA6A12', '#2563EB', '#10B981', '#7C3AED', '#EC4899', '#D97706', '#0EA5E9', '#DC2626'];
@@ -284,6 +293,8 @@ export function ReadingsPage() {
   const [stopNote, setStopNote] = useState('');
   const [stopHighlight, setStopHighlight] = useState('');
   const [stoppingTimer, setStoppingTimer] = useState(false);
+
+  const [importingFuvestBooks, setImportingFuvestBooks] = useState(false);
 
   const printFrameRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -526,6 +537,57 @@ export function ReadingsPage() {
       bumpData();
     } catch (err) {
       pushToast({ message: (err as Error).message || 'Erro ao atualizar página.', tone: 'error' });
+    }
+  };
+
+  const handleImportFuvestReadings = async () => {
+    if (!overview || importingFuvestBooks) return;
+    setImportingFuvestBooks(true);
+    try {
+      const existingTitles = new Set((overview.books ?? []).map((b) => normalizeWorkTitle(b.title)));
+      const purposeLabel = 'Obra obrigatória FUVEST 2027';
+      let createdCount = 0;
+      for (const work of FUVEST_LITERARY_WORKS) {
+        if (existingTitles.has(normalizeWorkTitle(work.title))) continue;
+        await api.post<Book>('/books', {
+          title: work.title,
+          author: work.author,
+          pub_year: work.year,
+          genre: work.genre,
+          language: 'Português',
+          subject_id: overview.leituraSubjectId || null,
+          total_pages: 160,
+          current_page: 0,
+          progress_unit: 'pages',
+          status: 'want',
+          purpose: purposeLabel,
+          purposes: [purposeLabel],
+          medium: 'fisico',
+          is_required: true,
+          color: work.color,
+          notes: `${work.contextNote} Temas: ${work.themes.join(', ')}. (Ajuste o total de páginas conforme a sua edição.)`,
+        });
+        existingTitles.add(normalizeWorkTitle(work.title));
+        createdCount += 1;
+      }
+
+      if (createdCount === 0) {
+        pushToast({
+          message: 'Todas as 9 obras obrigatórias da FUVEST 2027 já estão na sua estante.',
+          tone: 'info',
+        });
+      } else {
+        pushToast({
+          message: `${createdCount} obra(s) obrigatória(s) da FUVEST 2027 importada(s) para sua estante!`,
+          tone: 'success',
+        });
+        setTab('shelf');
+        bumpData();
+      }
+    } catch (err) {
+      pushToast({ message: (err as Error).message || 'Erro ao importar leituras da FUVEST 2027.', tone: 'error' });
+    } finally {
+      setImportingFuvestBooks(false);
     }
   };
 
@@ -817,6 +879,15 @@ export function ReadingsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={importingFuvestBooks || !overview}
+            onClick={handleImportFuvestReadings}
+            className="px-3.5 py-2 rounded-full liquid-glass border border-[#F59E0B]/35 text-xs font-semibold text-[#D97706] dark:text-[#FBBF24] inline-flex items-center gap-1.5 hover:bg-[#F59E0B]/10 whitespace-nowrap shrink-0 disabled:opacity-50"
+          >
+            <BookMarked className="w-3.5 h-3.5" />
+            <span>{importingFuvestBooks ? 'Importando...' : 'Importar leituras obrigatórias da FUVEST 2027'}</span>
+          </button>
           <button
             type="button"
             onClick={handlePrintReadingReport}

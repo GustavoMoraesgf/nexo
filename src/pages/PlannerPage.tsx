@@ -52,6 +52,7 @@ const BOARD_OPTIONS = [
   { value: 'ENEM', label: 'ENEM (TRI + Redação)' },
   { value: 'UNIRV', label: 'UniRV — Medicina' },
   { value: 'UFG', label: 'UFG — Instituto Verbena' },
+  { value: 'FUVEST', label: 'FUVEST — USP' },
 ];
 
 const BLOCK_KIND_LABELS: Record<PlanBlockKind, string> = {

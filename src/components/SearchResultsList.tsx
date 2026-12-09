@@ -314,7 +314,7 @@ export function buildSearchModel(
         { route: '/leituras', title: 'Leituras e Acervo', icon: <BookOpen className="w-4 h-4 text-[var(--accent)]" /> },
         { route: '/repertorios', title: 'Eixos Temáticos e Repertórios', icon: <Quote className="w-4 h-4 text-[var(--accent)]" /> },
         { route: '/redacoes', title: 'Redações e Corretores', icon: <FileText className="w-4 h-4 text-[var(--accent)]" /> },
-        { route: '/enem', title: 'Provas Anteriores (ENEM, UniRV e UFG)', icon: <ClipboardCheck className="w-4 h-4 text-[var(--accent)]" /> },
+        { route: '/enem', title: 'Provas Anteriores (ENEM, UniRV, UFG e FUVEST)', icon: <ClipboardCheck className="w-4 h-4 text-[var(--accent)]" /> },
         { route: '/backup', title: 'Backups e Restauração', icon: <HardDrive className="w-4 h-4 text-[var(--accent)]" /> },
       ].map((nav) => ({
         flatOption: { flatId: `nav-${nav.route}`, kind: 'navigate', route: nav.route, label: nav.title },
@@ -366,13 +366,21 @@ export function buildSearchModel(
         title: 'Simulados e Provas Anteriores',
         items: results.exams.map((ex) => {
           const route =
-            ex.exam_board === 'UNIRV'
-              ? '/enem?board=unirv'
-              : ex.exam_board === 'UFG'
-                ? '/enem?board=ufg'
-                : ex.enem_year
-                  ? `/enem?year=${ex.enem_year}`
-                  : `/simulados/${ex.id}`;
+            ex.exam_board === 'FUVEST'
+              ? ex.exam_edition
+                ? `/enem?board=fuvest&edition=${encodeURIComponent(ex.exam_edition)}`
+                : '/enem?board=fuvest'
+              : ex.exam_board === 'UNIRV'
+                ? ex.exam_edition
+                  ? `/enem?board=unirv&edition=${encodeURIComponent(ex.exam_edition)}`
+                  : '/enem?board=unirv'
+                : ex.exam_board === 'UFG'
+                  ? ex.exam_edition
+                    ? `/enem?board=ufg&edition=${encodeURIComponent(ex.exam_edition)}`
+                    : '/enem?board=ufg'
+                  : ex.enem_year
+                    ? `/enem?year=${ex.enem_year}`
+                    : `/simulados/${ex.id}`;
           return {
             flatOption: { flatId: `ex-${ex.id}`, kind: 'navigate', route, label: ex.name },
             title: ex.name,

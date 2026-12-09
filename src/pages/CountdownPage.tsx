@@ -23,6 +23,7 @@ interface QuickPreset {
   label: string;
   title: string;
   color: string;
+  date?: string;
 }
 
 const EXAM_PRESETS: readonly QuickPreset[] = [
@@ -30,6 +31,11 @@ const EXAM_PRESETS: readonly QuickPreset[] = [
   { label: 'ENEM — 2º dia', title: 'ENEM — 2º dia', color: '#4DA3FF' },
   { label: 'UNIRV Medicina', title: 'Prova UNIRV Medicina', color: '#FF7A1F' },
   { label: 'UFG Vestibular', title: 'Vestibular UFG', color: '#EC407A' },
+  { label: 'FUVEST 2027 — 1ª Fase', title: 'FUVEST 2027 — 1ª Fase', color: '#F59E0B', date: '2026-11-01' },
+  { label: 'FUVEST 2027 — 2ª Fase D1', title: 'FUVEST 2027 — 2ª Fase Dia 1', color: '#F59E0B', date: '2026-12-06' },
+  { label: 'FUVEST 2027 — 2ª Fase D2', title: 'FUVEST 2027 — 2ª Fase Dia 2', color: '#F59E0B', date: '2026-12-07' },
+  { label: 'FUVEST 2027 — 1ª Chamada', title: 'FUVEST 2027 — 1ª Chamada de Matrícula', color: '#F59E0B', date: '2027-01-26' },
+  { label: 'FUVEST 2028 (data manual)', title: 'FUVEST 2028', color: '#F59E0B' },
   { label: 'Simulado Geral', title: 'Simulado Geral', color: '#A855F7' },
 ];
 
@@ -279,7 +285,7 @@ export function CountdownPage() {
             <span>Contagem Regressiva</span>
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-0.5">
-            Adicione provas do ENEM, UNIRV, UFG e compromissos importantes para acompanhar os prazos.
+            Adicione provas do ENEM, UNIRV, UFG, FUVEST e compromissos importantes para acompanhar os prazos.
           </p>
         </div>
 
@@ -368,7 +374,7 @@ export function CountdownPage() {
                 onClick={() =>
                   openCreateModal({
                     title: preset.title,
-                    date: todayIso,
+                    date: preset.date ?? todayIso,
                     color: preset.color,
                   })
                 }
@@ -427,7 +433,7 @@ export function CountdownPage() {
           <div className="space-y-1">
             <h2 className="text-base font-display font-semibold">Nenhuma contagem regressiva cadastrada</h2>
             <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-              Cadastre datas de provas como ENEM, UNIRV, UFG, simulados ou prazos pessoais para acompanhar tudo aqui e na tela inicial.
+              Cadastre datas de provas como ENEM, UNIRV, UFG, FUVEST, simulados ou prazos pessoais para acompanhar tudo aqui e na tela inicial.
             </p>
           </div>
           <button
@@ -571,6 +577,7 @@ export function CountdownPage() {
                   onClick={() => {
                     setFormTitle(preset.title);
                     setFormColor(preset.color);
+                    if (preset.date) setFormDate(preset.date);
                   }}
                   className="px-2.5 py-1 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-[11px] font-medium transition-colors whitespace-nowrap"
                 >

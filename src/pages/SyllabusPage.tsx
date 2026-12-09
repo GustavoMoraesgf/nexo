@@ -40,6 +40,10 @@ import {
   ENEM_DISCIPLINES,
   ENEM_GENERAL_TIPS,
   ENEM_TOPICS,
+  FUVEST_DISCIPLINES_META,
+  FUVEST_LITERARY_WORKS,
+  FUVEST_SYLLABUS_NOTICE,
+  FUVEST_TOPICS,
   UFG_COGNITIVE_AXES,
   UFG_DISCIPLINES_META,
   UFG_TOPICS,
@@ -66,7 +70,7 @@ const AUTO_STATUS_LABELS: Record<MasteryStatus, string> = {
   esfriando: 'Esfriando',
 };
 
-type ReportMode = 'ENEM' | 'UNIRV' | 'UFG' | 'COMPARE';
+type ReportMode = 'ENEM' | 'UNIRV' | 'UFG' | 'FUVEST' | 'COMPARE';
 type ChecklistFilter = 'all' | 'unseen' | 'seen' | 'revisar' | 'em_andamento' | 'dominado';
 type SortMode = 'incidence' | 'recommended';
 
@@ -161,6 +165,9 @@ export function SyllabusPage() {
   const [showUfgAxes, setShowUfgAxes] = useState(false);
   const [expandedUfgCompCode, setExpandedUfgCompCode] = useState<string | null>(null);
 
+  const [selectedFuvestDiscId, setSelectedFuvestDiscId] = useState<string>(FUVEST_DISCIPLINES_META[0].id);
+  const [selectedFuvestMacroTitle, setSelectedFuvestMacroTitle] = useState<string | null>(null);
+
   // Checklist controls
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ChecklistFilter>('all');
@@ -252,6 +259,11 @@ export function SyllabusPage() {
     [selectedUfgDiscId]
   );
 
+  const activeFuvestDisc = useMemo(
+    () => FUVEST_DISCIPLINES_META.find((d) => d.id === selectedFuvestDiscId) ?? FUVEST_DISCIPLINES_META[0],
+    [selectedFuvestDiscId]
+  );
+
   // Error counts per syllabus_key or fuzzy topic match
   const errorsByTopicKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -266,7 +278,14 @@ export function SyllabusPage() {
 
   // Overall KPIs for active board
   const activeBoardTopics = useMemo(
-    () => (reportMode === 'UNIRV' ? UNIRV_TOPICS : reportMode === 'UFG' ? UFG_TOPICS : ENEM_TOPICS),
+    () =>
+      reportMode === 'UNIRV'
+        ? UNIRV_TOPICS
+        : reportMode === 'UFG'
+          ? UFG_TOPICS
+          : reportMode === 'FUVEST'
+            ? FUVEST_TOPICS
+            : ENEM_TOPICS,
     [reportMode]
   );
 
@@ -408,6 +427,11 @@ export function SyllabusPage() {
     });
   }, [progressMap]);
 
+  const activeFuvestDisciplineTopics = useMemo(
+    () => FUVEST_TOPICS.filter((t) => t.disciplineId === activeFuvestDisc.id),
+    [activeFuvestDisc]
+  );
+
   // Checklist list for current mode & discipline
   const checklistTopics = useMemo(() => {
     const base =
@@ -415,13 +439,16 @@ export function SyllabusPage() {
         ? activeUniRvTopics
         : reportMode === 'UFG'
           ? activeUfgDisciplineTopics
-          : activeEnemDisciplineTopics;
+          : reportMode === 'FUVEST'
+            ? activeFuvestDisciplineTopics
+            : activeEnemDisciplineTopics;
     const q = search.trim().toLowerCase();
 
     const filtered = base.filter((t) => {
       if (reportMode === 'ENEM' && selectedMacroTitle && t.macroTopic !== selectedMacroTitle) return false;
       if (reportMode === 'UNIRV' && selectedUniRvKey && t.key !== selectedUniRvKey) return false;
       if (reportMode === 'UFG' && selectedUfgMacroTitle && t.macroTopic !== selectedUfgMacroTitle) return false;
+      if (reportMode === 'FUVEST' && selectedFuvestMacroTitle && t.macroTopic !== selectedFuvestMacroTitle) return false;
 
       const rec = progressMap[t.key];
       const seen = isTopicSeen(rec);
@@ -443,7 +470,7 @@ export function SyllabusPage() {
     });
 
     return [...filtered].sort((a, b) => {
-      if (sortMode === 'recommended') return a.recommendedOrder - b.recommendedOrder;
+      if (sortMode === 'recommended' || reportMode === 'FUVEST') return a.recommendedOrder - b.recommendedOrder;
       const pa = a.percent ?? -1;
       const pb = b.percent ?? -1;
       if (pb !== pa) return pb - pa;
@@ -453,10 +480,12 @@ export function SyllabusPage() {
     reportMode,
     activeUniRvTopics,
     activeUfgDisciplineTopics,
+    activeFuvestDisciplineTopics,
     activeEnemDisciplineTopics,
     selectedMacroTitle,
     selectedUniRvKey,
     selectedUfgMacroTitle,
+    selectedFuvestMacroTitle,
     progressMap,
     onlyStarred,
     statusFilter,
@@ -518,7 +547,11 @@ export function SyllabusPage() {
     e.preventDefault();
     if (!errorModalTopic) return;
     const areaForError: ExamArea =
-      errorModalTopic.area === 'RED' ? 'UNIRV_POR' : (errorModalTopic.area as ExamArea);
+      errorModalTopic.area === 'RED'
+        ? errorModalTopic.board === 'FUVEST'
+          ? 'FUVEST_D1_POR'
+          : 'UNIRV_POR'
+        : (errorModalTopic.area as ExamArea);
     try {
       await api.post('/errors', {
         origin: errOrigin.trim() || `${errorModalTopic.board} · Lista`,
@@ -546,9 +579,9 @@ export function SyllabusPage() {
       {/* Header & Board Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-display font-bold tracking-tight">Raio-X & Conteúdos (ENEM · UniRV · UFG)</h1>
+          <h1 className="text-2xl font-display font-bold tracking-tight">Raio-X & Conteúdos (ENEM · UniRV · UFG · FUVEST)</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Incidência histórica e matriz oficial por disciplina, gráficos interativos, checklist do que você já viu, nível de domínio, prioridades com estrela e anotações.
+            Incidência histórica, matrizes e programas oficiais por disciplina, checklist do que você já viu, nível de domínio, prioridades com estrela e anotações.
           </p>
         </div>
 
@@ -562,12 +595,14 @@ export function SyllabusPage() {
                 setSelectedMacroTitle(null);
                 setSelectedUniRvKey(null);
                 setSelectedUfgMacroTitle(null);
+                setSelectedFuvestMacroTitle(null);
               }}
               buttonClassName="px-3.5 py-1.5"
               options={[
                 { value: 'ENEM' as ReportMode, label: "ENEM's Anatomy" },
                 { value: 'UNIRV' as ReportMode, label: 'Medicina UniRV' },
                 { value: 'UFG' as ReportMode, label: 'Vestibular UFG' },
+                { value: 'FUVEST' as ReportMode, label: 'FUVEST 2027' },
                 { value: 'COMPARE' as ReportMode, label: 'Comparativo' },
               ]}
             />
@@ -620,7 +655,9 @@ export function SyllabusPage() {
             <div className="text-[11px] text-[var(--text-secondary)]">Essenciais com estrela</div>
             <div className="flex items-baseline gap-2 mt-1 font-mono-tabular">
               <span className="text-2xl font-bold text-[#F59E0B]">{boardStats.starred}</span>
-              <span className="text-xs text-[var(--text-tertiary)]">alta incidência na prova</span>
+              <span className="text-xs text-[var(--text-tertiary)]">
+                {reportMode === 'FUVEST' ? 'prioridade no programa' : 'alta incidência na prova'}
+              </span>
             </div>
           </div>
         </div>
@@ -1433,14 +1470,191 @@ export function SyllabusPage() {
       )}
 
       {/* ============================================================ */}
-      {/* MODE 4: COMPARATIVO ENEM × UNIRV × UFG                       */}
+      {/* MODE 3B: PROGRAMA OFICIAL FUVEST 2027 (QUALITATIVO)          */}
+      {/* ============================================================ */}
+      {reportMode === 'FUVEST' && (
+        <>
+          <div className="rounded-[22px] liquid-glass p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-[#D97706] dark:text-[#FBBF24] font-medium">
+                <Info className="w-4 h-4 shrink-0" />
+                <span>{FUVEST_SYLLABUS_NOTICE}</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => navigate('/leituras?tab=shelf')}
+                className="px-3 py-1.5 rounded-lg bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-xs font-semibold text-[#D97706] dark:text-[#FBBF24] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                9 Leituras Obrigatórias 2027
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border-hairline)]">
+              {FUVEST_DISCIPLINES_META.map((d) => {
+                const active = d.id === activeFuvestDisc.id;
+                const topics = FUVEST_TOPICS.filter((t) => t.disciplineId === d.id);
+                const seenCount = topics.filter((t) => isTopicSeen(progressMap[t.key])).length;
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedFuvestDiscId(d.id);
+                      setSelectedFuvestMacroTitle(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 border ${
+                      active
+                        ? 'bg-[var(--surface-1)] text-[var(--text-primary)] border-[#F59E0B] shadow-sm'
+                        : 'bg-transparent text-[var(--text-secondary)] border-transparent hover:bg-[var(--surface-2)]'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color }} />
+                    <span>{d.short}</span>
+                    <span className="text-[11px] font-mono-tabular text-[var(--text-tertiary)]">
+                      {seenCount}/{topics.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Left: Qualitative Macro Breakdown (sem porcentagens inventadas) */}
+            <div className="lg:col-span-6 rounded-[22px] liquid-glass p-5 flex flex-col justify-between space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs text-[var(--text-tertiary)]">
+                    {activeFuvestDisc.areaGroup} · {activeFuvestDisc.phasePresence} · Visão qualitativa
+                  </div>
+                  <h2 className="text-lg font-display font-bold mt-0.5">{activeFuvestDisc.name}</h2>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {activeFuvestDisc.summary}
+                  </p>
+                </div>
+                {selectedFuvestMacroTitle && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFuvestMacroTitle(null)}
+                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-2)] text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--surface-3)] flex items-center gap-1 shrink-0 whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Ver todos
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[11px] text-[var(--text-tertiary)]">
+                  Eixos do Guia FUVEST 2027 (clique para filtrar o checklist abaixo)
+                </div>
+                {activeFuvestDisc.macros.map((m) => {
+                  const isActive = selectedFuvestMacroTitle === m.title;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSelectedFuvestMacroTitle((prev) => (prev === m.title ? null : m.title))}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl border transition-colors flex items-start justify-between gap-3 ${
+                        isActive
+                          ? 'bg-[#F59E0B]/12 border-[#F59E0B]/50'
+                          : 'bg-[var(--surface-2)]/65 border-transparent hover:bg-[var(--surface-2)]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0 mt-1" style={{ backgroundColor: m.color }} />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[var(--text-primary)]">{m.title}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">{m.note}</div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: FUVEST Competences + Obras / Redação callout */}
+            <div className="lg:col-span-6 rounded-[22px] liquid-glass p-5 flex flex-col justify-between space-y-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs text-[var(--text-tertiary)]">O que a banca espera na 1ª e 2ª Fase</div>
+                    <h3 className="text-base font-display font-bold mt-0.5">
+                      Competências-Chave — {activeFuvestDisc.short}
+                    </h3>
+                  </div>
+                  <Target className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                </div>
+
+                <ul className="space-y-2">
+                  {activeFuvestDisc.competences.map((comp, idx) => (
+                    <li
+                      key={idx}
+                      className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] px-3 py-2.5 text-xs text-[var(--text-secondary)] flex items-start gap-2 leading-relaxed"
+                    >
+                      <span className="font-mono-tabular font-bold text-[#F59E0B] shrink-0">
+                        {String(idx + 1).padStart(2, '0')}.
+                      </span>
+                      <span>{comp}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {activeFuvestDisc.id === 'fuvest_port' ? (
+                <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      9 Leituras Obrigatórias FUVEST 2027 (Autoria Feminina)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/leituras?tab=shelf')}
+                      className="text-[11px] font-semibold text-[#D97706] hover:underline whitespace-nowrap"
+                    >
+                      Importar em Leituras →
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    {FUVEST_LITERARY_WORKS.map((w) => `${w.title} (${w.year})`).join(' · ')}
+                  </div>
+                </div>
+              ) : activeFuvestDisc.id === 'fuvest_red' ? (
+                <div className="rounded-xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Pratique com a grade oficial (4 quesitos, escala 0–50 pts) e prevenção de zero por proposta não marcada.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/redacoes')}
+                    className="text-[11px] font-semibold text-[#D97706] hover:underline whitespace-nowrap"
+                  >
+                    Ir para Redações FUVEST →
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)] p-3 text-[11px] text-[var(--text-secondary)]">
+                  Sem inventar percentuais de incidência: a FUVEST não divulga distribuição estatística fixa no Guia 2027. Use o checklist abaixo para controlar seu domínio por assunto.
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ============================================================ */}
+      {/* MODE 4: COMPARATIVO ENEM × UNIRV × UFG × FUVEST              */}
       {/* ============================================================ */}
       {reportMode === 'COMPARE' && (
         <div className="space-y-4">
           <div className="rounded-[22px] liquid-glass p-5">
-            <h2 className="text-lg font-display font-bold">Estratégia Tripla: ENEM × Medicina UniRV × Vestibular UFG</h2>
+            <h2 className="text-lg font-display font-bold">
+              Estratégia Quádrupla: ENEM × Medicina UniRV × Vestibular UFG × FUVEST 2027
+            </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed max-w-4xl">
-              Compare o peso real e os objetos exigidos em cada disciplina nos três vestibulares. Use este painel para calibrar suas prioridades entre o perfil conteudista da UniRV, a incidência do ENEM e os eixos da Matriz UFG.
+              Compare o peso real, o formato de correção e os objetos exigidos em cada disciplina nas quatro bancas. Use este painel para calibrar suas prioridades entre TRI (ENEM), V/F conteudista (UniRV), Matriz UFG e prova em duas fases (FUVEST).
             </p>
           </div>
 
@@ -1452,10 +1666,10 @@ export function SyllabusPage() {
                     <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: cmp.color }} />
                     <h3 className="text-base font-display font-bold">{cmp.discipline}</h3>
                   </div>
-                  <span className="text-[11px] text-[var(--text-tertiary)]">ENEM · UniRV · UFG</span>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">ENEM · UniRV · UFG · FUVEST</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 pt-1">
                   <div className="rounded-xl bg-[var(--surface-2)]/70 p-3 space-y-1">
                     <div className="text-[11px] font-semibold text-[var(--text-tertiary)]">Foco ENEM</div>
                     <p className="text-xs text-[var(--text-primary)] leading-relaxed">{cmp.enemFocus}</p>
@@ -1467,6 +1681,10 @@ export function SyllabusPage() {
                   <div className="rounded-xl bg-[var(--surface-2)]/70 p-3 space-y-1">
                     <div className="text-[11px] font-semibold text-[var(--text-tertiary)]">Foco UFG (Matriz 2026)</div>
                     <p className="text-xs text-[var(--text-primary)] leading-relaxed">{cmp.ufgFocus}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#F59E0B]/8 border border-[#F59E0B]/25 p-3 space-y-1">
+                    <div className="text-[11px] font-semibold text-[#D97706]">Foco FUVEST (Guia 2027)</div>
+                    <p className="text-xs text-[var(--text-primary)] leading-relaxed">{cmp.fuvestFocus}</p>
                   </div>
                 </div>
 
@@ -1493,7 +1711,9 @@ export function SyllabusPage() {
                   ? activeEnemDisc.name
                   : reportMode === 'UNIRV'
                     ? activeUniRvDisc.name
-                    : activeUfgDisc.name}
+                    : reportMode === 'UFG'
+                      ? activeUfgDisc.name
+                      : activeFuvestDisc.name}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
                 Marque o que já viu, defina seu nível de domínio, adicione anotações e ajuste as estrelas dos tópicos essenciais.
@@ -1514,14 +1734,16 @@ export function SyllabusPage() {
                 Só essenciais
               </button>
 
-              <button
-                type="button"
-                onClick={() => setSortMode((m) => (m === 'incidence' ? 'recommended' : 'incidence'))}
-                className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <ArrowUpDown className="w-3.5 h-3.5" />
-                {sortMode === 'incidence' ? 'Ordem: Maior Incidência' : 'Ordem: Sequência Recomendada'}
-              </button>
+              {reportMode !== 'FUVEST' && (
+                <button
+                  type="button"
+                  onClick={() => setSortMode((m) => (m === 'incidence' ? 'recommended' : 'incidence'))}
+                  className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  {sortMode === 'incidence' ? 'Ordem: Maior Incidência' : 'Ordem: Sequência Recomendada'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1569,6 +1791,7 @@ export function SyllabusPage() {
                   setSelectedMacroTitle(null);
                   setSelectedUniRvKey(null);
                   setSelectedUfgMacroTitle(null);
+                  setSelectedFuvestMacroTitle(null);
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-[var(--surface-2)] text-xs font-medium text-[var(--accent)]"
               >

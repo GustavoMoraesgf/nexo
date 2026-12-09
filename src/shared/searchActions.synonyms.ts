@@ -146,7 +146,7 @@ export const VERB_SYNONYMS: Record<ActionVerbKind, readonly string[]> = {
 export const NOUN_SYNONYMS: Record<string, readonly string[]> = {
   redacao: ['redacao', 'redacoes', 'red', 'texto', 'dissertacao', 'producao textual', 'essay'],
   simulado: ['simulado', 'simulados', 'simul', 'prova', 'provas', 'teste', 'caderno de prova', 'exam', 'resultado de prova'],
-  provaAnterior: ['prova anterior', 'provas anteriores', 'enem', 'unirv', 'ufg', 'edicao anterior', 'vestibular'],
+  provaAnterior: ['prova anterior', 'provas anteriores', 'enem', 'unirv', 'ufg', 'fuvest', 'usp', 'primeira fase', 'segunda fase', '2a fase', '2 fase', 'edicao anterior', 'vestibular'],
   tarefa: ['tarefa', 'tarefas', 'todo', 'afazer', 'afazeres', 'pendencia', 'pendencias', 'lembrete', 'atividade', 'task'],
   evento: ['evento', 'eventos', 'compromisso', 'compromissos', 'agenda', 'calendario', 'reuniao', 'aula'],
   livro: ['livro', 'livros', 'leitura', 'leituras', 'obra', 'book', 'acervo'],
@@ -188,7 +188,7 @@ export const NOUN_SYNONYMS: Record<string, readonly string[]> = {
   inicio: ['inicio', 'dashboard', 'home', 'painel'],
   planoAdaptativo: ['plano', 'plano adaptativo', 'o que estudar hoje', 'nota de corte', 'projecao'],
   cronogramaSemanal: ['cronograma', 'cronograma semanal', 'grade horaria', 'grade semanal', 'horarios da semana', 'tabela semanal', 'semana padrao'],
-  cronometroProva: ['cronometro de prova', 'cronometros de simulados', 'duracao do simulado', 'tempo de prova', 'tempo enem', 'tempo unirv', 'tempo ufg'],
+  cronometroProva: ['cronometro de prova', 'cronometros de simulados', 'duracao do simulado', 'tempo de prova', 'tempo enem', 'tempo unirv', 'tempo ufg', 'tempo fuvest', 'fuvest'],
   ajustes: ['ajustes', 'configuracoes', 'preferencias', 'settings'],
 };
 

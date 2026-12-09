@@ -1507,6 +1507,10 @@ export function DashboardPage() {
                       ? `/enem?board=unirv&edition=${encodeURIComponent(ex.exam_edition)}`
                       : board === 'UFG' && ex.exam_edition
                       ? `/enem?board=ufg&edition=${encodeURIComponent(ex.exam_edition)}`
+                      : board === 'FUVEST'
+                      ? ex.exam_edition
+                        ? `/enem?board=fuvest&edition=${encodeURIComponent(ex.exam_edition)}`
+                        : '/enem?board=fuvest'
                       : `/simulados/${ex.id}`;
                     return (
                       <button

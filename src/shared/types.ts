@@ -1,5 +1,5 @@
 export type EnemArea = 'LC' | 'CH' | 'CN' | 'MT' | 'RED' | 'OUTRA';
-export type ExamBoard = 'ENEM' | 'UNIRV' | 'UFG';
+export type ExamBoard = 'ENEM' | 'UNIRV' | 'UFG' | 'FUVEST';
 export type UfgShift = 'completo' | 'matutino' | 'vespertino';
 export type UfgBookletType = 'Tipo A' | 'Tipo B';
 export type ForeignLanguageChoice = 'Inglês' | 'Espanhol' | 'Francês';
@@ -15,7 +15,28 @@ export type UniRvExamArea =
   | 'UNIRV_GEO'
   | 'UNIRV_HIS';
 export type UfgExamArea = 'UFG_L' | 'UFG_M' | 'UFG_CN' | 'UFG_CH';
-export type ExamArea = EnemExamArea | UniRvExamArea | UfgExamArea;
+export type FuvestPhase = 'fase1' | 'fase2_dia1' | 'fase2_dia2' | 'competencias_especificas';
+export type FuvestFormat = 'v2027' | 'v2028';
+export type FuvestDay2Type = 1 | 2 | 3 | 4 | 5 | 6;
+export type FuvestExamArea =
+  | 'FUVEST_CG'
+  | 'FUVEST_D1_POR'
+  | 'FUVEST_D1_LING'
+  | 'FUVEST_D2_MAT'
+  | 'FUVEST_D2_FIS'
+  | 'FUVEST_D2_QUI'
+  | 'FUVEST_D2_BIO'
+  | 'FUVEST_D2_GEO'
+  | 'FUVEST_D2_HIS'
+  | 'FUVEST_D2_FIL'
+  | 'FUVEST_D2_SOC'
+  | 'FUVEST_D2_ING'
+  | 'FUVEST_D2_ART'
+  | 'FUVEST_D2_EF'
+  | 'FUVEST_D2_AREA_MT'
+  | 'FUVEST_D2_AREA_CN'
+  | 'FUVEST_D2_AREA_CH';
+export type ExamArea = EnemExamArea | UniRvExamArea | UfgExamArea | FuvestExamArea;
 
 export type ThemeMode = 'dark' | 'light' | 'auto';
 export type DockScrollMode = 'static' | 'hide' | 'compact';
@@ -416,7 +437,34 @@ export interface UfgEssayRubric {
   elimination_reason?: 'fuga_tema' | 'letra_ilegivel' | 'nao_prosa' | 'em_branco' | null;
 }
 
-export type EssayRubricData = UniRvEssayRubric | UfgEssayRubric | null;
+export interface FuvestEssayCriteria {
+  tema_coletanea_autoria: number; // 1..4 (ou 1..3 no simulado_2025)
+  tipo_genero: number;
+  coesao_coerencia: number;
+  norma_vocabulario: number;
+}
+
+export type FuvestZeroReason =
+  | 'nao_marcou_proposta'
+  | 'fuga_tema'
+  | 'genero_nao_atendido'
+  | 'copia_coletanea'
+  | 'identificacao';
+
+export interface FuvestEssayRubric {
+  board: 'FUVEST';
+  rubric_version: 'guia_2027' | 'simulado_2025';
+  proposta: 1 | 2;
+  genero: 'dissertativo_argumentativo' | 'carta' | 'narrativo' | 'outro';
+  genero_outro?: string | null;
+  use_two_graders?: boolean;
+  criteria_1: FuvestEssayCriteria;
+  criteria_2?: FuvestEssayCriteria | null;
+  criteria_3?: FuvestEssayCriteria | null;
+  zero_reason?: FuvestZeroReason | null;
+}
+
+export type EssayRubricData = UniRvEssayRubric | UfgEssayRubric | FuvestEssayRubric | null;
 
 export interface Essay {
   id: number;
@@ -448,7 +496,7 @@ export interface Essay {
   comment: string | null;
   tags: string[];
   time_spent_sec: number | null;
-  origin: 'free' | 'exam' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'course';
+  origin: 'free' | 'exam' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'course';
   exam_id: number | null;
   exam_name?: string | null;
   axis_id?: number | null;
@@ -468,7 +516,7 @@ export interface ExamSession {
   color: string;
   icon: string | null;
   position: number;
-  kind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past';
+  kind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past';
   is_system: number;
   archived: number;
   exam_count?: number;
@@ -555,10 +603,27 @@ export interface ExamBlock {
   answers?: GabaritoMap | null;
 }
 
+export interface ExamDiscursiveItem {
+  id?: number;
+  exam_id?: number;
+  area: FuvestExamArea | string;
+  question_number: number;
+  subitem?: 'a' | 'b' | 'c' | string | null;
+  points: number | null;
+  max_points: number;
+  self_assessed: number;
+  my_answer?: string | null;
+  expected_answer?: string | null;
+  discount_reason?: string | null;
+  notes?: string | null;
+  created_at?: number;
+  updated_at?: number;
+}
+
 export interface ExamFile {
   id: number;
   exam_id: number;
-  kind: 'prova' | 'gabarito' | 'caderno';
+  kind: 'prova' | 'gabarito' | 'grade_resposta' | 'resolucao' | 'comentarios_banca' | 'caderno';
   path: string;
   original_name: string;
   mime: string;
@@ -577,12 +642,19 @@ export interface Exam {
   id: number;
   session_id: number;
   session_name?: string;
-  session_kind?: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past';
+  session_kind?: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past';
   exam_board?: ExamBoard;
   exam_edition?: string | null;
   shift_kind?: UfgShift | string | null;
   foreign_language?: ForeignLanguageChoice | string | null;
   unirv_model?: UniRvModel;
+  fuvest_phase?: FuvestPhase | null;
+  fuvest_format?: FuvestFormat | null;
+  fuvest_booklet?: string | null;
+  fuvest_day2_type?: FuvestDay2Type | null;
+  fuvest_career?: string | null;
+  fuvest_is_simulado?: number;
+  discursive_items?: ExamDiscursiveItem[];
   name: string;
   date: string;
   status: 'scheduled' | 'in_progress' | 'done';
@@ -664,6 +736,28 @@ export interface UfgPastEdition {
   total_annulled: number;
   accuracy_percent: number | null;
   essay_total: number | null;
+}
+
+export interface FuvestPastEdition {
+  edition: string;
+  color: string;
+  fase1: Exam | null;
+  fase2_dia1: Exam | null;
+  fase2_dia2: Exam | null;
+  competencias: Exam | null;
+  status: 'not_done' | 'partial' | 'complete';
+  fase1_correct: number;
+  fase1_questions: number;
+  fase1_percent: number | null;
+  d1_questions_score: number | null;
+  d1_essay_score: number | null;
+  d1_total: number | null;
+  d2_raw_points: number | null;
+  d2_max_points: number | null;
+  d2_total: number | null;
+  ce_score: number | null;
+  nota_final_estimada: number | null;
+  eliminations: string[];
 }
 
 export type ErrorTriageStatus = 'pending' | 'triaged' | 'actionable' | 'resolved';
@@ -1881,6 +1975,8 @@ export interface ExamTimerConfig {
   ufgMatutinoMin: number;
   ufgVespertinoMin: number;
   ufgCompletoMin: number;
+  fuvestFase1Min: number;
+  fuvestFase2Min: number;
   customSessionMinutes: Record<string, number>;
 }
 

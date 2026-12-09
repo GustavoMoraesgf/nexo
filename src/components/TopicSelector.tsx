@@ -21,10 +21,44 @@ export function findSyllabusTopic(key: string | null | undefined): SyllabusTopic
 export function matchTopicToEnemArea(topic: SyllabusTopicItem): EnemArea {
   const a = String(topic.area);
   if (a === 'RED') return 'RED';
-  if (a === 'MT' || a === 'UFG_M' || a === 'UNIRV_MAT') return 'MT';
-  if (a === 'CN' || a === 'UFG_CN' || a === 'UNIRV_BIO' || a === 'UNIRV_QUI' || a === 'UNIRV_FIS') return 'CN';
-  if (a === 'CH' || a === 'UFG_CH' || a === 'UNIRV_HIS' || a === 'UNIRV_GEO') return 'CH';
-  if (a === 'LC' || a === 'UFG_L' || a === 'UNIRV_POR' || a === 'UNIRV_LIT' || a === 'UNIRV_ING') return 'LC';
+  if (a === 'MT' || a === 'UFG_M' || a === 'UNIRV_MAT' || a === 'FUVEST_D2_MAT' || a === 'FUVEST_D2_AREA_MT') return 'MT';
+  if (
+    a === 'CN' ||
+    a === 'UFG_CN' ||
+    a === 'UNIRV_BIO' ||
+    a === 'UNIRV_QUI' ||
+    a === 'UNIRV_FIS' ||
+    a === 'FUVEST_D2_FIS' ||
+    a === 'FUVEST_D2_QUI' ||
+    a === 'FUVEST_D2_BIO' ||
+    a === 'FUVEST_D2_AREA_CN'
+  )
+    return 'CN';
+  if (
+    a === 'CH' ||
+    a === 'UFG_CH' ||
+    a === 'UNIRV_HIS' ||
+    a === 'UNIRV_GEO' ||
+    a === 'FUVEST_D2_HIS' ||
+    a === 'FUVEST_D2_GEO' ||
+    a === 'FUVEST_D2_FIL' ||
+    a === 'FUVEST_D2_SOC' ||
+    a === 'FUVEST_D2_AREA_CH'
+  )
+    return 'CH';
+  if (
+    a === 'LC' ||
+    a === 'UFG_L' ||
+    a === 'UNIRV_POR' ||
+    a === 'UNIRV_LIT' ||
+    a === 'UNIRV_ING' ||
+    a === 'FUVEST_D1_POR' ||
+    a === 'FUVEST_D1_LING' ||
+    a === 'FUVEST_D2_ING' ||
+    a === 'FUVEST_D2_ART' ||
+    a === 'FUVEST_D2_EF'
+  )
+    return 'LC';
   return 'OUTRA';
 }
 
@@ -236,8 +270,8 @@ export function TopicSelector({
               />
             </div>
 
-            <div className="flex items-center gap-1 text-[11px]">
-              {(['ALL', 'ENEM', 'UNIRV', 'UFG'] as const).map((b) => (
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              {(['ALL', 'ENEM', 'UNIRV', 'UFG', 'FUVEST'] as const).map((b) => (
                 <button
                   key={b}
                   type="button"

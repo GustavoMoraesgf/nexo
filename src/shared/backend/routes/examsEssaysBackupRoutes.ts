@@ -13,22 +13,48 @@ import type { AppRouterLike, BackendPlatform, DbLike } from '../types.ts';
 import {
   ALL_EXAM_AREA_CODES,
   addDaysISO,
+  buildFuvestExamBlocks,
   buildUfgExamBlocks,
   buildUniRvExamBlocks,
   classifyEssayAxisDeterministic,
   computeEnemYearAccuracy,
   computeEssayScore,
   computeExamAverages,
+  computeFuvestDayScore,
+  computeFuvestEssayScore,
+  computeFuvestFinalScore,
+  computeFuvestPhase1Score,
   computeStudyDay,
   computeUfgEssayScore,
   computeUniRvEssayScore,
+  detectFuvestEliminations,
   getEnemDefaultDayComposition,
   getExamBlockMeta,
   SUBJECT_COLOR_PALETTE,
 } from '../../rules.ts';
 import { computeSm2Next, DEFAULT_EASE_FACTOR, mapQualityToSrsRating } from '../../srs.ts';
 import { buildExamDiagnostics } from '../../examAnalytics.ts';
-import type { Axis, EssayRubricData, ErrorFile, ErrorNote, Exam, ExamArea, ExamBlock, ExamBoard, UfgEssayRubric, UfgShift, UniRvEssayRubric, UniRvModel } from '../../types.ts';
+import type {
+  Axis,
+  ErrorFile,
+  ErrorNote,
+  EssayRubricData,
+  Exam,
+  ExamArea,
+  ExamBlock,
+  ExamBoard,
+  ExamDiscursiveItem,
+  FuvestDay2Type,
+  FuvestEssayRubric,
+  FuvestExamArea,
+  FuvestFormat,
+  FuvestPastEdition,
+  FuvestPhase,
+  UfgEssayRubric,
+  UfgShift,
+  UniRvEssayRubric,
+  UniRvModel,
+} from '../../types.ts';
 
 export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLike, platform: BackendPlatform) {
   const registerUpload = (
@@ -220,7 +246,9 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       tags = [];
     }
     const board = (String(row.exam_board || 'ENEM') as ExamBoard);
-    const maxScore = Number(row.max_score || (board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : 1000));
+    const maxScore = Number(
+      row.max_score || (board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : board === 'FUVEST' ? 50 : 1000)
+    );
     return {
       ...row,
       exam_board: board,
@@ -266,7 +294,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       sql += ' AND e.status = ?';
       params.push(status);
     }
-    if (board && ['ENEM', 'UNIRV', 'UFG'].includes(board)) {
+    if (board && ['ENEM', 'UNIRV', 'UFG', 'FUVEST'].includes(board)) {
       sql += " AND COALESCE(e.exam_board, 'ENEM') = ?";
       params.push(board);
     }
@@ -378,6 +406,33 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       };
     }
 
+    if (board === 'FUVEST') {
+      const rubric = parseRubricSafe(input.rubric_data) as Partial<FuvestEssayRubric> | null;
+      const computed = computeFuvestEssayScore(rubric, input.status);
+      const status =
+        input.status === 'draft' || input.status === 'waiting'
+          ? input.status
+          : computed.isEliminated
+            ? 'zero'
+            : input.status ?? 'graded';
+      const total = status === 'draft' || status === 'waiting' ? null : status === 'zero' ? 0 : computed.total50;
+      const zeroReason = status === 'zero' ? (input.zero_reason || computed.zeroReason || 'Zerada (FUVEST)') : null;
+      return {
+        maxScore: 50,
+        status: status as 'draft' | 'waiting' | 'graded' | 'zero',
+        total,
+        c1: computed.perCriterion.tema_coletanea_autoria.level,
+        c2: computed.perCriterion.tipo_genero.level,
+        c3: computed.perCriterion.coesao_coerencia.level,
+        c4: computed.perCriterion.norma_vocabulario.level,
+        c5: null,
+        zeroReason,
+        rubricJson: rubric
+          ? JSON.stringify({ ...rubric, board: 'FUVEST', rubric_version: computed.rubricVersion })
+          : null,
+      };
+    }
+
     const score = computeEssayScore(input);
     const status = (input.status ?? (score.isComplete && input.grader_id ? 'graded' : 'waiting')) as 'draft' | 'waiting' | 'graded' | 'zero';
     if (status === 'zero') {
@@ -410,7 +465,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
 
   router.post('/essays', (req, res) => {
     const schema = z.object({
-      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG']).default('ENEM'),
+      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).default('ENEM'),
       line_count: z.number().int().min(0).max(60).nullable().optional(),
       essay_title: z.string().max(200).nullable().optional(),
       theme_option: z.string().max(16).nullable().optional(),
@@ -434,7 +489,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       comment: z.string().nullable().optional(),
       tags: z.array(z.string()).default([]),
       time_spent_sec: z.number().int().nullable().optional(),
-      origin: z.enum(['free', 'exam', 'enem_past', 'unirv_past', 'ufg_past', 'course']).default('free'),
+      origin: z.enum(['free', 'exam', 'enem_past', 'unirv_past', 'ufg_past', 'fuvest_past', 'course']).default('free'),
       exam_id: z.number().int().nullable().optional(),
       axis_id: z.number().int().nullable().optional(),
       axis_topic_id: z.number().int().nullable().optional(),
@@ -774,6 +829,11 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     }));
     const files = db.prepare('SELECT * FROM exam_files WHERE exam_id = ? ORDER BY id ASC').all(id);
     const splits = db.prepare('SELECT * FROM exam_splits WHERE exam_id = ? ORDER BY at_sec ASC').all(id);
+    const discursiveItems = db
+      .prepare(
+        "SELECT * FROM exam_discursive_items WHERE exam_id = ? ORDER BY area ASC, question_number ASC, COALESCE(subitem, '') ASC, id ASC"
+      )
+      .all(id) as ExamDiscursiveItem[];
     let essayTotal: number | null = null;
     let hydratedEssay: ReturnType<typeof hydrateEssay> | null = null;
     if (exam.essay_id) {
@@ -796,12 +856,39 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const totalAnnulled = blocks.reduce((a, b) => a + (b.annulled ?? 0), 0);
     const effectiveQuestions = Math.max(0, totalQuestions - totalAnnulled);
     const board = (String(exam.exam_board || 'ENEM') as ExamBoard);
+    const fuvestPhase = exam.fuvest_phase ? (String(exam.fuvest_phase) as FuvestPhase) : null;
+    const fuvestFormat = exam.fuvest_format ? (String(exam.fuvest_format) as FuvestFormat) : null;
+    const fuvestDay2Type =
+      exam.fuvest_day2_type !== null && exam.fuvest_day2_type !== undefined
+        ? (Number(exam.fuvest_day2_type) as FuvestDay2Type)
+        : null;
+
+    let percent = effectiveQuestions > 0 ? Math.round((totalCorrect / effectiveQuestions) * 100) : 0;
+    if (board === 'FUVEST' && fuvestPhase && fuvestPhase !== 'fase1') {
+      const dayScore = computeFuvestDayScore({
+        phase: fuvestPhase,
+        blocks,
+        discursiveItems,
+        essayTotal,
+      });
+      if (dayScore.dayTotal100 !== null) {
+        percent = Math.round(dayScore.dayTotal100);
+      }
+    }
+
     return {
       ...exam,
+      name: String(exam.name || ''),
       exam_board: board,
       exam_edition: exam.exam_edition ? String(exam.exam_edition) : null,
       shift_kind: exam.shift_kind ? String(exam.shift_kind) : null,
       foreign_language: exam.foreign_language ? String(exam.foreign_language) : null,
+      fuvest_phase: fuvestPhase,
+      fuvest_format: fuvestFormat,
+      fuvest_booklet: exam.fuvest_booklet ? String(exam.fuvest_booklet) : null,
+      fuvest_day2_type: fuvestDay2Type,
+      fuvest_career: exam.fuvest_career ? String(exam.fuvest_career) : null,
+      fuvest_is_simulado: Number(exam.fuvest_is_simulado ?? 0),
       essay_max_score:
         exam.essay_max_score !== null && exam.essay_max_score !== undefined
           ? Number(exam.essay_max_score)
@@ -809,9 +896,11 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
             ? 8
             : board === 'UFG' && exam.shift_kind !== 'vespertino'
               ? 24
-              : board === 'ENEM'
-                ? 1000
-                : null,
+              : board === 'FUVEST' && fuvestPhase === 'fase2_dia1'
+                ? 50
+                : board === 'ENEM'
+                  ? 1000
+                  : null,
       delivery_mode: (exam.delivery_mode as string) || 'digital',
       booklet_color: (exam.booklet_color as string | null) ?? null,
       unirv_model: ((exam.unirv_model as UniRvModel) || 'multiple_choice'),
@@ -827,6 +916,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       essay_duration_sec:
         exam.essay_duration_sec !== null && exam.essay_duration_sec !== undefined ? Number(exam.essay_duration_sec) : null,
       blocks: blocks.map((b) => ({ ...b, annulled: b.annulled ?? 0 })),
+      discursive_items: discursiveItems,
       files,
       splits,
       essay_total: essayTotal,
@@ -835,7 +925,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       total_questions: totalQuestions,
       total_annulled: totalAnnulled,
       effective_questions: effectiveQuestions,
-      percent: effectiveQuestions > 0 ? Math.round((totalCorrect / effectiveQuestions) * 100) : 0,
+      percent,
     };
   }
 
@@ -866,7 +956,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       sql += ' AND e.session_id = ?';
       params.push(sessionId);
     }
-    if (kind && ['custom', 'enem_past', 'unirv_past', 'ufg_past'].includes(kind)) {
+    if (kind && ['custom', 'enem_past', 'unirv_past', 'ufg_past', 'fuvest_past'].includes(kind)) {
       sql += ' AND es.kind = ?';
       params.push(kind);
     }
@@ -898,14 +988,30 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       name: z.string().trim().min(2, 'O nome do simulado deve ter pelo menos 2 caracteres').max(160),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe uma data válida para o simulado'),
       color: z.string().default('#FF7A1F'),
-      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG']).default('ENEM'),
+      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).default('ENEM'),
+      exam_edition: z.string().max(40).nullable().optional(),
       unirv_model: z.enum(['multiple_choice', 'true_false']).optional(),
       shift_kind: z.enum(['completo', 'matutino', 'vespertino']).nullable().optional(),
       foreign_language: z.string().max(40).nullable().optional(),
+      fuvest_phase: z.enum(['fase1', 'fase2_dia1', 'fase2_dia2', 'competencias_especificas']).nullable().optional(),
+      fuvest_format: z.enum(['v2027', 'v2028']).nullable().optional(),
+      fuvest_booklet: z.string().max(40).nullable().optional(),
+      fuvest_day2_type: z.coerce.number().int().min(1).max(6).nullable().optional(),
+      fuvest_career: z.string().max(120).nullable().optional(),
+      fuvest_is_simulado: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
+      fuvest_question_count: z.coerce.number().int().min(10).max(120).optional(),
+      day2_disciplines: z
+        .array(
+          z.object({
+            area: areaEnum,
+            questions: z.coerce.number().int().min(1).max(12).optional(),
+          })
+        )
+        .optional(),
       split_mode: z.enum(['day', 'area']).default('day'),
       day_choice: z.enum(['1', '2', 'both']).optional(),
       areas: z.array(areaEnum).optional(),
-      questions_per_area: z.record(z.string(), z.coerce.number().int().min(1).max(180)).optional(),
+      questions_per_area: z.record(z.string(), z.coerce.number().int().min(0).max(180)).optional(),
       delivery_mode: z.enum(['printed', 'digital']).default('digital'),
       booklet_color: z.string().nullable().optional(),
       notes: z.string().nullable().optional(),
@@ -918,7 +1024,10 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
 
     const rawBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const normalizedBody: Record<string, unknown> = { ...rawBody };
-    const requestedBoard = rawBody.exam_board === 'UNIRV' || rawBody.exam_board === 'UFG' ? rawBody.exam_board : 'ENEM';
+    const requestedBoard =
+      rawBody.exam_board === 'UNIRV' || rawBody.exam_board === 'UFG' || rawBody.exam_board === 'FUVEST'
+        ? rawBody.exam_board
+        : 'ENEM';
 
     if (rawBody.questions_per_area && typeof rawBody.questions_per_area === 'object' && requestedBoard === 'ENEM') {
       const splitMode = rawBody.split_mode === 'area' ? 'area' : 'day';
@@ -980,6 +1089,10 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     let blocksToInsert: Array<{ area: ExamArea; questions: number; start_question: number }> = [];
     let essayMaxScore: number | null = 1000;
     let effectiveShiftKind: string | null = d.shift_kind ?? null;
+    let fuvestPhase: FuvestPhase | null = d.exam_board === 'FUVEST' ? (d.fuvest_phase ?? 'fase1') : null;
+    let fuvestFormat: FuvestFormat | null = null;
+    let fuvestDay2Type: FuvestDay2Type | null = null;
+    const fuvestIsSimulado = d.exam_board === 'FUVEST' ? (d.fuvest_is_simulado ? 1 : 0) : 0;
 
     const uniRvModel: UniRvModel = d.exam_board === 'UNIRV' ? (d.unirv_model ?? 'multiple_choice') : 'multiple_choice';
 
@@ -991,14 +1104,14 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           const meta = getExamBlockMeta(area);
           return {
             area,
-            questions: d.questions_per_area?.[area] ?? meta.defaultQuestions,
+            questions: Math.max(1, d.questions_per_area?.[area] ?? meta.defaultQuestions),
             start_question: meta.canonicalStart,
           };
         });
       } else {
         blocksToInsert = buildUniRvExamBlocks(uniRvModel).map((b) => ({
           ...b,
-          questions: uniRvModel === 'true_false' ? b.questions : (d.questions_per_area?.[b.area] ?? b.questions),
+          questions: uniRvModel === 'true_false' ? b.questions : Math.max(1, d.questions_per_area?.[b.area] ?? b.questions),
         }));
       }
     } else if (d.exam_board === 'UFG') {
@@ -1010,16 +1123,49 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           const meta = getExamBlockMeta(area);
           return {
             area,
-            questions: d.questions_per_area?.[area] ?? meta.defaultQuestions,
+            questions: Math.max(1, d.questions_per_area?.[area] ?? meta.defaultQuestions),
             start_question: meta.canonicalStart,
           };
         });
       } else {
         blocksToInsert = buildUfgExamBlocks(shift).map((b) => ({
           ...b,
-          questions: d.questions_per_area?.[b.area] ?? b.questions,
+          questions: Math.max(1, d.questions_per_area?.[b.area] ?? b.questions),
         }));
       }
+    } else if (d.exam_board === 'FUVEST') {
+      fuvestPhase = d.fuvest_phase ?? 'fase1';
+      const editionYearMatch = (d.exam_edition || d.name).match(/\b(20\d{2})\b/);
+      const editionYear = editionYearMatch ? Number(editionYearMatch[1]) : null;
+      fuvestFormat = d.fuvest_format ?? (editionYear && editionYear >= 2028 ? 'v2028' : 'v2027');
+      fuvestDay2Type = fuvestPhase === 'fase2_dia2' && fuvestFormat === 'v2028'
+        ? ((d.fuvest_day2_type ?? 1) as FuvestDay2Type)
+        : null;
+      essayMaxScore = fuvestPhase === 'fase2_dia1' ? 50 : null;
+
+      const day2DiscsFromAreas =
+        d.day2_disciplines && d.day2_disciplines.length > 0
+          ? d.day2_disciplines.map((item) => ({
+              area: item.area as FuvestExamArea,
+              questions: item.questions ?? d.questions_per_area?.[item.area],
+            }))
+          : d.areas && d.areas.length > 0
+            ? d.areas
+                .filter((a) => a.startsWith('FUVEST_D2_') && !a.startsWith('FUVEST_D2_AREA_'))
+                .map((a) => ({
+                  area: a as FuvestExamArea,
+                  questions: d.questions_per_area?.[a],
+                }))
+            : undefined;
+
+      blocksToInsert = buildFuvestExamBlocks({
+        phase: fuvestPhase,
+        format: fuvestFormat,
+        editionYear,
+        questionCount: d.fuvest_question_count ?? d.questions_per_area?.['FUVEST_CG'] ?? null,
+        day2Disciplines: day2DiscsFromAreas,
+        day2Type: fuvestDay2Type,
+      });
     } else {
       let selectedAreas: ExamArea[] = d.areas && d.areas.length > 0 ? d.areas : [];
       if (d.split_mode === 'day') {
@@ -1031,7 +1177,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       }
       let cursor = d.split_mode === 'day' && d.day_choice === '2' ? 91 : 1;
       blocksToInsert = selectedAreas.map((area) => {
-        const q = d.questions_per_area?.[area] ?? 45;
+        const q = Math.max(1, d.questions_per_area?.[area] ?? 45);
         const start = cursor;
         cursor += q;
         return { area, questions: q, start_question: start };
@@ -1043,9 +1189,10 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       const info = db
         .prepare(
           `INSERT INTO exams (
-            session_id, name, date, status, color, split_mode, exam_board, unirv_model, shift_kind, foreign_language, essay_max_score,
-            delivery_mode, booklet_color, notes, predicted_score, predicted_percent, perceived_fatigue, calibration_note, duration_sec, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+            session_id, name, date, status, color, split_mode, exam_board, unirv_model, exam_edition, shift_kind, foreign_language, essay_max_score,
+            delivery_mode, booklet_color, fuvest_phase, fuvest_format, fuvest_booklet, fuvest_day2_type, fuvest_career, fuvest_is_simulado,
+            notes, predicted_score, predicted_percent, perceived_fatigue, calibration_note, duration_sec, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
         )
         .run(
           d.session_id,
@@ -1056,11 +1203,18 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           d.split_mode,
           d.exam_board,
           uniRvModel,
+          d.exam_edition ?? null,
           effectiveShiftKind,
           d.foreign_language ?? (d.exam_board === 'UNIRV' || d.exam_board === 'UFG' ? 'Inglês' : null),
           essayMaxScore,
           d.delivery_mode,
           d.booklet_color ?? (d.exam_board === 'UFG' ? 'Tipo A' : null),
+          fuvestPhase,
+          fuvestFormat,
+          d.fuvest_booklet?.trim() || null,
+          fuvestDay2Type,
+          d.fuvest_career?.trim() || null,
+          fuvestIsSimulado,
           d.notes ?? null,
           d.predicted_score ?? null,
           d.predicted_percent ?? null,
@@ -1113,6 +1267,13 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       foreign_language,
       shift_kind,
       unirv_model,
+      exam_edition,
+      fuvest_phase,
+      fuvest_format,
+      fuvest_booklet,
+      fuvest_day2_type,
+      fuvest_career,
+      fuvest_is_simulado,
       notes,
       predicted_score,
       predicted_percent,
@@ -1136,6 +1297,13 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           foreign_language = CASE WHEN ? = 1 THEN ? ELSE foreign_language END,
           shift_kind = COALESCE(?, shift_kind),
           unirv_model = COALESCE(?, unirv_model),
+          exam_edition = CASE WHEN ? = 1 THEN ? ELSE exam_edition END,
+          fuvest_phase = CASE WHEN ? = 1 THEN ? ELSE fuvest_phase END,
+          fuvest_format = CASE WHEN ? = 1 THEN ? ELSE fuvest_format END,
+          fuvest_booklet = CASE WHEN ? = 1 THEN ? ELSE fuvest_booklet END,
+          fuvest_day2_type = CASE WHEN ? = 1 THEN ? ELSE fuvest_day2_type END,
+          fuvest_career = CASE WHEN ? = 1 THEN ? ELSE fuvest_career END,
+          fuvest_is_simulado = CASE WHEN ? = 1 THEN ? ELSE fuvest_is_simulado END,
           notes = COALESCE(?, notes),
           predicted_score = CASE WHEN ? = 1 THEN ? ELSE predicted_score END,
           predicted_percent = CASE WHEN ? = 1 THEN ? ELSE predicted_percent END,
@@ -1156,6 +1324,20 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
         foreign_language ?? null,
         shift_kind ?? null,
         nextModel,
+        exam_edition !== undefined ? 1 : 0,
+        exam_edition ?? null,
+        fuvest_phase !== undefined ? 1 : 0,
+        fuvest_phase ?? null,
+        fuvest_format !== undefined ? 1 : 0,
+        fuvest_format ?? null,
+        fuvest_booklet !== undefined ? 1 : 0,
+        fuvest_booklet ?? null,
+        fuvest_day2_type !== undefined ? 1 : 0,
+        fuvest_day2_type === null || fuvest_day2_type === '' ? null : Number(fuvest_day2_type),
+        fuvest_career !== undefined ? 1 : 0,
+        fuvest_career ?? null,
+        fuvest_is_simulado !== undefined ? 1 : 0,
+        fuvest_is_simulado ? 1 : 0,
         notes ?? null,
         predicted_score !== undefined ? 1 : 0,
         predicted_score === null || predicted_score === '' ? null : Number(predicted_score),
@@ -1196,12 +1378,16 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
 
   router.put('/exams/:id/blocks', (req, res) => {
     const examId = Number(req.params.id);
+    const examMeta = db.prepare('SELECT exam_board, fuvest_phase FROM exams WHERE id = ? AND deleted_at IS NULL').get(examId) as
+      | { exam_board?: string; fuvest_phase?: string | null }
+      | undefined;
+    const isFuvestCe = examMeta?.exam_board === 'FUVEST' && examMeta?.fuvest_phase === 'competencias_especificas';
     const areaEnum = z.enum(ALL_EXAM_AREA_CODES as [ExamArea, ...ExamArea[]]);
     const schema = z.array(
       z.object({
         id: z.number().int().optional(),
         area: areaEnum,
-        questions: z.number().int().min(1).max(180),
+        questions: z.number().int().min(isFuvestCe ? 0 : 1).max(180),
         correct: z.number().int().min(0),
         blank: z.number().int().min(0).default(0),
         annulled: z.number().int().min(0).default(0),
@@ -1217,6 +1403,13 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     }
 
     for (const b of parsed.data) {
+      if (isFuvestCe && b.questions === 0) {
+        if (b.tri_score !== null && b.tri_score !== undefined && (b.tri_score < 0 || b.tri_score > 100)) {
+          res.status(400).json({ error: { code: 'INVALID_COUNTS', message: 'Nota de Competências Específicas deve ficar entre 0 e 100.' } });
+          return;
+        }
+        continue;
+      }
       const validQ = Math.max(0, b.questions - b.annulled);
       if (b.annulled > b.questions || b.correct > validQ || b.blank > validQ - b.correct) {
         res.status(400).json({ error: { code: 'INVALID_COUNTS', message: `Valores inválidos na área ${getExamBlockMeta(b.area).short}` } });
@@ -1277,9 +1470,126 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     res.json(hydrateExam(db.prepare('SELECT * FROM exams WHERE id = ?').get(examId) as Record<string, unknown>));
   });
 
+  router.put('/exams/:id/discursive-items', (req, res) => {
+    const examId = Number(req.params.id);
+    const examRow = db
+      .prepare('SELECT id, exam_board, fuvest_phase FROM exams WHERE id = ? AND deleted_at IS NULL')
+      .get(examId) as { id: number; exam_board?: string; fuvest_phase?: string | null } | undefined;
+    if (!examRow) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Prova não encontrada.' } });
+      return;
+    }
+
+    const areaEnum = z.enum(ALL_EXAM_AREA_CODES as [ExamArea, ...ExamArea[]]);
+    const itemSchema = z.object({
+      area: areaEnum,
+      question_number: z.coerce.number().int().min(1).max(30),
+      subitem: z.string().trim().max(8).nullable().optional(),
+      points: z.coerce.number().min(0).max(5).nullable().optional(),
+      max_points: z.coerce.number().min(0.5).max(5).default(5),
+      self_assessed: z.union([z.boolean(), z.number().int().min(0).max(1)]).default(1),
+      my_answer: z.string().max(4000).nullable().optional(),
+      expected_answer: z.string().max(4000).nullable().optional(),
+      discount_reason: z.string().max(120).nullable().optional(),
+      notes: z.string().max(2000).nullable().optional(),
+    });
+    const schema = z.object({
+      items: z.array(itemSchema).max(120),
+      status: z.enum(['scheduled', 'in_progress', 'done']).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: {
+          code: 'VALIDATION',
+          message: parsed.error.issues[0]?.message || 'Itens discursivos inválidos (nota deve ficar entre 0 e 5).',
+        },
+      });
+      return;
+    }
+
+    for (const item of parsed.data.items) {
+      if (item.points !== null && item.points !== undefined && item.points > item.max_points + 1e-6) {
+        res.status(400).json({
+          error: {
+            code: 'INVALID_POINTS',
+            message: `Nota da Q.${item.question_number}${item.subitem ? `(${item.subitem})` : ''} não pode ultrapassar ${item.max_points} pts.`,
+          },
+        });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const tx = db.transaction(() => {
+      db.prepare('DELETE FROM exam_discursive_items WHERE exam_id = ?').run(examId);
+      const ins = db.prepare(
+        `INSERT INTO exam_discursive_items (
+          exam_id, area, question_number, subitem, points, max_points, self_assessed,
+          my_answer, expected_answer, discount_reason, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      const perAreaQuestionSum = new Map<string, Map<number, number>>();
+      for (const item of parsed.data.items) {
+        const sub = item.subitem?.trim() || null;
+        const pts =
+          item.points !== null && item.points !== undefined
+            ? Math.round(Math.max(0, Math.min(item.max_points, item.points)) * 100) / 100
+            : null;
+        const selfFlag = typeof item.self_assessed === 'boolean' ? (item.self_assessed ? 1 : 0) : Number(item.self_assessed ?? 1);
+        ins.run(
+          examId,
+          item.area,
+          item.question_number,
+          sub,
+          pts,
+          item.max_points,
+          selfFlag,
+          item.my_answer?.trim() || null,
+          item.expected_answer?.trim() || null,
+          item.discount_reason?.trim() || null,
+          item.notes?.trim() || null,
+          now,
+          now
+        );
+
+        if (pts !== null) {
+          const qMap = perAreaQuestionSum.get(item.area) ?? new Map<number, number>();
+          qMap.set(item.question_number, Math.min(5, (qMap.get(item.question_number) ?? 0) + pts));
+          perAreaQuestionSum.set(item.area, qMap);
+        }
+      }
+
+      // Sync total points per block area into exam_blocks.tri_score
+      const existingBlocks = db.prepare('SELECT id, area FROM exam_blocks WHERE exam_id = ?').all(examId) as Array<{
+        id: number;
+        area: string;
+      }>;
+      const updBlk = db.prepare('UPDATE exam_blocks SET tri_score = ? WHERE id = ?');
+      for (const blk of existingBlocks) {
+        const qMap = perAreaQuestionSum.get(blk.area);
+        if (qMap && qMap.size > 0) {
+          const areaSum = Number(Array.from(qMap.values()).reduce((a, b) => a + b, 0).toFixed(2));
+          updBlk.run(areaSum, blk.id);
+        }
+      }
+
+      const nextStatus = parsed.data.status ?? (parsed.data.items.some((i) => i.points !== null && i.points !== undefined) ? 'done' : 'in_progress');
+      db.prepare('UPDATE exams SET status = ?, updated_at = ? WHERE id = ?').run(nextStatus, now, examId);
+      if (nextStatus === 'done') {
+        db.prepare("UPDATE tasks SET done = 1, done_at = ?, updated_at = ? WHERE linked_type = 'exam' AND linked_id = ?").run(now, now, examId);
+      }
+      logActivity(db, 'exam', examId, 'update', `Notas discursivas da prova #${examId} atualizadas`);
+    });
+    tx();
+    res.json(hydrateExam(db.prepare('SELECT * FROM exams WHERE id = ?').get(examId) as Record<string, unknown>));
+  });
+
   registerUpload('/exams/:id/files', 'files', 'array', 10, async (req, res) => {
     const examId = Number(req.params.id);
-    const kind = ['prova', 'gabarito', 'caderno'].includes(String(req.body?.kind)) ? String(req.body.kind) : 'prova';
+    const allowedKinds = ['prova', 'gabarito', 'grade_resposta', 'resolucao', 'comentarios_banca', 'caderno'];
+    const kind = allowedKinds.includes(String(req.body?.kind)) ? String(req.body.kind) : 'prova';
     const files = req.files || [];
 
     const validated: Array<{ file: (typeof files)[number]; mime: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' }> = [];
@@ -1614,15 +1924,15 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     res.json({ ok: true });
   });
 
-  // ---------------- UNIRV & UFG PROVAS ANTERIORES ----------------
+  // ---------------- UNIRV, UFG & FUVEST PROVAS ANTERIORES ----------------
   router.get('/vestibular/past', (req, res) => {
     const board = String(req.query.board || 'UNIRV').toUpperCase();
-    if (board !== 'UNIRV' && board !== 'UFG') {
+    if (board !== 'UNIRV' && board !== 'UFG' && board !== 'FUVEST') {
       res.status(400).json({ error: { code: 'VALIDATION', message: 'Banca inválida' } });
       return;
     }
 
-    const kind = board === 'UNIRV' ? 'unirv_past' : 'ufg_past';
+    const kind = board === 'UNIRV' ? 'unirv_past' : board === 'UFG' ? 'ufg_past' : 'fuvest_past';
     const rows = db
       .prepare(
         `SELECT e.*, es.name as session_name, es.kind as session_kind
@@ -1661,6 +1971,135 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
             total_annulled: ex.total_annulled ?? 0,
             accuracy_percent: accuracyPercent,
             essay_total: ex.essay_total ?? null,
+          };
+        });
+      res.json(list);
+      return;
+    }
+
+    if (board === 'FUVEST') {
+      const pastOnly = hydrated.filter((ex) => Number(ex.fuvest_is_simulado ?? 0) === 0);
+      const byEdition = new Map<
+        string,
+        {
+          color: string;
+          fase1: ReturnType<typeof hydrateExam> | null;
+          fase2_dia1: ReturnType<typeof hydrateExam> | null;
+          fase2_dia2: ReturnType<typeof hydrateExam> | null;
+          competencias: ReturnType<typeof hydrateExam> | null;
+        }
+      >();
+      for (const ex of pastOnly) {
+        const edition = String(ex.exam_edition || ex.name.match(/\b(20\d{2})\b/)?.[1] || ex.name);
+        const entry = byEdition.get(edition) ?? {
+          color: String(ex.color || '#F59E0B'),
+          fase1: null,
+          fase2_dia1: null,
+          fase2_dia2: null,
+          competencias: null,
+        };
+        const ph = (ex.fuvest_phase || 'fase1') as FuvestPhase;
+        if (ph === 'fase1') entry.fase1 = ex;
+        else if (ph === 'fase2_dia1') entry.fase2_dia1 = ex;
+        else if (ph === 'fase2_dia2') entry.fase2_dia2 = ex;
+        else if (ph === 'competencias_especificas') entry.competencias = ex;
+        byEdition.set(edition, entry);
+      }
+
+      const list: FuvestPastEdition[] = Array.from(byEdition.entries())
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([edition, g]) => {
+          const f1Active =
+            g.fase1?.status === 'done' ||
+            Boolean((g.fase1?.blocks ?? []).some((b) => (b.correct ?? 0) > 0 || (b.annulled ?? 0) > 0));
+          const f1Calc = g.fase1 && f1Active ? computeFuvestPhase1Score(g.fase1.blocks ?? []) : null;
+
+          const d1Active =
+            g.fase2_dia1?.status === 'done' ||
+            Boolean((g.fase2_dia1?.discursive_items ?? []).some((it) => it.points !== null)) ||
+            Boolean((g.fase2_dia1?.blocks ?? []).some((b) => b.tri_score !== null)) ||
+            g.fase2_dia1?.essay_total !== null;
+          const d1Calc =
+            g.fase2_dia1 && d1Active
+              ? computeFuvestDayScore({
+                  phase: 'fase2_dia1',
+                  blocks: g.fase2_dia1.blocks,
+                  discursiveItems: g.fase2_dia1.discursive_items,
+                  essayTotal: g.fase2_dia1.essay_total,
+                })
+              : null;
+
+          const d2Active =
+            g.fase2_dia2?.status === 'done' ||
+            Boolean((g.fase2_dia2?.discursive_items ?? []).some((it) => it.points !== null)) ||
+            Boolean((g.fase2_dia2?.blocks ?? []).some((b) => b.tri_score !== null));
+          const d2Calc =
+            g.fase2_dia2 && d2Active
+              ? computeFuvestDayScore({
+                  phase: 'fase2_dia2',
+                  blocks: g.fase2_dia2.blocks,
+                  discursiveItems: g.fase2_dia2.discursive_items,
+                })
+              : null;
+
+          const ceActive =
+            g.competencias?.status === 'done' ||
+            Boolean((g.competencias?.blocks ?? []).some((b) => b.tri_score !== null));
+          const ceCalc =
+            g.competencias && ceActive
+              ? computeFuvestDayScore({
+                  phase: 'competencias_especificas',
+                  blocks: g.competencias.blocks,
+                })
+              : null;
+
+          const nf = computeFuvestFinalScore({
+            f1: f1Calc?.normalized100 ?? null,
+            d1: d1Calc?.dayTotal100 ?? null,
+            d2: d2Calc?.dayTotal100 ?? null,
+            ce: ceCalc?.dayTotal100 ?? null,
+          });
+
+          const eliminations = detectFuvestEliminations({
+            f1Correct: f1Calc?.correct ?? null,
+            f1TotalQuestions: f1Calc?.validQuestions ?? null,
+            essayTotal: g.fase2_dia1?.essay_total ?? null,
+            essayZero: (g.fase2_dia1?.essay as { status?: string } | null)?.status === 'zero',
+            d1QuestionsRaw: d1Calc?.rawPoints ?? null,
+            d2QuestionsRaw: d2Calc?.rawPoints ?? null,
+            ceScore: ceCalc?.dayTotal100 ?? null,
+          });
+
+          const f1Done = g.fase1?.status === 'done';
+          const d1Done = g.fase2_dia1?.status === 'done';
+          const d2Done = g.fase2_dia2?.status === 'done';
+          const status =
+            f1Done && d1Done && d2Done
+              ? 'complete'
+              : f1Active || d1Active || d2Active || ceActive
+                ? 'partial'
+                : 'not_done';
+
+          return {
+            edition,
+            color: g.color,
+            fase1: g.fase1 as Exam | null,
+            fase2_dia1: g.fase2_dia1 as Exam | null,
+            fase2_dia2: g.fase2_dia2 as Exam | null,
+            competencias: g.competencias as Exam | null,
+            status,
+            fase1_correct: f1Calc?.correct ?? 0,
+            fase1_questions: f1Calc?.validQuestions ?? g.fase1?.effective_questions ?? g.fase1?.total_questions ?? 80,
+            fase1_percent: f1Calc?.percent ?? null,
+            d1_questions_score: d1Calc?.questionsNormalized50 ?? null,
+            d1_essay_score: d1Calc?.essayScore50 ?? g.fase2_dia1?.essay_total ?? null,
+            d1_total: d1Calc?.dayTotal100 ?? null,
+            d2_raw_points: d2Calc?.rawPoints ?? null,
+            d2_max_points: d2Calc?.maxRawPoints ?? null,
+            d2_total: d2Calc?.dayTotal100 ?? null,
+            ce_score: ceCalc?.dayTotal100 ?? null,
+            nota_final_estimada: nf.scale1000,
+            eliminations,
           };
         });
       res.json(list);
@@ -1711,14 +2150,24 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
   });
 
   router.post('/vestibular/past', (req, res) => {
+    const areaEnum = z.enum(ALL_EXAM_AREA_CODES as [ExamArea, ...ExamArea[]]);
     const schema = z.object({
-      board: z.enum(['UNIRV', 'UFG']),
+      board: z.enum(['UNIRV', 'UFG', 'FUVEST']),
       edition: z.string().trim().min(2, 'Informe a edição ou ano').max(32),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       color: z.string().optional(),
       foreign_language: z.string().optional(),
       booklet_color: z.string().optional(),
       unirv_model: z.enum(['multiple_choice', 'true_false']).optional(),
+      fuvest_phase: z.enum(['fase1', 'fase2_dia1', 'fase2_dia2', 'competencias_especificas']).optional(),
+      fuvest_format: z.enum(['v2027', 'v2028']).optional(),
+      fuvest_booklet: z.string().max(40).optional(),
+      fuvest_day2_type: z.coerce.number().int().min(1).max(6).optional(),
+      fuvest_career: z.string().max(120).optional(),
+      question_count: z.coerce.number().int().min(10).max(120).optional(),
+      day2_disciplines: z
+        .array(z.object({ area: areaEnum, questions: z.coerce.number().int().min(1).max(12).optional() }))
+        .optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -1726,7 +2175,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       return;
     }
     const d = parsed.data;
-    const kind = d.board === 'UNIRV' ? 'unirv_past' : 'ufg_past';
+    const kind = d.board === 'UNIRV' ? 'unirv_past' : d.board === 'UFG' ? 'ufg_past' : 'fuvest_past';
     let sys = db.prepare('SELECT id FROM exam_sessions WHERE kind = ? AND is_system = 1 LIMIT 1').get(kind) as { id: number } | undefined;
     const now = Date.now();
     if (!sys) {
@@ -1735,15 +2184,126 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
           'INSERT INTO exam_sessions (name, color, icon, position, kind, is_system, archived, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)'
         )
         .run(
-          d.board === 'UNIRV' ? 'UniRV — Provas Anteriores' : 'UFG — Provas Anteriores',
-          d.board === 'UNIRV' ? '#10B981' : '#0EA5E9',
+          d.board === 'UNIRV'
+            ? 'UniRV — Provas Anteriores'
+            : d.board === 'UFG'
+              ? 'UFG — Provas Anteriores'
+              : 'FUVEST — Provas Anteriores',
+          d.board === 'UNIRV' ? '#10B981' : d.board === 'UFG' ? '#0EA5E9' : '#F59E0B',
           'graduation-cap',
-          d.board === 'UNIRV' ? 1 : 2,
+          d.board === 'UNIRV' ? 1 : d.board === 'UFG' ? 2 : 3,
           kind,
           now,
           now
         );
       sys = { id: Number(resSess.lastInsertRowid) };
+    }
+
+    if (d.board === 'FUVEST') {
+      const requestedPhases: FuvestPhase[] = d.fuvest_phase
+        ? [d.fuvest_phase]
+        : ['fase1', 'fase2_dia1', 'fase2_dia2'];
+      const existingRows = db
+        .prepare(
+          'SELECT id, fuvest_phase FROM exams WHERE session_id = ? AND exam_edition = ? AND COALESCE(fuvest_is_simulado, 0) = 0 AND deleted_at IS NULL'
+        )
+        .all(sys.id, d.edition) as Array<{ id: number; fuvest_phase: string | null }>;
+      const existingPhases = new Set(existingRows.map((r) => r.fuvest_phase || 'fase1'));
+      const phasesToCreate = requestedPhases.filter((ph) => !existingPhases.has(ph));
+      if (phasesToCreate.length === 0) {
+        res.status(200).json({ ok: true, edition: d.edition, alreadyExists: true });
+        return;
+      }
+
+      const editionYearMatch = d.edition.match(/\b(20\d{2})\b/);
+      const editionYear = editionYearMatch ? Number(editionYearMatch[1]) : null;
+      const defaultAppYear = editionYear ? editionYear - 1 : new Date().getFullYear();
+      const format: FuvestFormat = d.fuvest_format ?? (editionYear && editionYear >= 2028 ? 'v2028' : 'v2027');
+      const color = d.color || '#F59E0B';
+      const booklet = d.fuvest_booklet?.trim() || null;
+
+      const phaseDefaultDate = (ph: FuvestPhase) => {
+        if (d.date) return d.date;
+        if (editionYear === 2027) {
+          if (ph === 'fase1') return '2026-11-01';
+          if (ph === 'fase2_dia1') return '2026-12-06';
+          if (ph === 'fase2_dia2') return '2026-12-07';
+          return '2026-12-08';
+        }
+        if (ph === 'fase1') return `${defaultAppYear}-11-15`;
+        if (ph === 'fase2_dia1') return `${defaultAppYear}-12-14`;
+        if (ph === 'fase2_dia2') return `${defaultAppYear}-12-15`;
+        return `${defaultAppYear}-12-16`;
+      };
+
+      const phaseLabel = (ph: FuvestPhase) => {
+        if (ph === 'fase1') return `FUVEST ${d.edition} — 1ª Fase`;
+        if (ph === 'fase2_dia1') return `FUVEST ${d.edition} — 2ª Fase (Dia 1)`;
+        if (ph === 'fase2_dia2') return `FUVEST ${d.edition} — 2ª Fase (Dia 2)`;
+        return `FUVEST ${d.edition} — Competências Específicas`;
+      };
+
+      let firstCreatedId: number | null = null;
+      const tx = db.transaction(() => {
+        const insExam = db.prepare(
+          `INSERT INTO exams (
+            session_id, name, date, status, color, split_mode, exam_board, exam_edition, essay_max_score,
+            delivery_mode, fuvest_phase, fuvest_format, fuvest_booklet, fuvest_day2_type, fuvest_career, fuvest_is_simulado,
+            notes, duration_sec, created_at, updated_at
+          ) VALUES (?, ?, ?, 'scheduled', ?, 'area', 'FUVEST', ?, ?, 'digital', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)`
+        );
+        const insBlk = db.prepare(
+          'INSERT INTO exam_blocks (exam_id, area, questions, start_question, correct, blank, tri_score, time_sec) VALUES (?, ?, ?, ?, 0, 0, NULL, 0)'
+        );
+
+        for (const ph of phasesToCreate) {
+          const day2Type = ph === 'fase2_dia2' && format === 'v2028' ? ((d.fuvest_day2_type ?? 1) as FuvestDay2Type) : null;
+          const note =
+            ph === 'fase1'
+              ? 'Conhecimentos Gerais (até 5h)'
+              : ph === 'fase2_dia1'
+                ? `${format === 'v2028' ? 'Linguagens (8 q.)' : 'Português (10 q.)'} + Redação (até 4h)`
+                : ph === 'fase2_dia2'
+                  ? format === 'v2028'
+                    ? '10 questões discursivas por grande área (pressuposto até o guia 2028)'
+                    : '12 questões discursivas de 2 a 4 disciplinas (até 4h)'
+                  : 'Prova prática/específica (nota 0–100 · mínimo 50)';
+          const exId = Number(
+            insExam.run(
+              sys!.id,
+              phaseLabel(ph),
+              phaseDefaultDate(ph),
+              color,
+              d.edition,
+              ph === 'fase2_dia1' ? 50 : null,
+              ph,
+              format,
+              booklet,
+              day2Type,
+              d.fuvest_career?.trim() || null,
+              note,
+              now,
+              now
+            ).lastInsertRowid
+          );
+          if (firstCreatedId === null) firstCreatedId = exId;
+          const blocks = buildFuvestExamBlocks({
+            phase: ph,
+            format,
+            editionYear,
+            questionCount: d.question_count ?? null,
+            day2Disciplines: d.day2_disciplines as Array<{ area: FuvestExamArea; questions?: number }> | undefined,
+            day2Type,
+          });
+          for (const blk of blocks) {
+            insBlk.run(exId, blk.area, blk.questions, blk.start_question);
+          }
+        }
+        logActivity(db, 'exam', firstCreatedId, 'create', `Prova anterior FUVEST ${d.edition} adicionada`);
+      });
+      tx();
+      res.status(201).json({ ok: true, edition: d.edition, exam_id: firstCreatedId });
+      return;
     }
 
     const existing = db
@@ -1861,7 +2421,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
   router.put('/syllabus/progress', (req, res) => {
     const schema = z.object({
       topic_key: z.string().trim().min(2).max(160),
-      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG']),
+      exam_board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']),
       seen: z.boolean().optional(),
       mastery: z.enum(['nao_visto', 'revisar', 'em_andamento', 'dominado']).optional(),
       starred: z.boolean().nullable().optional(),
@@ -1909,10 +2469,11 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
 
   // ---------------- CENTRAL DE ERROS & DIAGNÓSTICO ----------------
   const deriveBoardFromAreaAndExam = (area: string, explicitBoard?: string | null, examBoard?: string | null): ExamBoard => {
-    if (explicitBoard === 'ENEM' || explicitBoard === 'UNIRV' || explicitBoard === 'UFG') return explicitBoard;
-    if (examBoard === 'ENEM' || examBoard === 'UNIRV' || examBoard === 'UFG') return examBoard;
+    if (explicitBoard === 'ENEM' || explicitBoard === 'UNIRV' || explicitBoard === 'UFG' || explicitBoard === 'FUVEST') return explicitBoard;
+    if (examBoard === 'ENEM' || examBoard === 'UNIRV' || examBoard === 'UFG' || examBoard === 'FUVEST') return examBoard;
     if (area.startsWith('UNIRV_')) return 'UNIRV';
     if (area.startsWith('UFG_')) return 'UFG';
+    if (area.startsWith('FUVEST_')) return 'FUVEST';
     return 'ENEM';
   };
 
@@ -2091,7 +2652,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const schema = z.object({
       origin: z.string().trim().min(1).max(160).default('Lista de exercícios'),
       exam_id: z.coerce.number().int().positive().nullable().optional(),
-      board: z.enum(['ENEM', 'UNIRV', 'UFG']).optional(),
+      board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).optional(),
       area: areaEnum.default('MT'),
       subject_id: z.coerce.number().int().positive().nullable().optional(),
       topic: z.string().trim().min(1, 'Informe o assunto ou questão').max(200),
@@ -2178,7 +2739,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const schema = z.object({
       origin: z.string().trim().min(1).max(160),
       exam_id: z.coerce.number().int().positive().nullable().optional(),
-      board: z.enum(['ENEM', 'UNIRV', 'UFG']).optional(),
+      board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).optional(),
       area: areaEnum,
       error_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
       defaultReason: z.enum(['desatencao', 'lacuna', 'tempo', 'interpretacao']).optional(),
@@ -2769,7 +3330,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const tables = [
       'study_sessions', 'reading_session_details', 'running_timer', 'tasks', 'task_occurrences', 'events', 'day_offs', 'study_checkins',
       'essay_repertoires', 'repertoire_reviews', 'repertoires', 'essays', 'essay_files', 'essay_graders',
-      'exams', 'exam_blocks', 'exam_files', 'exam_splits', 'exam_sessions',
+      'exam_discursive_items', 'exams', 'exam_blocks', 'exam_files', 'exam_splits', 'exam_sessions',
       'book_highlights', 'book_progress_events', 'books', 'reading_purposes', 'axis_topics', 'axes',
       'errors', 'syllabus_progress', 'practice_log', 'weekly_schedule_entries', 'weekly_schedule_templates', 'goals', 'library_items', 'activity_log', 'enem_years_config',
     ];
@@ -2812,6 +3373,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       'essays',
       'essay_files',
       'essay_graders',
+      'exam_discursive_items',
       'exams',
       'exam_blocks',
       'exam_files',

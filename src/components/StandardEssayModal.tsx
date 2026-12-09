@@ -17,17 +17,20 @@ import { ColorPicker } from './ColorPicker';
 import { LiquidDatePicker } from './LiquidDatePicker';
 import { LiquidSelect } from './LiquidSelect';
 import { SpringModal } from './MotionPrimitives';
-import { BoardBadge, UfgRubricForm, UniRvRubricForm } from './BoardEssayRubricFields';
+import { BoardBadge, FuvestRubricForm, UfgRubricForm, UniRvRubricForm } from './BoardEssayRubricFields';
 import {
   COMPETENCIES,
   COMPETENCY_STEPS,
   EXAM_BOARD_META,
+  FUVEST_ZERO_REASONS,
   SUBJECT_COLOR_PALETTE,
   classifyEssayAxisDeterministic,
   computeEssayScore,
+  computeFuvestEssayScore,
   computeStudyDay,
   computeUfgEssayScore,
   computeUniRvEssayScore,
+  createDefaultFuvestRubric,
   createDefaultUfgRubric,
   createDefaultUniRvRubric,
   getEssayScoreBand,
@@ -38,6 +41,7 @@ import type {
   EssayGrader,
   Exam,
   ExamBoard,
+  FuvestEssayRubric,
   Repertoire,
   UfgEssayRubric,
   UniRvEssayRubric,
@@ -49,6 +53,48 @@ export const ESSAY_ISSUE_TAGS = [
   'proposta incompleta',
   'desvios de gramática',
   'conclusão fraca',
+];
+
+export const FUVEST_PRACTICE_THEMES: Array<{
+  id: string;
+  edition: string;
+  proposta: 1 | 2;
+  genero: FuvestEssayRubric['genero'];
+  label: string;
+  theme: string;
+}> = [
+  {
+    id: 'fuvest-2026-p1',
+    edition: 'FUVEST 2026',
+    proposta: 1,
+    genero: 'dissertativo_argumentativo',
+    label: 'FUVEST 2026 · P1 (Dissertativo)',
+    theme: 'O perdão é um ato que pode ser condicionado ou limitado.',
+  },
+  {
+    id: 'fuvest-2026-p2',
+    edition: 'FUVEST 2026',
+    proposta: 2,
+    genero: 'carta',
+    label: 'FUVEST 2026 · P2 (Carta)',
+    theme: 'Carta a uma personagem hipotética que acusou falsamente o autor de ato moralmente reprovável, explicando por que concede ou não o perdão (assinar com "Nome").',
+  },
+  {
+    id: 'fuvest-2027-p1',
+    edition: 'FUVEST 2027',
+    proposta: 1,
+    genero: 'dissertativo_argumentativo',
+    label: 'FUVEST 2027 · P1 (Dissertativo)',
+    theme: 'O ser humano é mortal, mas suas criações, nem sempre.',
+  },
+  {
+    id: 'fuvest-2027-p2',
+    edition: 'FUVEST 2027',
+    proposta: 2,
+    genero: 'narrativo',
+    label: 'FUVEST 2027 · P2 (Narrativo · G.H.)',
+    theme: 'Texto narrativo em 1ª pessoa que descreva as características físicas da personagem G.H., de A paixão segundo G.H. (Clarice Lispector), que a autora não descreve.',
+  },
 ];
 
 type LinkedRepItem = {
@@ -103,6 +149,7 @@ export function StandardEssayModal({
   const [essayTitle, setEssayTitle] = useState('');
   const [unirvRubric, setUnirvRubric] = useState<UniRvEssayRubric>(createDefaultUniRvRubric());
   const [ufgRubric, setUfgRubric] = useState<UfgEssayRubric>(createDefaultUfgRubric());
+  const [fuvestRubric, setFuvestRubric] = useState<FuvestEssayRubric>(createDefaultFuvestRubric());
   const [theme, setTheme] = useState('');
   const [axisId, setAxisId] = useState<number | null>(null);
   const [axisTopicId, setAxisTopicId] = useState<number | null>(null);
@@ -190,6 +237,11 @@ export function StandardEssayModal({
           ? { ...createDefaultUfgRubric(), ...targetEssay.rubric_data }
           : createDefaultUfgRubric()
       );
+      setFuvestRubric(
+        targetEssay.rubric_data?.board === 'FUVEST'
+          ? { ...createDefaultFuvestRubric(), ...targetEssay.rubric_data }
+          : createDefaultFuvestRubric()
+      );
       setTheme(targetEssay.theme);
       setAxisId(targetEssay.axis_id ?? null);
       setAxisTopicId(targetEssay.axis_topic_id ?? null);
@@ -239,9 +291,11 @@ export function StandardEssayModal({
         ? `Redação UniRV ${examContext.exam_edition || examContext.name}`
         : b === 'UFG'
           ? `Redação UFG ${examContext.exam_edition || examContext.name}`
-          : examContext.enem_year
-            ? `Redação ENEM ${examContext.enem_year}`
-            : `Redação — ${examContext.name}`
+          : b === 'FUVEST'
+            ? `Redação FUVEST ${examContext.exam_edition || examContext.name}`
+            : examContext.enem_year
+              ? `Redação ENEM ${examContext.enem_year}`
+              : `Redação — ${examContext.name}`
       : '';
 
     const resolvedOrigin: Essay['origin'] = examContext
@@ -249,9 +303,11 @@ export function StandardEssayModal({
         ? 'unirv_past'
         : b === 'UFG' && (examContext.exam_edition || examContext.session_kind === 'ufg_past')
           ? 'ufg_past'
-          : examContext.enem_year
-            ? 'enem_past'
-            : 'exam'
+          : b === 'FUVEST' && (examContext.exam_edition || examContext.session_kind === 'fuvest_past')
+            ? 'fuvest_past'
+            : examContext.enem_year
+              ? 'enem_past'
+              : 'exam'
       : defaultOrigin;
 
     setBoard(b);
@@ -259,6 +315,7 @@ export function StandardEssayModal({
     setEssayTitle('');
     setUnirvRubric(createDefaultUniRvRubric());
     setUfgRubric(createDefaultUfgRubric());
+    setFuvestRubric(createDefaultFuvestRubric());
     setTheme(initialTheme || defaultExamTheme);
     setAxisId(null);
     setAxisTopicId(null);
@@ -431,6 +488,14 @@ export function StandardEssayModal({
           : essayStatus === 'draft' || essayStatus === 'waiting'
             ? essayStatus
             : 'graded';
+    } else if (board === 'FUVEST') {
+      const f = computeFuvestEssayScore(fuvestRubric, isZeroed ? 'zero' : essayStatus);
+      nextStatus =
+        f.isEliminated || isZeroed
+          ? 'zero'
+          : essayStatus === 'draft' || essayStatus === 'waiting'
+            ? essayStatus
+            : 'graded';
     } else {
       nextStatus = isZeroed
         ? 'zero'
@@ -443,12 +508,27 @@ export function StandardEssayModal({
 
     setSavingEssay(true);
     try {
+      const fuvestReasonLabel = fuvestRubric.zero_reason
+        ? FUVEST_ZERO_REASONS.find((r) => r.value === fuvestRubric.zero_reason)?.label ?? fuvestRubric.zero_reason
+        : null;
       const payload: Record<string, unknown> = {
         exam_board: board,
         line_count: lineCount,
         essay_title: essayTitle.trim() || null,
-        theme_option: board === 'UNIRV' ? (unirvRubric.theme_option ?? 'A') : null,
-        rubric_data: board === 'UNIRV' ? unirvRubric : board === 'UFG' ? ufgRubric : null,
+        theme_option:
+          board === 'UNIRV'
+            ? unirvRubric.theme_option ?? 'A'
+            : board === 'FUVEST'
+              ? `Proposta ${fuvestRubric.proposta}`
+              : null,
+        rubric_data:
+          board === 'UNIRV'
+            ? unirvRubric
+            : board === 'UFG'
+              ? ufgRubric
+              : board === 'FUVEST'
+                ? fuvestRubric
+                : null,
         theme: theme.trim(),
         axis_id: axisId,
         axis_topic_id: axisTopicId,
@@ -462,7 +542,7 @@ export function StandardEssayModal({
         c4_comment: board === 'ENEM' ? compComments.c4_comment.trim() || null : null,
         c5_comment: board === 'ENEM' ? compComments.c5_comment.trim() || null : null,
         status: nextStatus,
-        zero_reason: nextStatus === 'zero' ? zeroReason : null,
+        zero_reason: nextStatus === 'zero' ? (board === 'FUVEST' ? fuvestReasonLabel || zeroReason : zeroReason) : null,
         comment: comment.trim() || null,
         tags,
         origin,
@@ -549,8 +629,8 @@ export function StandardEssayModal({
             <label className="block text-xs font-medium text-[var(--text-secondary)]">
               Vestibular / Grade de correção
             </label>
-            <div className="grid grid-cols-3 gap-2">
-              {(['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((b) => {
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((b) => {
                 const meta = EXAM_BOARD_META[b];
                 const active = board === b;
                 return (
@@ -564,6 +644,8 @@ export function StandardEssayModal({
                         if (essayStatus === 'waiting') setEssayStatus('graded');
                       } else if (b === 'UFG') {
                         setLineCount((prev) => prev ?? 28);
+                        if (essayStatus === 'waiting') setEssayStatus('graded');
+                      } else if (b === 'FUVEST') {
                         if (essayStatus === 'waiting') setEssayStatus('graded');
                       }
                     }}
@@ -598,7 +680,11 @@ export function StandardEssayModal({
                 list="standard-essay-themes-list"
                 value={theme}
                 onChange={(e) => setTheme(e.target.value)}
-                placeholder="Ex.: Desafios para a inclusão digital de idosos no Brasil"
+                placeholder={
+                  board === 'FUVEST'
+                    ? 'Ex.: O ser humano é mortal, mas suas criações, nem sempre.'
+                    : 'Ex.: Desafios para a inclusão digital de idosos no Brasil'
+                }
                 className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3.5 py-2.5 text-sm"
               />
               {usedThemes.length > 0 && (
@@ -607,6 +693,42 @@ export function StandardEssayModal({
                     <option key={t} value={t} />
                   ))}
                 </datalist>
+              )}
+
+              {board === 'FUVEST' && (
+                <div className="mt-2 p-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] space-y-2">
+                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                    Banco de temas oficiais FUVEST (treino — somente enunciado, sem coletânea):
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {FUVEST_PRACTICE_THEMES.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setTheme(item.theme);
+                          setFuvestRubric((prev) => ({
+                            ...prev,
+                            board: 'FUVEST',
+                            rubric_version: 'guia_2027',
+                            proposta: item.proposta,
+                            genero: item.genero,
+                          }));
+                        }}
+                        className={`p-2 rounded-xl border text-left transition-colors ${
+                          theme === item.theme
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                            : 'bg-[var(--surface-1)] border-[var(--border-hairline)] hover:border-[var(--text-tertiary)]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold">{item.label}</div>
+                        <div className="text-[10px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">
+                          {item.theme}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
 
@@ -824,6 +946,42 @@ export function StandardEssayModal({
               <UfgRubricForm
                 rubric={ufgRubric}
                 onChange={setUfgRubric}
+                lineCount={lineCount}
+                onLineCountChange={setLineCount}
+                essayTitle={essayTitle}
+                onEssayTitleChange={setEssayTitle}
+                status={isZeroed ? 'zero' : essayStatus}
+              />
+            </div>
+          ) : board === 'FUVEST' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="text-xs font-medium text-[var(--text-secondary)]">
+                  Critérios FUVEST (4 quesitos · pesos 3-2-3-2 · /50 estimativa)
+                </span>
+                <div className="flex items-center gap-1 text-[11px]">
+                  {(['graded', 'waiting', 'draft'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => {
+                        setEssayStatus(st);
+                        setIsZeroed(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-full border ${
+                        essayStatus === st && !isZeroed
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                          : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {st === 'graded' ? 'Corrigida' : st === 'waiting' ? 'Aguardando' : 'Rascunho'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <FuvestRubricForm
+                rubric={fuvestRubric}
+                onChange={setFuvestRubric}
                 lineCount={lineCount}
                 onLineCountChange={setLineCount}
                 essayTitle={essayTitle}

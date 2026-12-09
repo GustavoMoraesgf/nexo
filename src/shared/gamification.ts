@@ -430,7 +430,7 @@ export function computeGamificationSummary(input: GamificationComputeInput): Gam
       category: 'essays',
       categoryLabel: 'Redações',
       title: 'Desempenho 800+',
-      description: 'Alcance pelo menos 80% da nota máxima em uma redação (800+ ENEM / 6,4+ UniRV / 19,2+ UFG).',
+      description: 'Alcance pelo menos 80% da nota máxima em uma redação (800+ ENEM / 6,4+ UniRV / 19,2+ UFG / 40+ FUVEST).',
       rarity: 'epico',
       xpReward: 240,
       current: input.bestEssayNormalizedPct,

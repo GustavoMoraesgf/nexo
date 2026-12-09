@@ -41,6 +41,7 @@ const BOARD_LABELS: Record<ExamBoard, string> = {
   ENEM: 'ENEM',
   UNIRV: 'UniRV Medicina',
   UFG: 'UFG',
+  FUVEST: 'FUVEST USP',
 };
 
 function formatMinutesHM(minutes: number): string {

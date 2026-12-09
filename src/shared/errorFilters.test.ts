@@ -181,3 +181,54 @@ test('countActiveErrorFilters conta corretamente filtros ativos', () => {
     4
   );
 });
+
+test('filtra corretamente erros da banca FUVEST (provas antigas e simulados)', () => {
+  const fuvestErrors = [
+    ...SAMPLE_ERRORS,
+    normalizeErrorNote(
+      makeError({
+        id: 14,
+        exam_id: 401,
+        exam_name: 'FUVEST 2027 — 2ª Fase Dia 1',
+        exam_board: 'FUVEST',
+        board: 'FUVEST',
+        session_kind: 'fuvest_past',
+        exam_date: '2026-11-29',
+        error_date: '2026-11-29',
+        area: 'FUVEST_D1_POR',
+        reason: 'interpretacao',
+      }),
+      5
+    ),
+    normalizeErrorNote(
+      makeError({
+        id: 15,
+        exam_id: null,
+        origin: 'FUVEST 2026 1ª fase',
+        board: 'FUVEST',
+        error_date: '2026-11-30',
+        area: 'FUVEST_CG',
+        reason: 'lacuna',
+      }),
+      5
+    ),
+  ];
+
+  const fuvestOnly = applyErrorFilters(
+    fuvestErrors,
+    { ...DEFAULT_ERROR_FILTERS, board: 'FUVEST', originType: 'fuvest_past' },
+    '2026-11-30'
+  );
+  assert.deepEqual(
+    fuvestOnly.items.map((i) => i.id).sort((a, b) => a - b),
+    [14, 15]
+  );
+
+  const pastAll = applyErrorFilters(
+    fuvestErrors,
+    { ...DEFAULT_ERROR_FILTERS, originType: 'past_all' },
+    '2026-11-30'
+  );
+  assert.ok(pastAll.items.some((i) => i.id === 14));
+  assert.ok(pastAll.items.some((i) => i.id === 12));
+});

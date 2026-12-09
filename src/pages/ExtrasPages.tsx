@@ -1680,6 +1680,8 @@ export function SettingsPage() {
               ['ufgMatutinoMin', 'UFG — Matutino (Linguagens + Redação)'],
               ['ufgVespertinoMin', 'UFG — Vespertino (Objetiva)'],
               ['ufgCompletoMin', 'UFG — Prova Completa / Simulado'],
+              ['fuvestFase1Min', 'FUVEST — 1ª Fase (5h padrão)'],
+              ['fuvestFase2Min', 'FUVEST — 2ª Fase Dia 1 / Dia 2 (4h padrão)'],
             ] as Array<[Exclude<keyof ExamTimerConfig, 'customSessionMinutes'>, string]>).map(([fieldKey, label]) => {
               const totalMin = examTimerConfig[fieldKey];
               const { hours, minutes } = splitMinutesToHM(totalMin);

@@ -313,8 +313,9 @@ export function computeCutScoreProjection(input: {
     sxy += dx * (ys[i] - meanY);
   }
 
-  const maxScoreCap = board === 'ENEM' ? 1000 : 100;
-  const maxSlopePerWeek = board === 'ENEM' ? 25 : 4;
+  const thousandScale = board === 'ENEM' || (board === 'FUVEST' && targetScore > 100);
+  const maxScoreCap = thousandScale ? 1000 : 100;
+  const maxSlopePerWeek = thousandScale ? 25 : 4;
   const rawSlope = sxx > 0.05 ? sxy / sxx : 0;
   const slope = Number(Math.max(-maxSlopePerWeek, Math.min(maxSlopePerWeek, rawSlope)).toFixed(2));
   const intercept = meanY - slope * meanX;
@@ -337,7 +338,7 @@ export function computeCutScoreProjection(input: {
     return acc + (y - pred) ** 2;
   }, 0);
   const rmse = Math.sqrt(sse / Math.max(1, n - 2));
-  const margin = Number(Math.max(board === 'ENEM' ? 8 : 1.5, rmse * 1.15).toFixed(1));
+  const margin = Number(Math.max(thousandScale ? 8 : 1.5, rmse * 1.15).toFixed(1));
 
   const currentScore = recentAvg ?? Number(ys[n - 1].toFixed(1));
   const gapToTarget = Number((targetScore - currentScore).toFixed(1));
@@ -348,7 +349,7 @@ export function computeCutScoreProjection(input: {
   if (projGap <= 0) {
     status = 'on_track';
     message = `No ritmo atual (${slope >= 0 ? '+' : ''}${slope.toFixed(1)} pts/sem), você projeta ${projectedScore.toFixed(1)} (±${margin.toFixed(1)}), acima do corte de ${targetScore}.`;
-  } else if (projGap <= (board === 'ENEM' ? 35 : 5)) {
+  } else if (projGap <= (thousandScale ? 35 : 5)) {
     status = 'close';
     message = `Você está próximo da meta: projeção de ${projectedScore.toFixed(1)} (±${margin.toFixed(1)}) contra corte de ${targetScore}. Foque nas áreas de maior peso.`;
   } else {

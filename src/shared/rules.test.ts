@@ -31,7 +31,15 @@ import {
   computeUfgEssayScore,
   buildUniRvExamBlocks,
   buildUfgExamBlocks,
+  buildFuvestExamBlocks,
+  computeFuvestEssayScore,
+  computeFuvestPhase1Score,
+  computeFuvestDayScore,
+  computeFuvestFinalScore,
+  detectFuvestEliminations,
+  FUVEST_ZERO_REASONS,
   getExamBlockMeta,
+  getEssayScoreBand,
   formatEssayScore,
   getEssayNormalizedPercent,
 } from './rules.ts';
@@ -395,6 +403,144 @@ test('UniRV & UFG block builders, question offsets, metadata lookup, and score f
   assert.equal(formatEssayScore(19, 24, 'UFG'), '19 / 24');
   assert.equal(getEssayNormalizedPercent(6, 8, 'UNIRV'), 75);
   assert.equal(getEssayNormalizedPercent(18, 24, 'UFG'), 75);
+});
+
+test('computeFuvestEssayScore covers guia_2027 (weights 3-2-3-2, S_max=40), simulado_2025 (1-3, S_max=30), 2/3 graders, and all 5 zero causes', () => {
+  const maxGuia = computeFuvestEssayScore({
+    rubric_version: 'guia_2027',
+    proposta: 1,
+    genero: 'dissertativo_argumentativo',
+    criteria_1: { tema_coletanea_autoria: 4, tipo_genero: 4, coesao_coerencia: 4, norma_vocabulario: 4 },
+  });
+  assert.equal(maxGuia.weightedRaw, 40);
+  assert.equal(maxGuia.weightedMax, 40);
+  assert.equal(maxGuia.total50, 50);
+  assert.equal(maxGuia.isEliminated, false);
+
+  // Guia 2027 weighted raw: 3*3 + 2*4 + 3*3 + 2*2 = 9 + 8 + 9 + 4 = 30 -> 30/40*50 = 37.5
+  const partialGuia = computeFuvestEssayScore({
+    rubric_version: 'guia_2027',
+    criteria_1: { tema_coletanea_autoria: 3, tipo_genero: 4, coesao_coerencia: 3, norma_vocabulario: 2 },
+  });
+  assert.equal(partialGuia.weightedRaw, 30);
+  assert.equal(partialGuia.total50, 37.5);
+  assert.equal(formatEssayScore(37.5, 50, 'FUVEST'), '37,5 / 50');
+  assert.equal(getEssayNormalizedPercent(37.5, 50, 'FUVEST'), 75);
+  assert.equal(getEssayScoreBand(15, 'FUVEST'), 'error');
+  assert.equal(getEssayScoreBand(25, 'FUVEST'), 'warning');
+  assert.equal(getEssayScoreBand(37.5, 'FUVEST'), 'info');
+  assert.equal(getEssayScoreBand(45, 'FUVEST'), 'success');
+
+  // Simulado 2025 scale 1-3 (S_max=30)
+  const sim2025 = computeFuvestEssayScore({
+    rubric_version: 'simulado_2025',
+    criteria_1: { tema_coletanea_autoria: 3, tipo_genero: 3, coesao_coerencia: 3, norma_vocabulario: 3 },
+  });
+  assert.equal(sim2025.weightedRaw, 30);
+  assert.equal(sim2025.weightedMax, 30);
+  assert.equal(sim2025.total50, 50);
+
+  // Two + optional third grader average
+  const threeGraders = computeFuvestEssayScore({
+    rubric_version: 'guia_2027',
+    use_two_graders: true,
+    criteria_1: { tema_coletanea_autoria: 2, tipo_genero: 2, coesao_coerencia: 2, norma_vocabulario: 2 }, // 20
+    criteria_2: { tema_coletanea_autoria: 4, tipo_genero: 4, coesao_coerencia: 4, norma_vocabulario: 4 }, // 40
+    criteria_3: { tema_coletanea_autoria: 3, tipo_genero: 3, coesao_coerencia: 3, norma_vocabulario: 3 }, // 30
+  });
+  assert.equal(threeGraders.grader1Raw, 20);
+  assert.equal(threeGraders.grader2Raw, 40);
+  assert.equal(threeGraders.grader3Raw, 30);
+  assert.equal(threeGraders.weightedRaw, 30);
+  assert.equal(threeGraders.total50, 37.5);
+
+  // Every zero reason forces 0 + elimination
+  assert.equal(FUVEST_ZERO_REASONS.length, 5);
+  for (const zr of FUVEST_ZERO_REASONS) {
+    const zRes = computeFuvestEssayScore({
+      rubric_version: 'guia_2027',
+      criteria_1: { tema_coletanea_autoria: 4, tipo_genero: 4, coesao_coerencia: 4, norma_vocabulario: 4 },
+      zero_reason: zr.value,
+    });
+    assert.equal(zRes.isEliminated, true);
+    assert.equal(zRes.total50, 0);
+    assert.equal(zRes.zeroReason, zr.value);
+  }
+});
+
+test('FUVEST phase 1, phase 2 normalization (with half-points), final 1000-pt scores, and eliminations work accurately', () => {
+  // Phase 1 below 30% (<24/80)
+  const lowF1 = computeFuvestPhase1Score([{ questions: 80, correct: 23, annulled: 0 }]);
+  assert.equal(lowF1.belowMin30, true);
+  assert.equal(lowF1.normalized100, 28.75);
+
+  // Day 1 discursive (10 questions, max 5 each = 50 -> 50 scale, plus essay /50 = 100)
+  const d1 = computeFuvestDayScore({
+    phase: 'fase2_dia1',
+    blocks: [{ area: 'FUVEST_D1_POR', questions: 10, correct: 0, tri_score: null }],
+    discursiveItems: [
+      { area: 'FUVEST_D1_POR', question_number: 1, max_points: 5, points: 4.5 },
+      { area: 'FUVEST_D1_POR', question_number: 2, max_points: 5, points: 3.5 },
+    ],
+    essayTotal: 38,
+  });
+  assert.equal(d1.rawPoints, 8);
+  assert.equal(d1.maxRawPoints, 50);
+  assert.equal(d1.questionsNormalized50, 8);
+  assert.equal(d1.essayScore50, 38);
+  assert.equal(d1.dayTotal100, 46);
+
+  // Day 2: 12q (v2027) and 10q (v2028)
+  const d2v2027 = computeFuvestDayScore({
+    phase: 'fase2_dia2',
+    blocks: buildFuvestExamBlocks({
+      phase: 'fase2_dia2',
+      format: 'v2027',
+      day2Disciplines: [
+        { area: 'FUVEST_D2_BIO', questions: 4 },
+        { area: 'FUVEST_D2_QUI', questions: 4 },
+        { area: 'FUVEST_D2_MAT', questions: 4 },
+      ],
+    }),
+    discursiveItems: [{ area: 'FUVEST_D2_BIO', question_number: 1, max_points: 5, points: 3.5 }],
+  });
+  assert.equal(d2v2027.maxRawPoints, 60);
+  assert.equal(d2v2027.dayTotal100, Number(((3.5 / 60) * 100).toFixed(2)));
+
+  const d2v2028 = computeFuvestDayScore({
+    phase: 'fase2_dia2',
+    blocks: buildFuvestExamBlocks({
+      phase: 'fase2_dia2',
+      format: 'v2028',
+      day2Type: 4,
+    }),
+    discursiveItems: [{ area: 'FUVEST_D2_AREA_CN', question_number: 1, max_points: 5, points: 4.5 }],
+  });
+  assert.equal(d2v2028.maxRawPoints, 50);
+  assert.equal(d2v2028.dayTotal100, 9);
+
+  // Final score without CE: (F1 + D1 + D2) / 3 * 10
+  const nfNoCe = computeFuvestFinalScore({ f1: 75, d1: 80, d2: 65 });
+  assert.equal(nfNoCe.usesCe, false);
+  assert.equal(nfNoCe.nf100, 73.33);
+  assert.equal(nfNoCe.scale1000, 733.33);
+
+  // Final score with CE: (F1 + D1 + D2 + 2*CE) / 5 * 10
+  const nfWithCe = computeFuvestFinalScore({ f1: 75, d1: 80, d2: 65, ce: 82 });
+  assert.equal(nfWithCe.usesCe, true);
+  assert.equal(nfWithCe.nf100, 76.8);
+  assert.equal(nfWithCe.scale1000, 768);
+
+  // Eliminations detector
+  const elimAlerts = detectFuvestEliminations({
+    f1Correct: 23,
+    f1TotalQuestions: 80,
+    essayTotal: 0,
+    d1QuestionsRaw: 0,
+    d2QuestionsRaw: 0,
+    ceScore: 49.5,
+  });
+  assert.equal(elimAlerts.length, 5);
 });
 
 

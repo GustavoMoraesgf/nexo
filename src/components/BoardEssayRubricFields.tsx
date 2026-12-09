@@ -1,15 +1,29 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import {
   EXAM_BOARD_META,
+  FUVEST_ESSAY_CRITERIA_META,
+  FUVEST_ZERO_REASONS,
   UNIRV_GRAMMAR_BRACKETS,
+  computeFuvestEssayScore,
   computeUfgEssayScore,
   computeUniRvEssayScore,
+  createDefaultFuvestCriteria,
+  createDefaultFuvestRubric,
   createDefaultUfgCriteria,
   createDefaultUfgRubric,
   createDefaultUniRvRubric,
 } from '../shared/rules';
-import type { Essay, ExamBoard, UfgEssayCriteria, UfgEssayRubric, UniRvEssayRubric } from '../shared/types';
+import type {
+  Essay,
+  ExamBoard,
+  FuvestEssayCriteria,
+  FuvestEssayRubric,
+  FuvestZeroReason,
+  UfgEssayCriteria,
+  UfgEssayRubric,
+  UniRvEssayRubric,
+} from '../shared/types';
 
 export function BoardBadge({ board = 'ENEM' }: { board?: ExamBoard }) {
   const meta = EXAM_BOARD_META[board] ?? EXAM_BOARD_META.ENEM;
@@ -674,5 +688,514 @@ export function BoardRubricDetail({ essay }: { essay: Essay }) {
     );
   }
 
+  if (board === 'FUVEST') {
+    const rubric = (essay.rubric_data?.board === 'FUVEST' ? essay.rubric_data : null) as FuvestEssayRubric | null;
+    const computed = computeFuvestEssayScore(rubric, essay.status);
+    const maxLevel = computed.rubricVersion === 'simulado_2025' ? 3 : 4;
+    const generoLabels: Record<FuvestEssayRubric['genero'], string> = {
+      dissertativo_argumentativo: 'Dissertativo-argumentativo',
+      carta: 'Carta',
+      narrativo: 'Texto narrativo',
+      outro: rubric?.genero_outro?.trim() ? `Outro (${rubric.genero_outro.trim()})` : 'Outro gênero',
+    };
+    const zeroMeta = FUVEST_ZERO_REASONS.find((r) => r.value === computed.zeroReason);
+    return (
+      <div className="space-y-2.5">
+        <div className="p-3 rounded-xl bg-[var(--surface-2)] text-xs space-y-1">
+          {essay.essay_title && (
+            <div>
+              <span className="text-[var(--text-tertiary)]">Título: </span>
+              <span className="font-semibold">{essay.essay_title}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
+            <span>Proposta {rubric?.proposta ?? 1}</span>
+            <span>· {generoLabels[rubric?.genero ?? 'dissertativo_argumentativo']}</span>
+            <span>· {computed.rubricVersion === 'simulado_2025' ? 'Simulado 2025 (1–3)' : 'Guia 2027 (1–4)'}</span>
+            {essay.line_count ? <span>· {essay.line_count} linhas</span> : null}
+            {computed.grader3Raw !== null ? (
+              <span>· 3 correções (discrepância)</span>
+            ) : computed.grader2Raw !== null ? (
+              <span>· Média de 2 corretores</span>
+            ) : null}
+          </div>
+        </div>
+
+        {computed.isEliminated && (
+          <div className="p-3 rounded-xl bg-[var(--semantic-error)]/12 border border-[var(--semantic-error)]/40 text-[var(--semantic-error)] text-xs space-y-0.5">
+            <div className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" /> Zerada — elimina da FUVEST
+            </div>
+            {zeroMeta && <div className="text-[11px] opacity-90">{zeroMeta.label}: {zeroMeta.description}</div>}
+          </div>
+        )}
+
+        {FUVEST_ESSAY_CRITERIA_META.map((cm) => {
+          const item = computed.perCriterion[cm.key];
+          const maxWeighted = cm.weight * maxLevel;
+          return (
+            <div key={cm.key} className="p-3 rounded-xl bg-[var(--surface-2)] flex items-center justify-between gap-3 text-xs">
+              <div className="min-w-0">
+                <div className="font-semibold">
+                  {cm.code}. {cm.short}
+                </div>
+                <div className="text-[10px] text-[var(--text-tertiary)]">
+                  Peso {cm.weight} · Nível médio {item.level.toFixed(1).replace('.', ',')} / {maxLevel}
+                </div>
+              </div>
+              <span className="font-mono-tabular font-bold shrink-0">
+                {item.weighted.toFixed(1).replace('.', ',')} <span className="text-[var(--text-tertiary)]">/ {maxWeighted}</span>
+              </span>
+            </div>
+          );
+        })}
+
+        <div className="p-3 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] flex items-center justify-between text-xs">
+          <div>
+            <div className="font-semibold">Soma ponderada (S = {computed.weightedRaw.toFixed(1).replace('.', ',')} / {computed.weightedMax})</div>
+            <div className="text-[10px] text-[var(--text-tertiary)]">Nota /50 é estimativa (conversão proporcional)</div>
+          </div>
+          <span className="font-mono-tabular font-bold text-sm text-[var(--accent)]">
+            {computed.total50.toFixed(1).replace('.', ',')} / 50
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return null;
+}
+
+export function FuvestRubricForm({
+  rubric,
+  onChange,
+  lineCount,
+  onLineCountChange,
+  essayTitle,
+  onEssayTitleChange,
+  status,
+}: {
+  rubric: FuvestEssayRubric;
+  onChange: (next: FuvestEssayRubric) => void;
+  lineCount: number | null;
+  onLineCountChange: (val: number | null) => void;
+  essayTitle: string;
+  onEssayTitleChange: (val: string) => void;
+  status?: string;
+}) {
+  const safe: FuvestEssayRubric = {
+    ...createDefaultFuvestRubric(),
+    ...(rubric ?? {}),
+    board: 'FUVEST',
+    criteria_1: {
+      ...createDefaultFuvestCriteria(),
+      ...(rubric?.criteria_1 ?? {}),
+    },
+  };
+  const maxLevel: 3 | 4 = safe.rubric_version === 'simulado_2025' ? 3 : 4;
+  const levels = maxLevel === 3 ? ([1, 2, 3] as const) : ([1, 2, 3, 4] as const);
+  const computed = computeFuvestEssayScore(safe, status);
+
+  const patch = (partial: Partial<FuvestEssayRubric>) => onChange({ ...safe, ...partial });
+
+  const clampCriteriaToMax = (c: FuvestEssayCriteria, nextMax: 3 | 4): FuvestEssayCriteria => ({
+    tema_coletanea_autoria: Math.min(nextMax, Math.max(1, c.tema_coletanea_autoria)),
+    tipo_genero: Math.min(nextMax, Math.max(1, c.tipo_genero)),
+    coesao_coerencia: Math.min(nextMax, Math.max(1, c.coesao_coerencia)),
+    norma_vocabulario: Math.min(nextMax, Math.max(1, c.norma_vocabulario)),
+  });
+
+  const handleVersionChange = (ver: FuvestEssayRubric['rubric_version']) => {
+    const nextMax: 3 | 4 = ver === 'simulado_2025' ? 3 : 4;
+    patch({
+      rubric_version: ver,
+      criteria_1: clampCriteriaToMax(safe.criteria_1, nextMax),
+      criteria_2: safe.criteria_2 ? clampCriteriaToMax(safe.criteria_2, nextMax) : null,
+      criteria_3: safe.criteria_3 ? clampCriteriaToMax(safe.criteria_3, nextMax) : null,
+    });
+  };
+
+  const patchGraderCriteria = (
+    slot: 'criteria_1' | 'criteria_2' | 'criteria_3',
+    key: keyof FuvestEssayCriteria,
+    level: number
+  ) => {
+    const base =
+      slot === 'criteria_1'
+        ? safe.criteria_1
+        : slot === 'criteria_2'
+          ? safe.criteria_2 ?? safe.criteria_1
+          : safe.criteria_3 ?? safe.criteria_1;
+    patch({
+      [slot]: {
+        ...base,
+        [key]: level,
+      },
+    });
+  };
+
+  const renderCriteriaBlock = (
+    heading: string,
+    slot: 'criteria_1' | 'criteria_2' | 'criteria_3',
+    c: FuvestEssayCriteria
+  ) => {
+    const rawSlot =
+      c.tema_coletanea_autoria * 3 +
+      c.tipo_genero * 2 +
+      c.coesao_coerencia * 3 +
+      c.norma_vocabulario * 2;
+    return (
+      <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-[var(--text-primary)]">{heading}</span>
+          <span className="text-xs font-mono-tabular font-semibold text-[var(--accent)]">
+            S = {rawSlot} / {maxLevel * 10}
+          </span>
+        </div>
+        <div className="space-y-2.5">
+          {FUVEST_ESSAY_CRITERIA_META.map((cm) => {
+            const currentLevel = Math.min(maxLevel, Math.max(1, c[cm.key] ?? 3)) as 1 | 2 | 3 | 4;
+            const descMap =
+              safe.rubric_version === 'simulado_2025'
+                ? cm.levelsSimulado2025
+                : cm.levelsGuia2027;
+            const selectedDesc =
+              descMap[currentLevel as keyof typeof descMap] ?? '';
+            return (
+              <div
+                key={`${slot}-${cm.key}`}
+                className="p-3 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-bold text-[var(--text-primary)]">
+                        {cm.code}. {cm.title}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-bold">
+                        Peso {cm.weight}
+                      </span>
+                    </div>
+                    {selectedDesc && (
+                      <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                        {selectedDesc}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-xs font-mono-tabular font-bold text-[var(--accent)] shrink-0">
+                    {currentLevel * cm.weight}/{maxLevel * cm.weight}
+                  </div>
+                </div>
+                <div className={`grid ${maxLevel === 4 ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5`}>
+                  {levels.map((lvl) => {
+                    const active = currentLevel === lvl;
+                    const tooltip = descMap[lvl as keyof typeof descMap] ?? `Nível ${lvl}`;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        title={tooltip}
+                        onClick={() => patchGraderCriteria(slot, cm.key, lvl)}
+                        className={`py-1.5 px-2 rounded-lg text-xs font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                            : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        Nível {lvl}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Alertas didáticos fixos FUVEST */}
+      <div className="space-y-2">
+        <div className="p-3 rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/30 text-xs flex items-start gap-2 text-[var(--text-primary)]">
+          <Info className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+          <span>Marque a proposta escolhida na folha. Sem marcação a nota é zero.</span>
+        </div>
+        {safe.genero === 'carta' && (
+          <div className="p-3 rounded-2xl bg-[var(--semantic-warning)]/12 border border-[var(--semantic-warning)]/35 text-xs flex items-start gap-2 text-[var(--text-primary)]">
+            <AlertTriangle className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5" />
+            <span>Assine apenas com o termo pedido pela proposta (ex.: &apos;Nome&apos;). Nunca se identifique.</span>
+          </div>
+        )}
+      </div>
+
+      {/* Proposta, Gênero, Escala e Correção */}
+      <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-4">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Proposta escolhida *
+            </label>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)]">
+              {([1, 2] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => patch({ proposta: p })}
+                  className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                    safe.proposta === p ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Proposta {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="sm:col-span-8">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Gênero textual da proposta
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)]">
+              {[
+                { value: 'dissertativo_argumentativo' as const, label: 'Dissertativo' },
+                { value: 'carta' as const, label: 'Carta' },
+                { value: 'narrativo' as const, label: 'Narrativo' },
+                { value: 'outro' as const, label: 'Outro' },
+              ].map((g) => (
+                <button
+                  key={g.value}
+                  type="button"
+                  onClick={() => patch({ genero: g.value })}
+                  className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-colors ${
+                    safe.genero === g.value
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {safe.genero === 'outro' && (
+          <div>
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Especificar gênero textual
+            </label>
+            <input
+              type="text"
+              value={safe.genero_outro ?? ''}
+              onChange={(e) => patch({ genero_outro: e.target.value })}
+              placeholder="Ex.: Crônica, manifesto, relato..."
+              className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-3 py-2 text-xs"
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-5">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Título (opcional)
+            </label>
+            <input
+              type="text"
+              value={essayTitle}
+              onChange={(e) => onEssayTitleChange(e.target.value)}
+              placeholder="Ex.: O espelho da sociedade"
+              className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-3 py-2 text-xs"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Nº linhas (opcional · não elimina)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={40}
+              aria-label="Número de linhas FUVEST"
+              value={lineCount ?? ''}
+              onChange={(e) =>
+                onLineCountChange(
+                  e.target.value === '' ? null : Math.max(0, Math.min(40, parseInt(e.target.value, 10) || 0))
+                )
+              }
+              placeholder="Sem mínimo"
+              className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-3 py-2 text-xs font-mono-tabular"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+              Escala da grade
+            </label>
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => handleVersionChange('guia_2027')}
+                className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                  safe.rubric_version === 'guia_2027'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Guia 2027 (1–4)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleVersionChange('simulado_2025')}
+                className={`py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                  safe.rubric_version === 'simulado_2025'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Simulado 2025 (1–3)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-hairline)]">
+          <span className="text-[11px] font-medium text-[var(--text-secondary)]">Correção:</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => patch({ use_two_graders: false, criteria_3: null })}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                !safe.use_two_graders
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                  : 'bg-[var(--surface-1)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+              }`}
+            >
+              1 Corretor
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                patch({
+                  use_two_graders: true,
+                  criteria_2: safe.criteria_2 ?? { ...safe.criteria_1 },
+                })
+              }
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                safe.use_two_graders
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                  : 'bg-[var(--surface-1)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+              }`}
+            >
+              2 Corretores
+            </button>
+            {safe.use_two_graders && (
+              <button
+                type="button"
+                onClick={() =>
+                  patch({
+                    criteria_3: safe.criteria_3 ? null : { ...safe.criteria_1 },
+                  })
+                }
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                  safe.criteria_3
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                    : 'bg-[var(--surface-1)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {safe.criteria_3 ? '✓ 3ª correção ativa' : '+ 3ª correção (discrepância)'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Causas de Nota Zero FUVEST */}
+      <div className="p-3.5 rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[var(--text-secondary)]">
+            Situações que levam à nota zero (elimina da FUVEST)
+          </span>
+          {safe.zero_reason && (
+            <button
+              type="button"
+              onClick={() => patch({ zero_reason: null })}
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            >
+              Limpar (redação válida)
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {FUVEST_ZERO_REASONS.map((zr) => {
+            const active = safe.zero_reason === zr.value;
+            return (
+              <button
+                key={zr.value}
+                type="button"
+                onClick={() =>
+                  patch({ zero_reason: active ? null : (zr.value as FuvestZeroReason) })
+                }
+                className={`p-2 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'bg-[var(--semantic-error)]/12 border-[var(--semantic-error)] text-[var(--semantic-error)]'
+                    : 'bg-[var(--surface-1)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <div className="text-[11px] font-semibold">{zr.label}</div>
+                <div className="text-[10px] opacity-80 leading-snug mt-0.5">{zr.description}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {computed.isEliminated ? (
+        <div className="p-3.5 rounded-2xl bg-[var(--semantic-error)]/12 border border-[var(--semantic-error)]/40 text-xs text-[var(--semantic-error)] flex items-center gap-2 font-semibold">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Zerada — elimina da FUVEST. Os 4 quesitos são desconsiderados enquanto uma causa de zero estiver marcada.</span>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {renderCriteriaBlock(
+            safe.use_two_graders ? 'Corretor 1' : `4 Quesitos FUVEST (${maxLevel === 3 ? 'Simulado 2025 · 1–3' : 'Guia 2027 · 1–4'})`,
+            'criteria_1',
+            safe.criteria_1
+          )}
+          {safe.use_two_graders &&
+            renderCriteriaBlock('Corretor 2', 'criteria_2', safe.criteria_2 ?? safe.criteria_1)}
+          {safe.use_two_graders &&
+            safe.criteria_3 &&
+            renderCriteriaBlock('3ª correção (discrepância)', 'criteria_3', safe.criteria_3)}
+        </div>
+      )}
+
+      {/* Resumo da nota ao vivo */}
+      <div className="rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] p-4 flex items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <div className="text-xs font-semibold text-[var(--text-primary)]">
+            Nota Redação FUVEST — estimativa (conversão proporcional)
+          </div>
+          <div className="text-[11px] flex items-center gap-1.5">
+            {computed.isEliminated ? (
+              <span className="text-[var(--semantic-error)] flex items-center gap-1 font-semibold">
+                <AlertTriangle className="w-3.5 h-3.5" /> Zerada — elimina da FUVEST
+              </span>
+            ) : (
+              <span className="text-[var(--text-secondary)] flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#F59E0B]" /> Soma ponderada S = {computed.weightedRaw.toFixed(1).replace('.', ',')} / {computed.weightedMax} (pesos 3-2-3-2)
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <div className={`text-3xl font-mono-tabular font-bold ${computed.isEliminated ? 'text-[var(--semantic-error)]' : 'text-[#F59E0B]'}`}>
+            {computed.total50.toFixed(1).replace('.', ',')} <span className="text-sm text-[var(--text-tertiary)]">/ 50</span>
+          </div>
+          <div className="text-[10px] text-[var(--text-tertiary)]">estimativa</div>
+        </div>
+      </div>
+    </div>
+  );
 }

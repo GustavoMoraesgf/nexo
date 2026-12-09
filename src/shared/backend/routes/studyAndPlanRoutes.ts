@@ -634,7 +634,8 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     const examsAll = db
       .prepare(
         `SELECT id, session_id, name, date, status, exam_board, shift_kind, exam_edition,
-                enem_year, enem_day, notes, booklet_color, application_type, foreign_language
+                enem_year, enem_day, notes, booklet_color, application_type, foreign_language,
+                fuvest_phase, fuvest_format, fuvest_booklet, fuvest_career, fuvest_is_simulado
          FROM exams WHERE deleted_at IS NULL ORDER BY date DESC, id DESC`
       )
       .all() as Array<Record<string, unknown>>;
@@ -651,6 +652,9 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
             ex.application_type,
             ex.foreign_language,
             ex.shift_kind,
+            ex.fuvest_phase,
+            ex.fuvest_booklet,
+            ex.fuvest_career,
           ],
           qNorm,
           tokens
@@ -666,12 +670,16 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         exam_board: ex.exam_board ? String(ex.exam_board) : null,
         shift_kind: ex.shift_kind ? String(ex.shift_kind) : null,
         exam_edition: ex.exam_edition ? String(ex.exam_edition) : null,
+        fuvest_phase: ex.fuvest_phase ? String(ex.fuvest_phase) : null,
+        fuvest_format: ex.fuvest_format ? String(ex.fuvest_format) : null,
         enem_year: ex.enem_year !== null && ex.enem_year !== undefined ? Number(ex.enem_year) : null,
         enem_day: ex.enem_day !== null && ex.enem_day !== undefined ? Number(ex.enem_day) : null,
         snippet: makeSnippet(
           [
             ex.notes as string | null,
             ex.booklet_color as string | null,
+            ex.fuvest_booklet as string | null,
+            ex.fuvest_career as string | null,
             ex.application_type as string | null,
             ex.foreign_language as string | null,
           ],

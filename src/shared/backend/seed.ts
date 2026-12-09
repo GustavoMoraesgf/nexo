@@ -308,6 +308,16 @@ export function ensureInitialData(db: DbLike, defaultBackupDir: string) {
     }
   }
 
+  // FUVEST — Provas Anteriores (somente a sessão de sistema, sem provas fictícias)
+  const fuvestSession = db
+    .prepare("SELECT id FROM exam_sessions WHERE kind = 'fuvest_past' AND is_system = 1")
+    .get() as { id: number } | undefined;
+  if (!fuvestSession) {
+    db.prepare(
+      "INSERT INTO exam_sessions (name, color, icon, position, kind, is_system, archived, created_at, updated_at) VALUES ('FUVEST — Provas Anteriores', '#F59E0B', 'graduation-cap', 3, 'fuvest_past', 1, 0, ?, ?)"
+    ).run(now, now);
+  }
+
   const holidayCount = Number((db.prepare("SELECT COUNT(*) as c FROM events WHERE category = 'feriados'").get() as { c: number }).c);
   if (holidayCount === 0) {
     const insertEvent = db.prepare(

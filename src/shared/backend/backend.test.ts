@@ -355,6 +355,64 @@ test('sql.js local backend handles migrations, tasks, study sessions, stats/full
     assert.equal((ufgEssay.data as { total: number; max_score: number }).total, 21);
     assert.equal((ufgEssay.data as { max_score: number }).max_score, 24);
 
+    // Create FUVEST past edition (F1, D1, D2) + FUVEST essay (2 graders + 3rd discrepant)
+    const fuvestPastCreate = await backend.dispatch('POST', '/vestibular/past', {
+      board: 'FUVEST',
+      edition: '2027',
+      fuvest_format: 'v2027',
+      fuvest_booklet: 'Caderno V1',
+      day2_disciplines: [
+        { area: 'FUVEST_D2_BIO', questions: 4 },
+        { area: 'FUVEST_D2_QUI', questions: 4 },
+        { area: 'FUVEST_D2_MAT', questions: 4 },
+      ],
+    });
+    assert.equal(fuvestPastCreate.status, 201);
+
+    const fuvestPastList = await backend.dispatch('GET', '/vestibular/past?board=FUVEST');
+    assert.equal(fuvestPastList.status, 200);
+    const fuvestEditions = fuvestPastList.data as Array<{
+      edition: string;
+      fase1: { id: number } | null;
+      fase2_dia1: { id: number } | null;
+      fase2_dia2: { id: number } | null;
+    }>;
+    const f2027 = fuvestEditions.find((e) => e.edition === '2027');
+    assert.ok(f2027?.fase1?.id);
+    assert.ok(f2027?.fase2_dia1?.id);
+    assert.ok(f2027?.fase2_dia2?.id);
+
+    // Save 2 discursive items on D1
+    const d1Put = await backend.dispatch('PUT', `/exams/${f2027!.fase2_dia1!.id}/discursive-items`, {
+      items: [
+        { question_number: 1, area: 'FUVEST_D1_POR', max_points: 5, points: 4.5, my_answer: 'Resp 1', expected_answer: 'Esp 1' },
+        { question_number: 2, area: 'FUVEST_D1_POR', max_points: 5, points: 3.5, discount_reason: 'interpretacao' },
+      ],
+    });
+    assert.equal(d1Put.status, 200);
+
+    const fuvestEssay = await backend.dispatch('POST', '/essays', {
+      theme: 'O ser humano é mortal, mas suas criações, nem sempre.',
+      exam_board: 'FUVEST',
+      origin: 'fuvest_past',
+      done_date: today,
+      status: 'graded',
+      rubric_data: {
+        board: 'FUVEST',
+        rubric_version: 'guia_2027',
+        proposta: 1,
+        genero: 'dissertativo_argumentativo',
+        use_two_graders: true,
+        criteria_1: { tema_coletanea_autoria: 4, tipo_genero: 4, coesao_coerencia: 4, norma_vocabulario: 4 },
+        criteria_2: { tema_coletanea_autoria: 2, tipo_genero: 2, coesao_coerencia: 2, norma_vocabulario: 2 },
+        criteria_3: { tema_coletanea_autoria: 3, tipo_genero: 3, coesao_coerencia: 3, norma_vocabulario: 3 },
+        zero_reason: null,
+      },
+    });
+    assert.equal(fuvestEssay.status, 201);
+    assert.equal((fuvestEssay.data as { total: number; max_score: number }).total, 37.5);
+    assert.equal((fuvestEssay.data as { max_score: number }).max_score, 50);
+
     const multiStatsRes = await backend.dispatch('GET', '/stats/full?range=all');
     assert.equal(multiStatsRes.status, 200);
     const multiStats = multiStatsRes.data as {
@@ -362,13 +420,16 @@ test('sql.js local backend handles migrations, tasks, study sessions, stats/full
       vestibularComparison?: Array<{ board: string; essaysCount: number }>;
       unirvPast?: { byDiscipline: Array<{ area: string }> };
       ufgPast?: { byArea: Array<{ area: string }> };
+      fuvestPast?: { editionsTotal: number; byDiscipline: Array<{ area: string }> };
     };
-    assert.equal(multiStats.essays.total, 2);
+    assert.equal(multiStats.essays.total, 3);
     assert.equal(multiStats.essays.avgTotal, null); // No ENEM essay added -> ENEM avg remains null
     assert.ok(multiStats.essays.byBoard?.some((b) => b.board === 'UNIRV' && b.count === 1 && b.avgPercent === 100));
-    assert.equal(multiStats.vestibularComparison?.length, 3);
+    assert.ok(multiStats.essays.byBoard?.some((b) => b.board === 'FUVEST' && b.count === 1 && b.avgPercent === 75));
+    assert.equal(multiStats.vestibularComparison?.length, 4);
     assert.equal(multiStats.unirvPast?.byDiscipline.length, 9);
     assert.equal(multiStats.ufgPast?.byArea.length, 4);
+    assert.ok((multiStats.fuvestPast?.editionsTotal ?? 0) >= 1);
   } finally {
     backend.close();
   }

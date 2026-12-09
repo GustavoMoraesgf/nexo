@@ -168,6 +168,8 @@ export function stripAccents(value: string): string {
 export function normalizeQuery(q: string): string {
   return stripAccents(String(q || ''))
     .toLowerCase()
+    .replace(/[ª]/g, 'a')
+    .replace(/[º]/g, 'o')
     .replace(/\bd-day\b/g, 'dday')
     .replace(/\bcheck-in\b/g, 'checkin')
     .replace(/\bto-do\b/g, 'todo')
@@ -723,6 +725,25 @@ export const ACTIONS: ActionDefinition[] = [
     },
   },
   {
+    id: 'new-essay-fuvest',
+    label: 'Nova redação FUVEST',
+    subtitle: 'Cadastrar redação com os 4 critérios ponderados da FUVEST (0–50)',
+    group: 'Criar',
+    icon: 'FileText',
+    verbs: ['create'],
+    nouns: ['redacao fuvest', 'redacao usp', 'proposta fuvest'],
+    extraKeywords: ['adicionar redacao fuvest', 'nova redacao fuvest', 'criar redacao fuvest'],
+    params: ['title'],
+    primaryRankBoost: 6,
+    run: (deps, params) => {
+      dispatchAfterNav(deps.navigate, '/redacoes', 'enemhub:new-essay', {
+        ...params,
+        board: 'FUVEST',
+        origin: 'fuvest_past',
+      });
+    },
+  },
+  {
     id: 'new-grader',
     label: 'Novo corretor',
     subtitle: 'Cadastrar professor, plataforma ou corretor',
@@ -749,6 +770,24 @@ export const ACTIONS: ActionDefinition[] = [
     primaryRankBoost: 8,
     run: (deps, params) => {
       dispatchAfterNav(deps.navigate, '/simulados', 'enemhub:new-exam', params);
+    },
+  },
+  {
+    id: 'new-exam-fuvest',
+    label: 'Registrar prova ou simulado FUVEST',
+    subtitle: 'Abrir cadastro FUVEST (1ª fase, 2ª fase D1/D2 ou simulado)',
+    group: 'Criar',
+    icon: 'GraduationCap',
+    verbs: ['create', 'start'],
+    nouns: ['prova fuvest', 'simulado fuvest', 'primeira fase fuvest', 'segunda fase fuvest'],
+    extraKeywords: ['registrar prova fuvest', 'lancar prova fuvest', 'novo simulado fuvest', 'fazer simulado fuvest'],
+    params: ['title', 'date'],
+    primaryRankBoost: 6,
+    run: (deps, params) => {
+      dispatchAfterNav(deps.navigate, '/simulados', 'enemhub:new-exam', {
+        ...params,
+        board: 'FUVEST',
+      });
     },
   },
   {
@@ -1124,12 +1163,24 @@ export const ACTIONS: ActionDefinition[] = [
   },
   {
     id: 'open-past-exams',
-    label: 'Abrir Provas Anteriores (ENEM / UniRV / UFG)',
+    label: 'Abrir Provas Anteriores (ENEM / UniRV / UFG / FUVEST)',
     group: 'Abrir',
     icon: 'GraduationCap',
     verbs: ['open'],
     nouns: NOUN_SYNONYMS.provaAnterior,
     run: (deps) => deps.navigate('/enem'),
+  },
+  {
+    id: 'open-fuvest-past',
+    label: 'Abrir FUVEST (USP) — Provas, Fases & Nota Final',
+    subtitle: '1ª Fase, 2ª Fase discursiva, calculadora em 1000 pontos e edições FUVEST',
+    group: 'Abrir',
+    icon: 'GraduationCap',
+    verbs: ['open'],
+    nouns: ['fuvest', 'usp', 'primeira fase', 'segunda fase', '2a fase', '2 fase', 'nota final fuvest'],
+    extraKeywords: ['vestibular fuvest', 'provas fuvest', 'calculadora fuvest', 'calculadora nota final fuvest'],
+    primaryRankBoost: 11,
+    run: (deps) => deps.navigate('/enem?board=fuvest'),
   },
   {
     id: 'open-essays',
@@ -1429,7 +1480,7 @@ export const ACTIONS: ActionDefinition[] = [
   {
     id: 'config-exam-timers',
     label: 'Configurar cronômetros de simulados',
-    subtitle: 'Duração padrão de ENEM, UniRV, UFG e sessões próprias',
+    subtitle: 'Duração padrão de ENEM, UniRV, UFG, FUVEST e sessões próprias',
     group: 'Ajustes',
     icon: 'Timer',
     verbs: ['config', 'open'],

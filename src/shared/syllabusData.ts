@@ -73,11 +73,26 @@ export interface UfgDisciplineMeta {
   competences: UfgCompetenceMeta[];
 }
 
+export interface FuvestDisciplineMeta {
+  id: string;
+  name: string;
+  short: string;
+  areaGroup: 'Linguagens' | 'Matemática' | 'Ciências da Natureza' | 'Ciências Humanas' | 'Redação';
+  examArea: ExamArea | 'RED';
+  color: string;
+  chartMode: 'qualitative';
+  phasePresence: string;
+  summary: string;
+  macros: Array<{ id: string; title: string; note: string; color: string }>;
+  competences: string[];
+}
+
 export interface BoardComparisonPoint {
   discipline: string;
   enemFocus: string;
   unirvFocus: string;
   ufgFocus: string;
+  fuvestFocus: string;
   keyContrast: string;
   color: string;
 }
@@ -125,7 +140,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Ecologia lidera com 31,4% (quase 1/3 da prova), seguida por Fisiologia Animal (6,8%) e Botânica/Bioenergética (6,6%).',
     unirvFocus: 'Foco clínico: Genética (21,5%), Fisiologia Circulatória (19,5%), Nervoso/Endócrino (12,9%), Microbiologia (10,5%) e Imunologia (9,8%). Ecologia, Botânica e Zoologia somam apenas 0,2%.',
     ufgFocus: 'Matriz Integrada (Q49–Q72): Moléculas/Células/Biotecnologia (DNA recombinante), Hereditariedade & Saúde (imunidade/grupos sanguíneos), Ecologia/Biomas Brasileiros, Evolução e Qualidade de Vida (doenças brasileiras e profilaxia).',
-    keyContrast: 'Para a UniRV, priorize Genética e Fisiologia Humana; para ENEM e UFG, equilibre Ecologia/Biomas, Biotecnologia e Saúde Coletiva.',
+    fuvestFocus: 'Guia FUVEST 2027 (1ª e 2ª Fase): Bioenergética celular, DNA/manipulação gênica, heranças (autossômica, ligada ao sexo, mitocondrial), teoria sintética da evolução/especiação, fisiologia humana integrada, parasitoses e impacto ambiental (branqueamento de corais, agrotóxicos).',
+    keyContrast: 'Para a UniRV, priorize Genética e Fisiologia Humana; na FUVEST, espere questões discursivas que integram biologia molecular, evolução e ecologia aplicada.',
     color: '#16A34A',
   },
   {
@@ -133,7 +149,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Físico-Química (33,5%), Química Geral (26,6%) e Orgânica (20,8%), com destaque para Forças Intermoleculares, Estequiometria e Soluções.',
     unirvFocus: 'Funções Inorgânicas (ácidos, bases, sais e óxidos) respondem sozinhas por 38,1% da prova — maior concentração temática de todo o vestibular.',
     ufgFocus: '10 blocos oficiais (Q49–Q72): Transformações & Gases, Estequiometria, Ligações/Intermoleculares, Água/Soluções/Ácidos-Bases, Termoquímica/Eletroquímica/Radioatividade, Cinética, Equilíbrio/pH, Compostos de Carbono, Indústria/Meio Ambiente e Energias.',
-    keyContrast: 'Na UniRV, neutralização inorgânica domina; na UFG e ENEM, conecte transformações químicas a energia, ambiente, polímeros e cotidiano.',
+    fuvestFocus: 'Guia FUVEST 2027: Ligações/geometria/intermoleculares, estequiometria e lei dos gases, concentração/coligativas, termoquímica, cinética, equilíbrio/pH, eletroquímica, química orgânica/polímeros, processos industriais (NH₃, NaOH, petroquímica) e parâmetros ambientais da água/atmosfera.',
+    keyContrast: 'Na UniRV, neutralização inorgânica domina; na FUVEST e UFG, articule raciocínio quantitativo estequiométrico com processos industriais e interpretações moleculares.',
     color: '#059669',
   },
   {
@@ -141,7 +158,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Matemática Básica (33%, com Razão e Proporção = 51%) + Geometria (23%) + Estatística (12%). Interpretação contextualizada.',
     unirvFocus: 'Álgebra (24,9%), Geometria Plana (21,7%) e Geometria Espacial (17,9%) somam quase 2/3 da prova, frequentemente com figuras descritas apenas em texto.',
     ufgFocus: 'Caderno Vespertino (Q25–Q48): 5 eixos oficiais (Numéricos, Geométricos, Estatística/Probabilidade, Algébricos/Funções e Analítica/Sistemas) avaliando grandezas, escalas, modelagem gráfica e dispersão (desvios/variância).',
-    keyContrast: 'Na UniRV, treine visualização geométrica sem imagem; na UFG, domine também desvios/variância, trigonometria no ciclo e geometria analítica.',
+    fuvestFocus: 'Guia FUVEST 2027: Divisibilidade, PA/PG, matemática financeira, sistemas lineares até 3×3, geometria analítica (retas/circunferências), funções (1º/2º grau, modular, exponencial, log, trigonométrica, polinômios), geometria plana/espacial (senos/cossenos, isometrias, inscrição de sólidos) e estatística/probabilidade (quartis, variância).',
+    keyContrast: 'Na FUVEST, a 2ª fase exige demonstração passo a passo em funções, geometria analítica/espacial e combinatória — não basta estimar o resultado.',
     color: '#DC2626',
   },
   {
@@ -149,7 +167,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Eletrodinâmica (24%, circuitos), Dinâmica (18%, trabalho/energia) e Termologia (15%) lideram com abordagem fenomenológica.',
     unirvFocus: 'Termologia e Termodinâmica (19,6%), Eletricidade (13,3%) e Dinâmica (12,4%) em formato dissertativo-numérico disfarçado de V/F.',
     ufgFocus: '7 blocos na Matriz (Q49–Q72): Vetores/SI, Mecânica/Hidrostática, Energia/Trabalho, Gravitação/Universo, Eletricidade/Magnetismo (capacitores, circuitos CC/CA, Faraday), Ondas/Óptica e Calor/Termodinâmica (Carnot).',
-    keyContrast: 'Na UniRV, memorize fórmulas para cálculo numérico exato em V/F; na UFG, articule leis físicas com dispositivos elétricos, óptica, termodinâmica e gravitação.',
+    fuvestFocus: 'Guia FUVEST 2027: Cinemática, dinâmica (Newton, momento linear/colisões), hidrostática/hidrodinâmica, termodinâmica/motores, circuitos elétricos/magnetismo, MHS/ondas/espectroscopia, óptica e Física Moderna (efeito fotoelétrico, semicondutores, radioatividade, evolução estelar).',
+    keyContrast: 'Na UniRV, memorize fórmulas para cálculo exato em V/F; na FUVEST, justifique graficamente e algebricamente cada etapa e esteja pronto para Física Moderna e Hidrodinâmica.',
     color: '#10B981',
   },
   {
@@ -157,7 +176,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'História do Brasil domina (57%), com Brasil República (41%) e Brasil Colônia (31%). História Geral = 32%.',
     unirvFocus: 'Guerra Fria é o assunto nº 1 isolado (29,6%), seguida por Idade Média/Moderna (15,7%) e Revoluções Burguesas (15,7%).',
     ufgFocus: 'Integrada em Humanas (Q73–Q96): Diversidade cultural/indígenas/africanos, Estado/Democracia, Revoluções do séc. XX (Bolchevique, Chinesa, Cubana), Totalitarismos, Ditaduras na América Latina/Estado Novo, Agro-exportação e Luta por Direitos.',
-    keyContrast: 'Para a UniRV, aprofunde Guerra Fria e Europa Moderna; na UFG, conecte movimentos sociais, constituições brasileiras e formação territorial.',
+    fuvestFocus: 'Guia FUVEST 2027 (inclui Filosofia & Sociologia na 1ª Fase): Discursos civilizatórios/imperialismo, capitalismo industrial e crises, Brasil (patrimonialismo, coronelismo, diáspora africana e resistência indígena), ditaduras latino-americanas, modos de produção, lógica/ética e mundo do trabalho/racismo estrutural.',
+    keyContrast: 'Para a UniRV, aprofunde Guerra Fria e Europa Moderna; na FUVEST, cruze fontes históricas com Sociologia e Filosofia em análise crítica interdisciplinar.',
     color: '#0284C7',
   },
   {
@@ -165,7 +185,8 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Geografia Geral (69,2%) + Brasil (30,8%), com destaque para Agrária, Demografia, Geopolítica e Meio Ambiente.',
     unirvFocus: 'Geografia Física (relevo, clima, hidrografia e biomas) concentra 33,7% das questões, com forte leitura de mapas temáticos.',
     ufgFocus: 'Integrada em Humanas (Q73–Q96): Formação territorial e regiões, Vida urbana (segregação/hierarquia), Agronegócio × agricultura familiar, Domínios naturais (relevo, clima, bacias, biomas), Questões ambientais (ZEE/UCs) e Cartografia.',
-    keyContrast: 'Revise classificações climáticas e mapas para UniRV; na UFG, articule cartografia, segregação urbana, campo-cidade e legislação ambiental.',
+    fuvestFocus: 'Guia FUVEST 2027: Raciocínio geográfico multiescalar, cartografia/geotecnologias e desigualdade digital, migrações/geopolítica e organismos (ONU, FMI, OMC), transição demográfica/PEA brasileira, meio técnico-científico-informacional, terras indígenas/quilombolas e América Latina.',
+    keyContrast: 'Revise classificações climáticas e mapas para UniRV; na FUVEST, articule escalas geográficas, cadeias produtivas e conflitos socioambientais contemporâneos.',
     color: '#0EA5E9',
   },
   {
@@ -173,8 +194,18 @@ export const BOARD_COMPARISONS: BoardComparisonPoint[] = [
     enemFocus: 'Interpretação textual (51%) e Introdução à Literatura/Modernismo e autores canônicos sem obra fixa.',
     unirvFocus: 'Português foca interpretação (55%) + morfossintaxe aplicada ao texto; Literatura cobra leitura integral da obra obrigatória do edital.',
     ufgFocus: 'Caderno Matutino (Q01–Q24 + Redação 0–24 pts): 8 eixos oficiais cobrindo Gêneros Discursivos, Práticas Corporais, Artes (Visuais/Teatro/Música/Dança), Literatura Brasileira, Semântica, Argumentação, Norma Culta/Variação e Gêneros Digitais + LEM.',
-    keyContrast: 'Na UniRV, estude a obra obrigatória integralmente; na UFG, inclua Artes/Práticas Corporais/Gêneros Digitais e treine o gênero da Redação (mín. 10,0/24).',
+    fuvestFocus: 'Guia FUVEST 2027: 9 obras literárias obrigatórias (de Nísia Floresta a Djaimilia Pereira de Almeida), Artes (curadoria, patrimônio, hibridismo), Ed. Física (práticas corporais/mídia), Inglês (multissemiose/fake & fact), Português crítico/sintaxe e Redação multiproposta (0–50 pts, 4 critérios ponderados).',
+    keyContrast: 'Na FUVEST, dominar as 9 obras obrigatórias (enredo, intertextualidade e contexto histórico) e saber escolher corretamente 1 das 2 propostas de Redação é decisivo.',
     color: '#D97706',
+  },
+  {
+    discipline: 'Estratégia & Critério de Prova',
+    enemFocus: 'Prova única (2 dias, 180 questões + Redação) corrigida pela TRI: coerência pedagógica valoriza acertos fáceis/médios e evita penalização por chute aleatório.',
+    unirvFocus: '50 questões V/F de somatório parcial por proposições + Redação (0–8,0): cada proposição falsa marcada reduz a pontuação do bloco; título obrigatório na redação.',
+    ufgFocus: '96 questões objetivas em prova única (Matutino + Vespertino) + Redação (0–24,0 pts com nota mínima eliminatória 10,0): exige gestão rigorosa de fôlego no dia inteiro.',
+    fuvestFocus: '2 Fases eliminatórias: errar tudo em um dia (nota zero na 1ª Fase, no Dia 1 ou no Dia 2) elimina o candidato do processo; portanto nunca deixar nenhum dia em branco e sempre assinalar a proposta escolhida na Redação.',
+    keyContrast: 'Na FUVEST, o risco de eliminação exige equilíbrio em todas as etapas (1ª fase, Dia 1 com Redação + 10 discursivas, e Dia 2 com disciplinas específicas).',
+    color: '#F59E0B',
   },
 ];
 
@@ -2305,33 +2336,1208 @@ export const UFG_TOPICS: SyllabusTopicItem[] = [
   },
 ];
 
-export const ALL_SYLLABUS_TOPICS: SyllabusTopicItem[] = [...ENEM_TOPICS, ...UNIRV_TOPICS, ...UFG_TOPICS];
+// =========================================================================
+// 4. PROGRAMA OFICIAL FUVEST 2027 (GUIA DE PROVAS E PROGRAMAS — USP)
+// =========================================================================
+
+export const FUVEST_SYLLABUS_NOTICE =
+  'Programa oficial FUVEST 2027. A prova é interdisciplinar e valoriza interpretação, não só memorização.';
+
+export interface FuvestLiteraryWorkMeta {
+  key: string;
+  slug: string;
+  title: string;
+  author: string;
+  year: number;
+  genre: string;
+  contextNote: string;
+  themes: string[];
+  color: string;
+}
+
+export const FUVEST_LITERARY_WORKS: FuvestLiteraryWorkMeta[] = [
+  {
+    key: 'fuvest:port:obras:opusculo_humanitario',
+    slug: 'opusculo_humanitario',
+    title: 'Opúsculo Humanitário',
+    author: 'Nísia Floresta',
+    year: 1853,
+    genre: 'Ensaio / Prosa Argumentativa',
+    contextNote: 'Brasil Império · Debate pioneiro sobre educação feminina, abolicionismo e formação cívica.',
+    themes: ['Educação feminina', 'Emancipação intelectual', 'Crítica social no século XIX', 'Intertextualidade iluminista'],
+    color: '#D97706',
+  },
+  {
+    key: 'fuvest:port:obras:nebulosas',
+    slug: 'nebulosas',
+    title: 'Nebulosas',
+    author: 'Narcisa Amália',
+    year: 1872,
+    genre: 'Poesia Romântica',
+    contextNote: 'Romantismo brasileiro (3ª geração) · Voz feminina pública na imprensa fluminense e tensão lírico-social.',
+    themes: ['Subjetividade feminina', 'Natureza e melancolia', 'Liberdade e republicanismo', 'Imprensa literária'],
+    color: '#F59E0B',
+  },
+  {
+    key: 'fuvest:port:obras:memorias_de_martha',
+    slug: 'memorias_de_martha',
+    title: 'Memórias de Martha',
+    author: 'Julia Lopes de Almeida',
+    year: 1899,
+    genre: 'Romance Realista/Naturalista',
+    contextNote: 'Virada do século XIX–XX no Rio de Janeiro · Trabalho docente feminino, cortiço e ascensão pelo esforço.',
+    themes: ['Trabalho feminino', 'Pobreza urbana e cortiço', 'Educação e autonomia', 'Realismo crítico'],
+    color: '#EA580C',
+  },
+  {
+    key: 'fuvest:port:obras:caminho_de_pedras',
+    slug: 'caminho_de_pedras',
+    title: 'Caminho de Pedras',
+    author: 'Rachel de Queiroz',
+    year: 1937,
+    genre: 'Romance Modernista (2ª Fase)',
+    contextNote: 'Romance de 30 no Ceará · Militância política, greves operárias e papel da mulher nos anos 1930.',
+    themes: ['Militância e ideologia', 'Maternidade e luto', 'Conflito social no Nordeste urbano', 'Prosa enxuta modernista'],
+    color: '#DC2626',
+  },
+  {
+    key: 'fuvest:port:obras:a_paixao_segundo_gh',
+    slug: 'a_paixao_segundo_gh',
+    title: 'A Paixão Segundo G.H.',
+    author: 'Clarice Lispector',
+    year: 1964,
+    genre: 'Romance Introspectivo (3ª Fase)',
+    contextNote: 'Fluxo de consciência em Ipanema · Ruptura da linguagem convencional e crise existencial.',
+    themes: ['Epifania e linguagem', 'Desumanização e alteridade', 'Classe social (quarto da empregada)', 'Identidade e silêncio'],
+    color: '#7C3AED',
+  },
+  {
+    key: 'fuvest:port:obras:geografia',
+    slug: 'geografia',
+    title: 'Geografia',
+    author: 'Sophia de Mello Breyner Andresen',
+    year: 1967,
+    genre: 'Poesia Portuguesa Contemporânea',
+    contextNote: 'Poesia europeia e mediterrânica sob o salazarismo · Rigor plástico, mito clássico e justiça.',
+    themes: ['Luz, mar e Mediterrâneo', 'Ética da palavra exata', 'Memória grega e tempo', 'Liberdade política'],
+    color: '#0EA5E9',
+  },
+  {
+    key: 'fuvest:port:obras:balada_de_amor_ao_vento',
+    slug: 'balada_de_amor_ao_vento',
+    title: 'Balada de Amor ao Vento',
+    author: 'Paulina Chiziane',
+    year: 1990,
+    genre: 'Romance Moçambicano Contemporâneo',
+    contextNote: 'Primeiro romance publicado por uma mulher em Moçambique · Tradição, colonialidade e poligamia.',
+    themes: ['Oralidade e língua portuguesa em África', 'Patriarcado e poligamia', 'Lobolo e rituais tradicionais', 'Autonomia feminina'],
+    color: '#10B981',
+  },
+  {
+    key: 'fuvest:port:obras:cancao_para_ninar_menino_grande',
+    slug: 'cancao_para_ninar_menino_grande',
+    title: 'Canção para Ninar Menino Grande',
+    author: 'Conceição Evaristo',
+    year: 2018,
+    genre: 'Prosa / Escrevivência Contemporânea',
+    contextNote: 'Literatura afro-brasileira contemporânea · Masculinidades negras, afetividade e memória operária.',
+    themes: ['Escrevivência', 'Masculinidade e afeto negro', 'Herança da escravização e ferrovia', 'Solidariedade entre mulheres'],
+    color: '#EC4899',
+  },
+  {
+    key: 'fuvest:port:obras:a_visao_das_plantas',
+    slug: 'a_visao_das_plantas',
+    title: 'A Visão das Plantas',
+    author: 'Djaimilia Pereira de Almeida',
+    year: 2019,
+    genre: 'Novela / Prosa Contemporânea',
+    contextNote: 'Literatura afro-portuguesa contemporânea · Memória colonial atlântica e o olhar tardio do ex-capitão negreiro.',
+    themes: ['Escravização e pós-memória colonial', 'Jardim como metáfora ética', 'Culpa histórica e silêncio', 'Diálogo com o Atlântico Negro'],
+    color: '#059669',
+  },
+];
+
+export const FUVEST_DISCIPLINES_META: FuvestDisciplineMeta[] = [
+  {
+    id: 'fuvest_port',
+    name: 'Língua Portuguesa & Literatura',
+    short: 'Português & Lit.',
+    areaGroup: 'Linguagens',
+    examArea: 'FUVEST_D1_POR',
+    color: '#D97706',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Dia 1 (10 discursivas)',
+    summary:
+      'Cobra leitura crítica de textos jornalísticos, publicitários, científicos e literários, variação linguística, sintaxe/estilo e as 9 leituras obrigatórias de autoria feminina de 2027.',
+    macros: [
+      { id: 'fv_port_obras', title: 'Obras Literárias Obrigatórias (2027)', note: '9 livros integrais de autoras em língua portuguesa (1853–2019).', color: '#D97706' },
+      { id: 'fv_port_leitura', title: 'Leitura Crítica, Gêneros & Fontes', note: 'Cotejo de fontes, fake news, argumentação, modalização e dialogia.', color: '#F59E0B' },
+      { id: 'fv_port_gram', title: 'Gramática, Sintaxe & Variedade', note: 'Período composto, concordância, regência, retextualização e variação.', color: '#EA580C' },
+      { id: 'fv_port_lit', title: 'Literatura & Contexto Histórico', note: 'Do Classicismo ao Contemporâneo, estéticas indígenas, africanas e latino-americanas.', color: '#EC4899' },
+    ],
+    competences: [
+      'Cotejar fontes fidedignas e identificar vieses, generalizações e mecanismos de persuasão',
+      'Analisar intertextualidade, ironia, polissemia e funções da linguagem',
+      'Relacionar as 9 obras obrigatórias ao contexto histórico-social e entre si',
+      'Dominar sintaxe do período composto, concordância, regência e variação linguística',
+    ],
+  },
+  {
+    id: 'fuvest_red',
+    name: 'Redação FUVEST',
+    short: 'Redação',
+    areaGroup: 'Redação',
+    examArea: 'RED',
+    color: '#F59E0B',
+    chartMode: 'qualitative',
+    phasePresence: '2ª Fase Dia 1 (1 texto · 0 a 50 pts)',
+    summary:
+      'Avalia 4 quesitos ponderados (Tema/Coletânea/Autoria peso 3; Gênero/Tipo peso 2; Coesão/Progressão peso 3; Convenções/Vocabulário peso 2) com escolha obrigatória de 1 entre 2 propostas.',
+    macros: [
+      { id: 'fv_red_propostas', title: 'Escolha de Proposta & Gêneros', note: 'Seleção obrigatória de 1 das 2 propostas (sem marcar = ZERO) e leitura verbo-visual.', color: '#F59E0B' },
+      { id: 'fv_red_criterios', title: '4 Quesitos & Riscos de Zero', note: 'Autoria com fontes verificadas, projeto de texto e prevenção a tangenciamento/cópia.', color: '#D97706' },
+    ],
+    competences: [
+      'Articular textos verbais e multissemióticos da coletânea sem cópia integral',
+      'Atender com precisão ao gênero e à tipologia textual solicitados na proposta',
+      'Sustentar projeto de texto com coesão, coerência e repertório filosófico-literário',
+      'Marcar obrigatoriamente na folha definitiva qual proposta foi escolhida',
+    ],
+  },
+  {
+    id: 'fuvest_ing',
+    name: 'Língua Inglesa',
+    short: 'Inglês',
+    areaGroup: 'Linguagens',
+    examArea: 'FUVEST_D2_ING',
+    color: '#EAB308',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica (algumas carreiras)',
+    summary:
+      'Foca compreensão leitora crítica de textos orais, escritos e multissemióticos (HQs, divulgação científica, redes), vocabulário contextual, modalização e língua franca.',
+    macros: [
+      { id: 'fv_ing_lex', title: 'Léxico, Cognatos & Figuras', note: 'Sinônimos, falsos cognatos, polissemia, phrasal verbs e expressões idiomáticas.', color: '#EAB308' },
+      { id: 'fv_ing_crit', title: 'Leitura Multissemiótica & Fontes', note: 'HQs, tirinhas, divulgação científica, opinião vs fato e fake vs fact.', color: '#F59E0B' },
+      { id: 'fv_ing_gram', title: 'Temporalidade, Modalização & Geopolítica', note: 'Tempos verbais, verbos modais, coesão pronominal e inglês como língua franca.', color: '#CA8A04' },
+    ],
+    competences: [
+      'Identificar ideias centrais, inferências e graus de confiabilidade em fontes em inglês',
+      'Interpretar humor, ironia, trocadilhos (puns) e linguagem verbo-visual',
+      'Reconhecer valores epistêmicos e deônticos de verbos modais e referentes coesivos',
+    ],
+  },
+  {
+    id: 'fuvest_art',
+    name: 'Arte',
+    short: 'Arte',
+    areaGroup: 'Linguagens',
+    examArea: 'FUVEST_D2_ART',
+    color: '#EC4899',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica (Artes)',
+    summary:
+      'Abrange artes visuais, música, teatro, dança e hibridismo: elementos de linguagem, materialidades, mediação cultural (curadoria/museus) e matrizes indígena, africana e europeia.',
+    macros: [
+      { id: 'fv_art_ling', title: 'Linguagens, Materialidades & Criação', note: 'Artes visuais, música, teatro, dança, hibridismo e processos criativos.', color: '#EC4899' },
+      { id: 'fv_art_patr', title: 'Mediação, Patrimônio & Saberes Estéticos', note: 'Museus, curadoria, patrimônio material/imaterial e estética multicultural.', color: '#DB2777' },
+    ],
+    competences: [
+      'Analisar elementos formais e suportes tecnológicos nas quatro linguagens artísticas',
+      'Compreender o papel de museus, galerias, curadoria e patrimônio cultural multicultural',
+      'Relacionar produções artísticas a contextos históricos, filosóficos e sociológicos',
+    ],
+  },
+  {
+    id: 'fuvest_ef',
+    name: 'Educação Física',
+    short: 'Ed. Física',
+    areaGroup: 'Linguagens',
+    examArea: 'FUVEST_D2_EF',
+    color: '#8B5CF6',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica (Ed. Física)',
+    summary:
+      'Trata as práticas corporais (brincadeiras, danças, lutas, esportes e ginásticas) como textos culturais, discutindo saúde, padrões midiáticos, tecnologias digitais e convivência democrática.',
+    macros: [
+      { id: 'fv_ef_cult', title: 'Cultura Corporal, História & Inclusão', note: 'Práticas corporais como patrimônio cultural, preconceitos e gestualidade.', color: '#8B5CF6' },
+      { id: 'fv_ef_midia', title: 'Saúde, Mídia, Corpo & Tecnologias', note: 'Padrões estéticos, suplementos, sedentarismo, redes sociais e lazer.', color: '#A855F7' },
+    ],
+    competences: [
+      'Interpretar brincadeiras, danças, lutas, esportes e ginásticas como textos culturais',
+      'Analisar criticamente padrões de beleza, consumo de suplementos e impacto das mídias',
+      'Relacionar rotinas ativas, qualidade de vida, saúde coletiva e sustentabilidade',
+    ],
+  },
+  {
+    id: 'fuvest_mat',
+    name: 'Matemática',
+    short: 'Matemática',
+    areaGroup: 'Matemática',
+    examArea: 'FUVEST_D2_MAT',
+    color: '#DC2626',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Programa completo de 5 blocos: Números/Grandezas (PA/PG, financeira, bases, erro de medição), Analítica & Sistemas, Funções & Álgebra, Geometria Plana/Espacial e Contagem/Probabilidade/Estatística.',
+    macros: [
+      { id: 'fv_mat_num', title: 'Números, Grandezas & Financeira', note: 'Divisibilidade, PA/PG, SI, bases numéricas, algarismos significativos e juros.', color: '#DC2626' },
+      { id: 'fv_mat_alg', title: 'Funções, Álgebra & Trigonometria', note: '1º/2º grau, polinômios, modular, exp/log, trigonometria e funções por partes.', color: '#EF4444' },
+      { id: 'fv_mat_geo', title: 'Geometria Plana, Espacial & Analítica', note: 'Triângulos, isometrias/homotetias, sólidos/troncos, retas, circunferências e 3×3.', color: '#F97316' },
+      { id: 'fv_mat_prob', title: 'Contagem, Probabilidade & Estatística', note: 'Combinatória, probabilidade condicional, dispersão (variância/DP) e quartis.', color: '#B91C1C' },
+    ],
+    competences: [
+      'Modelar situações algébricas e trigonométricas com rigor dedutivo na 2ª fase',
+      'Combinar geometria sintética, transformações geométricas (isometrias) e analítica',
+      'Analisar amostras, box-plots, quartis e probabilidades condicionais',
+    ],
+  },
+  {
+    id: 'fuvest_fis',
+    name: 'Física',
+    short: 'Física',
+    areaGroup: 'Ciências da Natureza',
+    examArea: 'FUVEST_D2_FIS',
+    color: '#0D9488',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Cobre grandezas, mecânica clássica/gravitação, fluidos, termodinâmica/motores, eletromagnetismo/matriz energética, ondas/óptica e Física Moderna (efeito fotoelétrico, semicondutores, cosmologia).',
+    macros: [
+      { id: 'fv_fis_mec', title: 'Mecânica, Gravitação & Fluidos', note: 'Cinemática, Newton, energia, momento linear/colisões, Kepler e empuxo/vazão.', color: '#0D9488' },
+      { id: 'fv_fis_term', title: 'Termologia & Termodinâmica', note: 'Calorimetria, dilatação, leis da termodinâmica, ciclos/motores e efeito estufa.', color: '#14B8A6' },
+      { id: 'fv_fis_elet', title: 'Eletromagnetismo & Energia', note: 'Coulomb, circuitos, magnetismo e matriz elétrica (nuclear, solar, hidro).', color: '#0284C7' },
+      { id: 'fv_fis_ond_mod', title: 'Ondas, Óptica & Física Moderna', note: 'MHS, som/dB, espectroscopia, reflexão/refração, semicondutores, Big Bang e nuclear.', color: '#6366F1' },
+    ],
+    competences: [
+      'Aplicar leis de conservação (energia e momento) e hidrodinâmica a problemas reais',
+      'Relacionar máquinas térmicas, geração de energia e efeitos climáticos',
+      'Explicar fenômenos quânticos, semicondutores e espectroscopia com base científica',
+    ],
+  },
+  {
+    id: 'fuvest_qui',
+    name: 'Química',
+    short: 'Química',
+    areaGroup: 'Ciências da Natureza',
+    examArea: 'FUVEST_D2_QUI',
+    color: '#059669',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Explora estrutura atômica, forças intermoleculares, estequiometria, gases, soluções/coligativas, termoquímica, cinética, equilíbrio/pH, eletroquímica, orgânica/polímeros, indústria e química ambiental.',
+    macros: [
+      { id: 'fv_qui_ger', title: 'Estrutura, Ligações & Estequiometria', note: 'Modelos atômicos, periódica, polaridade, forças intermoleculares e mol/gases.', color: '#059669' },
+      { id: 'fv_qui_fis', title: 'Soluções, Termo, Cinética & Equilíbrio', note: 'Coligativas/osmose, ácidos-bases/pH, entalpia, cinética, equilíbrio e eletroquímica.', color: '#10B981' },
+      { id: 'fv_qui_org', title: 'Orgânica, Indústria & Meio Ambiente', note: 'Isomeria, polímeros, processos (NH₃, H₂SO₄, NaOH), ciclos biogeoquímicos e água (OD).', color: '#16A34A' },
+    ],
+    competences: [
+      'Relacionar estrutura molecular e interações intermoleculares às propriedades físicas',
+      'Equacionar cálculos estequiométricos, termoquímicos, de equilíbrio e eletroquímicos',
+      'Analisar rotas químicas industriais, polímeros e impactos em água e atmosfera',
+    ],
+  },
+  {
+    id: 'fuvest_bio',
+    name: 'Biologia',
+    short: 'Biologia',
+    areaGroup: 'Ciências da Natureza',
+    examArea: 'FUVEST_D2_BIO',
+    color: '#16A34A',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Envolve citologia/bioenergética, divisão celular, genética molecular/heranças, teoria sintética da evolução/adaptações, ecologia climática, fisiologia integrada e patologias humanas/parasitoses.',
+    macros: [
+      { id: 'fv_bio_cel', title: 'Citologia, Metabolismo & Genética', note: 'Pro/eucariontes, fotossíntese/respiração, mitose/meiose, DNA e heranças.', color: '#16A34A' },
+      { id: 'fv_bio_evo', title: 'Evolução, Adaptações & Ecologia', note: 'Teoria sintética, filogenia, teias, ciclos, corais e erosão/desmatamento.', color: '#22C55E' },
+      { id: 'fv_bio_fis', title: 'Fisiologia Humana & Saúde Coletiva', note: 'Sistemas integrados, nutrição, ISTs, viroses, bacterioses, parasitoses e vacinas.', color: '#15803D' },
+    ],
+    competences: [
+      'Interpretar experimentos de bioenergética, manipulação do DNA e heredogramas',
+      'Relacionar mecanismos evolutivos e interações ecológicas a mudanças climáticas',
+      'Associar fisiologia sistêmica, ciclos de parasitoses e saneamento básico',
+    ],
+  },
+  {
+    id: 'fuvest_fil',
+    name: 'Filosofia',
+    short: 'Filosofia',
+    areaGroup: 'Ciências Humanas',
+    examArea: 'FUVEST_D2_FIL',
+    color: '#7C3AED',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Cobre história da filosofia (Pré-socráticos a Arendt/Beauvoir), metafísica, epistemologia/teoria crítica, ética e política, estética, lógica/falácias e antropologia filosófica (espetáculo, corpo, gênero).',
+    macros: [
+      { id: 'fv_fil_hist', title: 'História da Filosofia & Metafísica', note: 'Antiga, Medieval, Moderna (Descartes–Kant) e Contemporânea (Marx, Arendt, Beauvoir).', color: '#7C3AED' },
+      { id: 'fv_fil_epist', title: 'Epistemologia, Lógica & Estética', note: 'Fé × razão, ceticismo, teoria crítica, dedução/indução, falácias e belo.', color: '#8B5CF6' },
+      { id: 'fv_fil_et', title: 'Ética, Política & Antropologia Filosófica', note: 'Virtudes, bioética, soberania, neoliberalismo, cultura, espetáculo e finitude.', color: '#6366F1' },
+    ],
+    competences: [
+      'Distinguir correntes metafísicas e epistemológicas clássicas e contemporâneas',
+      'Analisar argumentos válidos, induções e falácias formais/informais',
+      'Aplicar conceitos ético-políticos e antropológicos a dilemas da sociedade atual',
+    ],
+  },
+  {
+    id: 'fuvest_geo',
+    name: 'Geografia',
+    short: 'Geografia',
+    areaGroup: 'Ciências Humanas',
+    examArea: 'FUVEST_D2_GEO',
+    color: '#0EA5E9',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Integra espaço-natureza-trabalho, conflitos pela terra, cartografia/geotecnologias e desigualdade digital, geopolítica e organismos internacionais, demografia brasileira, meio técnico-informacional e América Latina.',
+    macros: [
+      { id: 'fv_geo_esp', title: 'Espaço, Cartografia & Natureza', note: 'Sociedades tradicionais × industriais, geotecnologias, escalas e clima/desastres.', color: '#0EA5E9' },
+      { id: 'fv_geo_pop', title: 'Geopolítica, Migrações & Demografia', note: 'ONU/FMI/OMC/OCDE, fronteiras, transição demográfica e PEA no Brasil.', color: '#0284C7' },
+      { id: 'fv_geo_prod', title: 'DIT, Cadeias Produtivas & América Latina', note: 'Meio técnico-informacional, terras indígenas/quilombolas, resíduos e trabalho.', color: '#0369A1' },
+    ],
+    competences: [
+      'Empregar raciocínio geográfico multiescalar e interpretar mapas temáticos',
+      'Correlacionar organismos multilaterais, fluxos de capital e dinâmicas demográficas',
+      'Avaliar conflitos agrários/urbanos, trabalho análogo à escravidão e América Latina',
+    ],
+  },
+  {
+    id: 'fuvest_his',
+    name: 'História',
+    short: 'História',
+    areaGroup: 'Ciências Humanas',
+    examArea: 'FUVEST_D2_HIS',
+    color: '#2563EB',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Examina narrativas históricas globais (América, África, Ásia, Europa, Oriente Médio), imperialismo e capitalismo, Brasil colonial/imperial/republicano, resistência negra/indígena, ditaduras e cidadania.',
+    macros: [
+      { id: 'fv_his_glob', title: 'Narrativas Globais, Impérios & Séc. XX', note: 'Discursos civilizatórios, Industrialização, Rev. Russa/Mexicana e xenofobia.', color: '#2563EB' },
+      { id: 'fv_his_br', title: 'Brasil: Patrimonialismo, Escravidão & Lutas', note: 'Coronelismo, clientelismo, diáspora africana e resistência indígena/negra.', color: '#1D4ED8' },
+      { id: 'fv_his_pol', title: 'Ditaduras, Direitos Humanos & Trabalho', note: 'América Latina, Apartheid, pensamento liberal, cidadania e leis trabalhistas.', color: '#3B82F6' },
+    ],
+    competences: [
+      'Questionar dicotomias civilizatórias em processos de colonização e imperialismo',
+      'Analisar permanências do patrimonialismo, patriarcalismo e escravismo no Brasil',
+      'Comparar regimes democráticos, autoritários e evolução dos Direitos Humanos',
+    ],
+  },
+  {
+    id: 'fuvest_soc',
+    name: 'Sociologia',
+    short: 'Sociologia',
+    areaGroup: 'Ciências Humanas',
+    examArea: 'FUVEST_D2_SOC',
+    color: '#06B6D4',
+    chartMode: 'qualitative',
+    phasePresence: '1ª Fase (CG) + 2ª Fase Específica',
+    summary:
+      'Aborda clássicos (Durkheim, Weber, Marx), raça/racismo estrutural, pesquisa sociológica, indústria cultural e algoritmos/bolhas, Pensamento Social Brasileiro, urbanização/gentrificação, trabalho/plataformização e ações afirmativas.',
+    macros: [
+      { id: 'fv_soc_teor', title: 'Clássicos, Pesquisa & Raça/Etnia', note: 'Fatos sociais, racionalização, conflitos de classe, racismo e eugenia.', color: '#06B6D4' },
+      { id: 'fv_soc_cult', title: 'Cultura, Algoritmos & Pensamento Brasileiro', note: 'Indústria cultural, bolhas digitais/fake news, vida caipira e subdesenvolvimento.', color: '#0891B2' },
+      { id: 'fv_soc_trab', title: 'Cidade, Campo, Trabalho & Direitos', note: 'Gentrificação, questão agrária, plataformização, gênero, laicidade e cotas.', color: '#0E7490' },
+    ],
+    competences: [
+      'Diferenciar senso comum, problemas sociais e formulação de problemas sociológicos',
+      'Analisar cultura de massa, algoritmos digitais e opinião pública contemporânea',
+      'Interpretar transformações do trabalho, segregação urbana e políticas de equidade',
+    ],
+  },
+];
+
+export const FUVEST_TOPICS: SyllabusTopicItem[] = [
+  // --- LÍNGUA PORTUGUESA & LITERATURA: 9 OBRAS OBRIGATÓRIAS 2027 ---
+  ...FUVEST_LITERARY_WORKS.map((w, idx) => ({
+    key: w.key,
+    board: 'FUVEST' as const,
+    area: 'FUVEST_D1_POR' as const,
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Obras Literárias Obrigatórias (2027)',
+    title: `${w.title} (${w.author}, ${w.year}) — ${w.genre}`,
+    percent: null,
+    incidenceLabel: 'Leitura Obrigatória FUVEST 2027',
+    questionHint: `Temas-chave: ${w.themes.join(', ')}`,
+    description: `${w.contextNote} Guia de estudo: organize resumo do enredo/estrutura, personagens ou vozes líricas, temas centrais, contexto histórico e diálogos intertextuais.`,
+    recommendedOrder: idx + 1,
+    defaultStarred: true,
+    priorityTag: 'essencial' as const,
+  })),
+
+  // --- LÍNGUA PORTUGUESA & LITERATURA (PROGRAMA OFICIAL) ---
+  {
+    key: 'fuvest:port:leitura:divulgacao_fontes_cotejo',
+    board: 'FUVEST',
+    area: 'FUVEST_D1_POR',
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Leitura Crítica, Gêneros & Fontes',
+    title: 'Divulgação científica, fidedignidade de fontes, parcialidade/imparcialidade e cotejo contra fake news',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Interpretação',
+    description: 'Análise crítica de textos informativos, publicitários e científicos, verificando autoria, hierarquia de fontes e estratégias argumentativas/de réplica.',
+    recommendedOrder: 10,
+    defaultStarred: true,
+    priorityTag: 'essencial',
+  },
+  {
+    key: 'fuvest:port:leitura:generos_funcoes_dialogia',
+    board: 'FUVEST',
+    area: 'FUVEST_D1_POR',
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Leitura Crítica, Gêneros & Fontes',
+    title: 'Gêneros discursivos, tipologias textuais, funções da linguagem, operadores lógico-discursivos e intertextualidade',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Discursividade',
+    description: 'Artigo, crônica, conto, editorial, ensaio, notícia, propaganda, resenha; citação, paráfrase, paródia e estilização; causa/consequência, tese/argumento.',
+    recommendedOrder: 11,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:port:leitura:semantica_modalizacao_figuras',
+    board: 'FUVEST',
+    area: 'FUVEST_D1_POR',
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Leitura Crítica, Gêneros & Fontes',
+    title: 'Denotação/conotação, polissemia, ambiguidade, figuras de linguagem e modalização (epistêmica, deôntica, apreciativa)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Semântica',
+    description: 'Efeitos de sentido produzidos por escolhas lexicais, impessoalização e recursos estilísticos em prosa, poesia e textos multimodais.',
+    recommendedOrder: 12,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:port:gram:sintaxe_retextualizacao_variacao',
+    board: 'FUVEST',
+    area: 'FUVEST_D1_POR',
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Gramática, Sintaxe & Variedade',
+    title: 'Sintaxe (período composto, concordância, regência), retextualização e variações linguísticas (norma × preconceito)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Gramática Aplicada',
+    description: 'Relações de coordenação/subordinação, estilo, passagem do oral ao escrito, e variações diatópica, diacrônica, diastrática e diafásica.',
+    recommendedOrder: 13,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:port:lit:movimentos_matrizes',
+    board: 'FUVEST',
+    area: 'FUVEST_D1_POR',
+    discipline: 'Língua Portuguesa & Literatura',
+    disciplineId: 'fuvest_port',
+    macroTopic: 'Literatura & Contexto Histórico',
+    title: 'Literatura brasileira, portuguesa, indígena, africana e latino-americana (do Classicismo ao Modernismo e atualidade)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Historiografia Literária',
+    description: 'Relações históricas, estéticas e intertextuais entre movimentos literários e produções de diferentes matrizes culturais.',
+    recommendedOrder: 14,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- REDAÇÃO FUVEST ---
+  {
+    key: 'fuvest:red:propostas:escolha_generos_retorica',
+    board: 'FUVEST',
+    area: 'RED',
+    discipline: 'Redação FUVEST',
+    disciplineId: 'fuvest_red',
+    macroTopic: 'Escolha de Proposta & Gêneros',
+    title: 'Leitura da coletânea verbal/multissemiótica e atendimento ao gênero/proposta escolhida (Proposta 1 vs Proposta 2)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · 2ª Fase Dia 1',
+    description: 'Desde 2026 a FUVEST pode solicitar diferentes gêneros além do dissertativo-argumentativo (ex.: carta, relato). Marcar obrigatoriamente a proposta escolhida evita ZERO.',
+    recommendedOrder: 15,
+    defaultStarred: true,
+    priorityTag: 'essencial',
+  },
+  {
+    key: 'fuvest:red:criterios:quatro_quesitos_autoria',
+    board: 'FUVEST',
+    area: 'RED',
+    discipline: 'Redação FUVEST',
+    disciplineId: 'fuvest_red',
+    macroTopic: '4 Quesitos & Riscos de Zero',
+    title: 'Projeto textual, autoria, interdiscursividade, coesão, convenções da escrita e prevenção de cópia/tangenciamento',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Critérios 1–4',
+    description: 'Critérios ponderados (pesos 3, 2, 3, 2) na escala oficial 0–50 pts: evitar paráfrase mecânica da coletânea, identificação ou fuga ao tema/tipo.',
+    recommendedOrder: 16,
+    defaultStarred: true,
+    priorityTag: 'essencial',
+  },
+
+  // --- LÍNGUA INGLESA ---
+  {
+    key: 'fuvest:ing:lex:vocabulario_figuras_phrasal',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_ING',
+    discipline: 'Língua Inglesa',
+    disciplineId: 'fuvest_ing',
+    macroTopic: 'Léxico, Cognatos & Figuras',
+    title: 'Sinonímia, antonímia, cognatos/falsos cognatos, polissemia, formação de palavras, expressões idiomáticas e phrasal verbs',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Inglês',
+    description: 'Compreensão de sentido contextual, trocadilhos (puns), metáfora, ironia, metonímia, hipérbole e ordem adjetivo-substantivo.',
+    recommendedOrder: 17,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:ing:crit:multissemiose_fake_fact',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_ING',
+    discipline: 'Língua Inglesa',
+    disciplineId: 'fuvest_ing',
+    macroTopic: 'Leitura Multissemiótica & Fontes',
+    title: 'Leitura verbo-visual (HQs, tirinhas, graphic novels), divulgação científica e distinção fato × opinião (fake & fact)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Inglês Crítico',
+    description: 'Interpretação de textos digitais e científicos, distinção entre citação direta e generalização, ambiguidade e réplica crítica.',
+    recommendedOrder: 18,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:ing:gram:tempos_modais_lingua_franca',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_ING',
+    discipline: 'Língua Inglesa',
+    disciplineId: 'fuvest_ing',
+    macroTopic: 'Temporalidade, Modalização & Geopolítica',
+    title: 'Tempos verbais, modalização (may, can, could, might, should, ought to), coesão e inglês como língua franca',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Gramática & Geopolítica',
+    description: 'Referentes anafóricos e catafóricos, variação linguística no mundo anglófono, imperialismo e preconceito linguístico.',
+    recommendedOrder: 19,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- ARTE ---
+  {
+    key: 'fuvest:art:ling:linguagens_materialidades_criacao',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_ART',
+    discipline: 'Arte',
+    disciplineId: 'fuvest_art',
+    macroTopic: 'Linguagens, Materialidades & Criação',
+    title: 'Elementos formais das artes visuais, música, teatro, dança, hibridismo, suportes e processos criativos',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Arte',
+    description: 'Leitura de obras plásticas, cênicas, sonoras e coreográficas, considerando suportes tradicionais e tecnologias contemporâneas.',
+    recommendedOrder: 20,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:art:patr:mediacao_patrimonio_estetica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_ART',
+    discipline: 'Arte',
+    disciplineId: 'fuvest_art',
+    macroTopic: 'Mediação, Patrimônio & Saberes Estéticos',
+    title: 'Curadoria/museus, patrimônio material e imaterial (matrizes indígena, africana e europeia) e saberes estéticos',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Patrimônio & Estética',
+    description: 'Mediação cultural, ação educativa, multiculturalidade e fundamentos de História, Filosofia e Sociologia da Arte.',
+    recommendedOrder: 21,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- EDUCAÇÃO FÍSICA ---
+  {
+    key: 'fuvest:ef:cult:praticas_corporais_inclusao',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_EF',
+    discipline: 'Educação Física',
+    disciplineId: 'fuvest_ef',
+    macroTopic: 'Cultura Corporal, História & Inclusão',
+    title: 'Práticas corporais (brincadeiras, danças, lutas, esportes, ginásticas) como textos culturais, códigos e convivência',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Ed. Física',
+    description: 'História, patrimônio, significados culturais, preconceitos na cultura corporal e leitura da gestualidade, ritmo e táticas.',
+    recommendedOrder: 22,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:ef:midia:corpo_saude_tecnologias',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_EF',
+    discipline: 'Educação Física',
+    disciplineId: 'fuvest_ef',
+    macroTopic: 'Saúde, Mídia, Corpo & Tecnologias',
+    title: 'Corpo na mídia e padrões de beleza, redes sociais, consumo de suplementos, sedentarismo, lazer e sustentabilidade',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Corpo & Saúde',
+    description: 'Autonomia para rotinas saudáveis, impacto das tecnologias digitais e papel social das profissões da Educação Física.',
+    recommendedOrder: 23,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- MATEMÁTICA ---
+  {
+    key: 'fuvest:mat:num:conjuntos_si_papg_financeira',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Números, Grandezas & Financeira',
+    title: 'Divisibilidade/primos, razão/proporção, SI/bases (binária/sexagesimal), algarismos significativos, PA/PG e juros',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Números & Financeira',
+    description: 'Operações nos conjuntos numéricos, erro de medição/arredondamento, progressões aritmética/geométrica, porcentagem e taxas financeiras.',
+    recommendedOrder: 24,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:mat:alg:funcoes_polinomios_exp_log',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Funções, Álgebra & Trigonometria',
+    title: 'Funções (1º/2º grau, modular, racionais, exponencial, logarítmica, por partes) e polinômios (divisão euclidiana)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Base da 1ª e 2ª Fase',
+    description: 'Domínio, imagem, crescimento, composição, inversa, máximos/mínimos, fatoração, equações e inequações algébricas.',
+    recommendedOrder: 25,
+    defaultStarred: true,
+    priorityTag: 'essencial',
+  },
+  {
+    key: 'fuvest:mat:alg:trigonometria_ciclo_identidades',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Funções, Álgebra & Trigonometria',
+    title: 'Trigonometria: graus/radianos, ciclo trigonométrico, seno/cosseno/tangente, identidades e fenômenos periódicos',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Trigonometria',
+    description: 'Equações e gráficos trigonométricos aplicados a movimentos periódicos e relações métricas.',
+    recommendedOrder: 26,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:mat:geo:analitica_retas_circunferencias_sistemas',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Geometria Plana, Espacial & Analítica',
+    title: 'Geometria Analítica (distância, retas, paralelismo/perpendicularidade, circunferências) e sistemas lineares até 3×3',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Essencial Analítica',
+    description: 'Equações de reta e circunferência, interseções e discussão algébrica/geométrica de sistemas lineares 2×2 e 3×3.',
+    recommendedOrder: 27,
+    defaultStarred: true,
+    priorityTag: 'essencial',
+  },
+  {
+    key: 'fuvest:mat:geo:plana_isometrias_homotetias',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Geometria Plana, Espacial & Analítica',
+    title: 'Geometria Plana: congruência/semelhança, leis dos senos/cossenos, polígonos, pavimentações, isometrias e homotetias',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Geometria Plana',
+    description: 'Áreas por composição/decomposição, posições relativas entre retas/círculos e transformações (translação, reflexão, rotação).',
+    recommendedOrder: 28,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:mat:geo:espacial_poliedros_corpos_redondos',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Geometria Plana, Espacial & Analítica',
+    title: 'Geometria Espacial: prismas, pirâmides, cilindro, cone, troncos, esfera, planificações, vistas e sólidos inscritos',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Geometria Espacial',
+    description: 'Áreas laterais/totais, volumes, capacidade e relações métricas em inscrição e circunscrição de sólidos.',
+    recommendedOrder: 29,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:mat:prob:contagem_probabilidade_estatistica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_MAT',
+    discipline: 'Matemática',
+    disciplineId: 'fuvest_mat',
+    macroTopic: 'Contagem, Probabilidade & Estatística',
+    title: 'PFC, arranjos/permutações/combinações, probabilidade condicional e estatística (gráficos, quartis, variância, DP)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Contagem & Dados',
+    description: 'Histograma, box-plot, ramos e folhas, tendência central (média/mediana/moda), coeficiente de variação e independência.',
+    recommendedOrder: 30,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- FÍSICA ---
+  {
+    key: 'fuvest:fis:mec:cinematica_newton_conservacao',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIS',
+    discipline: 'Física',
+    disciplineId: 'fuvest_fis',
+    macroTopic: 'Mecânica, Gravitação & Fluidos',
+    title: 'Grandezas/vetores, cinemática, leis de Newton, trabalho/energia, impulso, momento linear e colisões',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Mecânica',
+    description: 'Modelagem dinâmica, conservação de energia mecânica e quantidade de movimento no espaço e no tempo.',
+    recommendedOrder: 31,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:fis:mec:gravitacao_hidrostatica_hidrodinamica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIS',
+    discipline: 'Física',
+    disciplineId: 'fuvest_fis',
+    macroTopic: 'Mecânica, Gravitação & Fluidos',
+    title: 'Gravitação (Newton e Kepler), hidrostática (pressão e empuxo) e hidrodinâmica (vazão e equação da continuidade)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Gravitação & Fluidos',
+    description: 'Órbitas planetárias, equilíbrio de fluidos e escoamento em condutos.',
+    recommendedOrder: 32,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:fis:term:calorimetria_leis_termodinamica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIS',
+    discipline: 'Física',
+    disciplineId: 'fuvest_fis',
+    macroTopic: 'Termologia & Termodinâmica',
+    title: 'Termometria, calorimetria, dilatação, leis da termodinâmica, ciclos/motores e efeito estufa/aquecimento global',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Termodinâmica',
+    description: 'Trocas e transmissão de calor, rendimento de máquinas térmicas e balanço energético atmosférico.',
+    recommendedOrder: 33,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:fis:elet:eletrostatica_circuitos_matriz',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIS',
+    discipline: 'Física',
+    disciplineId: 'fuvest_fis',
+    macroTopic: 'Eletromagnetismo & Energia',
+    title: 'Eletrostática (Coulomb, campo), eletrodinâmica e circuitos, magnetismo e geração elétrica (nuclear, hidro, solar)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Eletromagnetismo',
+    description: 'Associação de elementos de circuitos, interação eletromagnética e análise de matrizes energéticas.',
+    recommendedOrder: 34,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:fis:ond_mod:ondas_optica_fisica_moderna',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIS',
+    discipline: 'Física',
+    disciplineId: 'fuvest_fis',
+    macroTopic: 'Ondas, Óptica & Física Moderna',
+    title: 'MHS, som/dB, óptica, espectroscopia e Física Moderna (efeito fotoelétrico, semicondutores, radioatividade, Big Bang)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Ondulatória & Moderna',
+    description: 'Inclui quantização, transistores/circuitos integrados, armas nucleares, Relatividade Geral, evolução estelar e modelo padrão.',
+    recommendedOrder: 35,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- QUÍMICA ---
+  {
+    key: 'fuvest:qui:ger:atomistica_ligacoes_intermoleculares',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_QUI',
+    discipline: 'Química',
+    disciplineId: 'fuvest_qui',
+    macroTopic: 'Estrutura, Ligações & Estequiometria',
+    title: 'Modelos atômicos, propriedades periódicas, ligações (iônica/covalente/metálica), geometria, polaridade e forças intermoleculares',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Estrutura da Matéria',
+    description: 'Relação entre ligações intra/intermoleculares, estados físicos e separação de misturas.',
+    recommendedOrder: 36,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:qui:ger:estequiometria_gases_solucoes',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_QUI',
+    discipline: 'Química',
+    disciplineId: 'fuvest_qui',
+    macroTopic: 'Estrutura, Ligações & Estequiometria',
+    title: 'Leis ponderais, mol/Avogadro, estequiometria, lei dos gases, soluções/concentrações e propriedades coligativas (osmose)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Cálculos Químicos',
+    description: 'Relações quantitativas em reações, sistemas gasosos, ácidos/bases/sais/pH e pressão osmótica.',
+    recommendedOrder: 37,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:qui:fis:termo_cinetica_equilibrio_eletroquimica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_QUI',
+    discipline: 'Química',
+    disciplineId: 'fuvest_qui',
+    macroTopic: 'Soluções, Termo, Cinética & Equilíbrio',
+    title: 'Termoquímica (entalpia e energia de ligação), cinética química, equilíbrio químico e eletroquímica/combustão/oxidação',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Físico-Química',
+    description: 'Processos endo/exotérmicos, deslocamento de equilíbrio, pilhas, eletrólise e reações redox.',
+    recommendedOrder: 38,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:qui:org:organica_polimeros_industria_ambiente',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_QUI',
+    discipline: 'Química',
+    disciplineId: 'fuvest_qui',
+    macroTopic: 'Orgânica, Indústria & Meio Ambiente',
+    title: 'Química orgânica/isomeria, polímeros/petroquímica, processos industriais (NH₃, NaOH, CaO) e parâmetros da água (OD)/chuva ácida',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Orgânica & Ambiental',
+    description: 'Obtenção de energia dos alimentos, ciclos (C, H₂O, N, S), atmosfera primária/secundária e tratamento de água/agrotóxicos.',
+    recommendedOrder: 39,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- BIOLOGIA ---
+  {
+    key: 'fuvest:bio:cel:citologia_metabolismo_divisao',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_BIO',
+    discipline: 'Biologia',
+    disciplineId: 'fuvest_bio',
+    macroTopic: 'Citologia, Metabolismo & Genética',
+    title: 'Células pro/eucarióticas e organelas, metabolismo (fotossíntese, respiração aeróbica, fermentação) e mitose/meiose',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Biologia Celular',
+    description: 'Segregação cromossômica, vias energéticas celulares e estrutura funcional das organelas.',
+    recommendedOrder: 40,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:bio:cel:dna_sintese_herancas',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_BIO',
+    discipline: 'Biologia',
+    disciplineId: 'fuvest_bio',
+    macroTopic: 'Citologia, Metabolismo & Genética',
+    title: 'DNA, código genético, síntese proteica, manipulação do DNA e heranças (autossômica, mitocondrial e ligada ao sexo)',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Genética & Biotecnologia',
+    description: 'Transcrição, tradução, heredogramas e biotecnologia aplicada.',
+    recommendedOrder: 41,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+  {
+    key: 'fuvest:bio:evo:evolucao_adaptacoes_ecologia',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_BIO',
+    discipline: 'Biologia',
+    disciplineId: 'fuvest_bio',
+    macroTopic: 'Evolução, Adaptações & Ecologia',
+    title: 'Teoria sintética da evolução, especiação, filogenia, ecologia, branqueamento de corais, desmatamento e microrganismos',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Evolução & Ecologia',
+    description: 'Variabilidade, mutação, evolução humana, adaptações de plantas/animais, cadeias/teias e impactos climáticos.',
+    recommendedOrder: 42,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:bio:fis:fisiologia_parasitoses_vacinas',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_BIO',
+    discipline: 'Biologia',
+    disciplineId: 'fuvest_bio',
+    macroTopic: 'Fisiologia Humana & Saúde Coletiva',
+    title: 'Fisiologia integrada, nutrição/segurança alimentar, sexualidade/ISTs, vacinas, saneamento e parasitoses clássicas',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Fisiologia & Saúde',
+    description: 'Sistemas respiratório, digestório, cardiovascular, urinário, nervoso e endócrino; ciclos de Schistosoma, Ascaris, Ancylostoma, Taenia, Giardia, Trichomonas, Trypanosoma e Plasmodium.',
+    recommendedOrder: 43,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- FILOSOFIA ---
+  {
+    key: 'fuvest:fil:hist:historia_metafisica_epistemologia',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIL',
+    discipline: 'Filosofia',
+    disciplineId: 'fuvest_fil',
+    macroTopic: 'História da Filosofia & Metafísica',
+    title: 'Antiga, Medieval, Moderna e Contemporânea (Hegel, Marx, Husserl, Arendt, Beauvoir), metafísica e epistemologia',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Filosofia',
+    description: 'Idealismo/realismo, monismo/dualismo/materialismo, fé × razão, ceticismo, racionalismo/empirismo, Kant, teoria crítica e saberes originários.',
+    recommendedOrder: 44,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:fil:et:etica_politica_estetica_logica',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_FIL',
+    discipline: 'Filosofia',
+    disciplineId: 'fuvest_fil',
+    macroTopic: 'Ética, Política & Antropologia Filosófica',
+    title: 'Ética (deontologia/consequencialismo/virtudes/bioética), política, estética, lógica/falácias e antropologia filosófica',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Ética, Lógica & Cultura',
+    description: 'Soberania, liberalismo/socialismo/neoliberalismo, dedução/indução, belo/feio, trabalho, sociedade do espetáculo, corporalidade, gênero e finitude.',
+    recommendedOrder: 45,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- GEOGRAFIA ---
+  {
+    key: 'fuvest:geo:esp:espaco_cartografia_geotecnologias',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_GEO',
+    discipline: 'Geografia',
+    disciplineId: 'fuvest_geo',
+    macroTopic: 'Espaço, Cartografia & Natureza',
+    title: 'Espaço/natureza/trabalho, conflitos pela terra, cartografia temática, geotecnologias, desigualdade digital e escalas',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Geografia',
+    description: 'Sociedades tradicionais × urbano-industriais, patrimônio natural/turismo sustentável e raciocínio geográfico local/regional/global.',
+    recommendedOrder: 46,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:geo:pop:migracoes_geopolitica_demografia',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_GEO',
+    discipline: 'Geografia',
+    disciplineId: 'fuvest_geo',
+    macroTopic: 'Geopolítica, Migrações & Demografia',
+    title: 'Migrações, fluxos de capitais, geopolítica/territorialidade, organismos (ONU, FMI, OMC, OCDE, BM) e transição demográfica/PEA',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Geopolítica & População',
+    description: 'Desigualdade territorial, dinâmica populacional brasileira, riscos/desastres e acordos ambientais climáticos.',
+    recommendedOrder: 47,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:geo:prod:dit_meio_informacional_latam',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_GEO',
+    discipline: 'Geografia',
+    disciplineId: 'fuvest_geo',
+    macroTopic: 'DIT, Cadeias Produtivas & América Latina',
+    title: 'DIT/meio técnico-científico-informacional, cadeias produtivas, resíduos, trabalho análogo à escravidão e América Latina',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Produção & Território',
+    description: 'Terras indígenas e quilombolas, conflitos territoriais e fluxos migratórios latino-americanos.',
+    recommendedOrder: 48,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+
+  // --- HISTÓRIA ---
+  {
+    key: 'fuvest:his:glob:narrativas_imperialismo_sec20',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_HIS',
+    discipline: 'História',
+    disciplineId: 'fuvest_his',
+    macroTopic: 'Narrativas Globais, Impérios & Séc. XX',
+    title: 'Narrativas históricas globais, discursos civilizatórios/imperialismo, capitalismo industrial, 1ª Guerra e Rev. Mexicana/Russa',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · História Geral',
+    description: 'Oriente Médio, Ásia, Europa, América e África; Estados nacionais, patrimônio histórico, migrações/xenofobia e vanguardas juvenis.',
+    recommendedOrder: 49,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:his:br:patrimonialismo_escravidao_ditaduras',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_HIS',
+    discipline: 'História',
+    disciplineId: 'fuvest_his',
+    macroTopic: 'Brasil: Patrimonialismo, Escravidão & Lutas',
+    title: 'Brasil (patrimonialismo, coronelismo, clientelismo, escravidão/diáspora, resistência indígena), ditaduras e Apartheid',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Brasil & América Latina',
+    description: 'Legados da escravidão, populismo e golpes/ditaduras latino-americanas, ciência ilustrada, cidadania/Direitos Humanos e trabalho.',
+    recommendedOrder: 50,
+    defaultStarred: true,
+    priorityTag: 'alta',
+  },
+
+  // --- SOCIOLOGIA ---
+  {
+    key: 'fuvest:soc:teor:classicos_pesquisa_racismo',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_SOC',
+    discipline: 'Sociologia',
+    disciplineId: 'fuvest_soc',
+    macroTopic: 'Clássicos, Pesquisa & Raça/Etnia',
+    title: 'Sociologia clássica, pesquisa quanti/quali, racismo (estrutural/institucional/injúria), democracia racial e eugenia',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Teoria & Raça',
+    description: 'Senso comum × ciência, etnocentrismo, colonialismo, relativismo cultural e multiculturalismo.',
+    recommendedOrder: 51,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:soc:cult:industria_cultural_algoritmos_br',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_SOC',
+    discipline: 'Sociologia',
+    disciplineId: 'fuvest_soc',
+    macroTopic: 'Cultura, Algoritmos & Pensamento Brasileiro',
+    title: 'Indústria cultural, algoritmos/bolhas digitais/fake news, sociedade de consumo e Pensamento Social Brasileiro',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Cultura & Digital',
+    description: 'Razão instrumental, obsolescência programada, distinção social, formação do povo brasileiro, vida caipira e subdesenvolvimento.',
+    recommendedOrder: 52,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+  {
+    key: 'fuvest:soc:trab:cidade_campo_plataformizacao_cotas',
+    board: 'FUVEST',
+    area: 'FUVEST_D2_SOC',
+    discipline: 'Sociologia',
+    disciplineId: 'fuvest_soc',
+    macroTopic: 'Cidade, Campo, Trabalho & Direitos',
+    title: 'Segregação/gentrificação/direito à cidade, questão agrária, plataformização, gênero, laicidade, cotas e negacionismo',
+    percent: null,
+    incidenceLabel: 'Guia FUVEST 2027 · Trabalho & Sociedade',
+    description: 'Globalização, refugiados, fordismo ao toyotismo, terceirização, dupla/tripla jornada, pluralismo religioso e ações afirmativas.',
+    recommendedOrder: 53,
+    defaultStarred: false,
+    priorityTag: 'media',
+  },
+];
+
+export const ALL_SYLLABUS_TOPICS: SyllabusTopicItem[] = [...ENEM_TOPICS, ...UNIRV_TOPICS, ...UFG_TOPICS, ...FUVEST_TOPICS];
 
 /**
- * Sugere tópicos dos relatórios (ENEM Anatomy, UniRV Medicina e Matriz UFG) com base na área/disciplina selecionada.
+ * Sugere tópicos dos relatórios (ENEM Anatomy, UniRV Medicina, Matriz UFG e Programa FUVEST 2027) com base na área/disciplina selecionada.
  */
 export function suggestTopicsForArea(area: ExamArea | string, boardHint?: ExamBoard): SyllabusTopicItem[] {
-  const effectiveBoard: ExamBoard | undefined =
+  const areaStr = String(area || '');
+  const effectiveBoard: ExamBoard =
     boardHint ??
-    (String(area).startsWith('UNIRV_') ? 'UNIRV' : String(area).startsWith('UFG_') ? 'UFG' : 'ENEM');
+    (areaStr.startsWith('UNIRV_')
+      ? 'UNIRV'
+      : areaStr.startsWith('UFG_')
+        ? 'UFG'
+        : areaStr.startsWith('FUVEST_') || areaStr.startsWith('fuvest:') || areaStr.startsWith('fuvest_')
+          ? 'FUVEST'
+          : 'ENEM');
 
   if (effectiveBoard === 'UNIRV') {
-    const exact = UNIRV_TOPICS.filter((t) => t.area === area);
+    const exact = UNIRV_TOPICS.filter((t) => t.area === areaStr);
     if (exact.length > 0) return exact;
   }
 
   if (effectiveBoard === 'UFG') {
-    const exactUfg = UFG_TOPICS.filter((t) => t.area === area);
+    const exactUfg = UFG_TOPICS.filter((t) => t.area === areaStr);
     if (exactUfg.length > 0) return exactUfg;
+  }
+
+  if (effectiveBoard === 'FUVEST') {
+    if (areaStr === 'FUVEST_CG') {
+      return [...FUVEST_TOPICS].sort((a, b) => Number(b.defaultStarred) - Number(a.defaultStarred) || a.recommendedOrder - b.recommendedOrder);
+    }
+    if (areaStr === 'FUVEST_D1_LING') {
+      return FUVEST_TOPICS.filter((t) =>
+        t.area === 'FUVEST_D1_POR' || t.area === 'FUVEST_D2_ING' || t.area === 'FUVEST_D2_ART' || t.area === 'FUVEST_D2_EF'
+      );
+    }
+    if (areaStr === 'FUVEST_D2_AREA_MT') {
+      return FUVEST_TOPICS.filter((t) => t.area === 'FUVEST_D2_MAT');
+    }
+    if (areaStr === 'FUVEST_D2_AREA_CN') {
+      return FUVEST_TOPICS.filter((t) => t.area === 'FUVEST_D2_FIS' || t.area === 'FUVEST_D2_QUI' || t.area === 'FUVEST_D2_BIO');
+    }
+    if (areaStr === 'FUVEST_D2_AREA_CH') {
+      return FUVEST_TOPICS.filter(
+        (t) => t.area === 'FUVEST_D2_HIS' || t.area === 'FUVEST_D2_GEO' || t.area === 'FUVEST_D2_FIL' || t.area === 'FUVEST_D2_SOC'
+      );
+    }
+    const exactFuvest = FUVEST_TOPICS.filter((t) => t.area === areaStr || t.disciplineId === areaStr || t.key === areaStr);
+    if (exactFuvest.length > 0) return exactFuvest;
+    if (areaStr.startsWith('fuvest:')) return FUVEST_TOPICS;
   }
 
   // Fallback / ENEM area mapping
   const normalizedEnemArea: EnemExamArea =
-    area === 'UFG_L' || area === 'LC' || area === 'UNIRV_POR' || area === 'UNIRV_LIT' || area === 'UNIRV_ING'
+    areaStr === 'UFG_L' ||
+    areaStr === 'LC' ||
+    areaStr === 'UNIRV_POR' ||
+    areaStr === 'UNIRV_LIT' ||
+    areaStr === 'UNIRV_ING' ||
+    areaStr === 'FUVEST_D1_POR' ||
+    areaStr === 'FUVEST_D1_LING' ||
+    areaStr === 'FUVEST_D2_ING' ||
+    areaStr === 'FUVEST_D2_ART' ||
+    areaStr === 'FUVEST_D2_EF'
       ? 'LC'
-      : area === 'UFG_CH' || area === 'CH' || area === 'UNIRV_HIS' || area === 'UNIRV_GEO'
+      : areaStr === 'UFG_CH' ||
+          areaStr === 'CH' ||
+          areaStr === 'UNIRV_HIS' ||
+          areaStr === 'UNIRV_GEO' ||
+          areaStr === 'FUVEST_D2_HIS' ||
+          areaStr === 'FUVEST_D2_GEO' ||
+          areaStr === 'FUVEST_D2_FIL' ||
+          areaStr === 'FUVEST_D2_SOC' ||
+          areaStr === 'FUVEST_D2_AREA_CH'
         ? 'CH'
-        : area === 'UFG_CN' || area === 'CN' || area === 'UNIRV_BIO' || area === 'UNIRV_QUI' || area === 'UNIRV_FIS'
+        : areaStr === 'UFG_CN' ||
+            areaStr === 'CN' ||
+            areaStr === 'UNIRV_BIO' ||
+            areaStr === 'UNIRV_QUI' ||
+            areaStr === 'UNIRV_FIS' ||
+            areaStr === 'FUVEST_D2_FIS' ||
+            areaStr === 'FUVEST_D2_QUI' ||
+            areaStr === 'FUVEST_D2_BIO' ||
+            areaStr === 'FUVEST_D2_AREA_CN'
           ? 'CN'
           : 'MT';
 
@@ -2339,9 +3545,10 @@ export function suggestTopicsForArea(area: ExamArea | string, boardHint?: ExamBo
 }
 
 export function deriveBoardFromError(area: string, explicitBoard?: string | null, examBoard?: string | null): ExamBoard {
-  if (explicitBoard === 'ENEM' || explicitBoard === 'UNIRV' || explicitBoard === 'UFG') return explicitBoard;
-  if (examBoard === 'ENEM' || examBoard === 'UNIRV' || examBoard === 'UFG') return examBoard;
+  if (explicitBoard === 'ENEM' || explicitBoard === 'UNIRV' || explicitBoard === 'UFG' || explicitBoard === 'FUVEST') return explicitBoard;
+  if (examBoard === 'ENEM' || examBoard === 'UNIRV' || examBoard === 'UFG' || examBoard === 'FUVEST') return examBoard;
   if (String(area).startsWith('UNIRV_')) return 'UNIRV';
   if (String(area).startsWith('UFG_')) return 'UFG';
+  if (String(area).startsWith('FUVEST_') || String(area).startsWith('fuvest:')) return 'FUVEST';
   return 'ENEM';
 }

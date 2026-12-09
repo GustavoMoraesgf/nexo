@@ -12,6 +12,7 @@ export type ErrorOriginTypeFilter =
   | 'enem_past'
   | 'unirv_past'
   | 'ufg_past'
+  | 'fuvest_past'
   | 'standalone';
 
 export type ErrorPeriodFilter = 'ALL' | 'today' | '7d' | '30d' | '90d' | 'custom';
@@ -27,7 +28,7 @@ export interface NormalizedErrorNote extends ErrorNote {
   originUnitKey: string;
   originUnitLabel: string;
   originUnitSortDate: string;
-  inferredOriginKind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'standalone';
+  inferredOriginKind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'standalone';
 }
 
 export interface ErrorFilterCriteria {
@@ -115,7 +116,8 @@ function inferOriginKind(
       err.session_kind === 'custom' ||
       err.session_kind === 'enem_past' ||
       err.session_kind === 'unirv_past' ||
-      err.session_kind === 'ufg_past'
+      err.session_kind === 'ufg_past' ||
+      err.session_kind === 'fuvest_past'
     ) {
       return err.session_kind;
     }
@@ -129,6 +131,7 @@ function inferOriginKind(
   if (/\b(prova\s+antiga|edi[cç][aã]o\s+anterior|vestibular|ppl|reaplica[cç][aã]o)\b/i.test(originLower)) {
     if (resolvedBoard === 'UNIRV') return 'unirv_past';
     if (resolvedBoard === 'UFG') return 'ufg_past';
+    if (resolvedBoard === 'FUVEST') return 'fuvest_past';
     return 'enem_past';
   }
   if (/\benem\s*(19|20)\d{2}\b/i.test(originLower)) {
@@ -139,6 +142,9 @@ function inferOriginKind(
   }
   if (/\bufg\s*(19|20)\d{2}\b/i.test(originLower)) {
     return 'ufg_past';
+  }
+  if (/\bfuvest\s*(19|20)\d{2}\b/i.test(originLower)) {
+    return 'fuvest_past';
   }
 
   return 'standalone';
@@ -196,7 +202,8 @@ export function matchesOriginTypeFilter(
       return (
         err.inferredOriginKind === 'enem_past' ||
         err.inferredOriginKind === 'unirv_past' ||
-        err.inferredOriginKind === 'ufg_past'
+        err.inferredOriginKind === 'ufg_past' ||
+        err.inferredOriginKind === 'fuvest_past'
       );
     case 'enem_past':
       return err.inferredOriginKind === 'enem_past';
@@ -204,6 +211,8 @@ export function matchesOriginTypeFilter(
       return err.inferredOriginKind === 'unirv_past';
     case 'ufg_past':
       return err.inferredOriginKind === 'ufg_past';
+    case 'fuvest_past':
+      return err.inferredOriginKind === 'fuvest_past';
     case 'standalone':
       return err.exam_id == null && err.inferredOriginKind === 'standalone';
     default:

@@ -14,6 +14,7 @@ import {
   Trash2,
   X,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Edit3,
   Image as ImageIcon,
@@ -59,11 +60,15 @@ import { useAppStore } from '../stores/useAppStore';
 import { BoardBadge, BoardRubricDetail } from '../components/BoardEssayRubricFields';
 import { StandardEssayModal } from '../components/StandardEssayModal';
 import { ExamDiagnosticsOverview, ExamPostDiagnosticsCard } from '../components/ExamDiagnosticsPanel';
+import { FuvestFinalScoreCalculator } from '../components/FuvestFinalScoreCalculator';
+import { FuvestDiscursiveEditor } from '../components/FuvestDiscursiveEditor';
 import {
   ALL_EXAM_BLOCK_META,
   COMPETENCIES,
   EXAM_BOARD_META,
   FOREIGN_LANGUAGES,
+  FUVEST_DAY2_DISCIPLINE_AREAS,
+  FUVEST_DAY2_V2028_TYPES,
   GABARITO_CHOICES,
   SUBJECT_COLOR_PALETTE,
   UFG_AREAS,
@@ -74,6 +79,8 @@ import {
   applyGabaritoAction,
   applyUniRvVfAction,
   computeEffectiveQuestions,
+  computeFuvestDayScore,
+  computeFuvestPhase1Score,
   computeStudyDay,
   extractGabaritoWrongQuestions,
   formatDateBR,
@@ -99,8 +106,13 @@ import {
   type ExamBoard,
   type ExamDeliveryMode,
   type ExamDiagnosticsPayload,
+  type ExamFile,
   type ExamSession,
   type ForeignLanguageChoice,
+  type FuvestDay2Type,
+  type FuvestFormat,
+  type FuvestPastEdition,
+  type FuvestPhase,
   type GabaritoChoice,
   type GabaritoMap,
   type Repertoire,
@@ -167,6 +179,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   const [enemYears, setEnemYears] = useState<EnemYearSummary[]>([]);
   const [unirvEditions, setUnirvEditions] = useState<UniRvPastEdition[]>([]);
   const [ufgEditions, setUfgEditions] = useState<UfgPastEdition[]>([]);
+  const [fuvestEditions, setFuvestEditions] = useState<FuvestPastEdition[]>([]);
   const [graders, setGraders] = useState<EssayGrader[]>([]);
   const [axes, setAxes] = useState<Axis[]>([]);
   const [repertoires, setRepertoires] = useState<Repertoire[]>([]);
@@ -175,24 +188,37 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   const [selectedExam, setSelectedExam] = useState<Exam | null>(null);
   const [diagnostics, setDiagnostics] = useState<ExamDiagnosticsPayload | null>(null);
 
-  // Provas Anteriores states (ENEM / UniRV / UFG)
+  // Provas Anteriores states (ENEM / UniRV / UFG / FUVEST)
   const [pastBoard, setPastBoard] = useState<ExamBoard>('ENEM');
   const [selectedEnemKey, setSelectedEnemKey] = useState<string | null>(null);
   const [selectedEnemDay, setSelectedEnemDay] = useState<1 | 2>(1);
   const [selectedUniRvEdition, setSelectedUniRvEdition] = useState<string | null>(null);
   const [selectedUfgEdition, setSelectedUfgEdition] = useState<string | null>(null);
   const [selectedUfgShift, setSelectedUfgShift] = useState<'matutino' | 'vespertino'>('matutino');
+  const [selectedFuvestEdition, setSelectedFuvestEdition] = useState<string | null>(null);
+  const [selectedFuvestPhase, setSelectedFuvestPhase] = useState<FuvestPhase>('fase1');
   const [compareEditionA, setCompareEditionA] = useState<string>('2024::Regular');
   const [compareEditionB, setCompareEditionB] = useState<string>('2023::Regular');
   const [showCompare, setShowCompare] = useState(false);
 
-  // Add UniRV/UFG Past Edition modal
+  // Add UniRV/UFG/FUVEST Past Edition modal
   const [addPastOpen, setAddPastOpen] = useState(false);
   const [newPastEdition, setNewPastEdition] = useState('2026/2');
   const [newPastColor, setNewPastColor] = useState('#10B981');
   const [newPastLang, setNewPastLang] = useState<ForeignLanguageChoice>('Inglês');
   const [newPastBooklet, setNewPastBooklet] = useState<UfgBookletType>('Tipo A');
   const [newPastUniRvModel, setNewPastUniRvModel] = useState<UniRvModel>('multiple_choice');
+  const [newFuvestPhaseMode, setNewFuvestPhaseMode] = useState<'all' | FuvestPhase>('all');
+  const [newFuvestFormat, setNewFuvestFormat] = useState<FuvestFormat>('v2027');
+  const [newFuvestBooklet, setNewFuvestBooklet] = useState('V1');
+  const [newFuvestCareer, setNewFuvestCareer] = useState('');
+  const [newFuvestQCount, setNewFuvestQCount] = useState<number>(80);
+  const [newFuvestDay2Type, setNewFuvestDay2Type] = useState<FuvestDay2Type>(1);
+  const [newFuvestDay2Discs, setNewFuvestDay2Discs] = useState<Record<string, number>>({
+    FUVEST_D2_MAT: 4,
+    FUVEST_D2_FIS: 4,
+    FUVEST_D2_QUI: 4,
+  });
 
   // Create Session Modal
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
@@ -204,6 +230,18 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
   const [wizBoard, setWizBoard] = useState<ExamBoard>('ENEM');
   const [wizUniRvModel, setWizUniRvModel] = useState<UniRvModel>('multiple_choice');
+  const [wizFuvestPhase, setWizFuvestPhase] = useState<FuvestPhase>('fase1');
+  const [wizFuvestFormat, setWizFuvestFormat] = useState<FuvestFormat>('v2027');
+  const [wizFuvestBooklet, setWizFuvestBooklet] = useState('');
+  const [wizFuvestCareer, setWizFuvestCareer] = useState('');
+  const [wizFuvestDay2Type, setWizFuvestDay2Type] = useState<FuvestDay2Type>(1);
+  const [wizFuvestIsSimulado, setWizFuvestIsSimulado] = useState<boolean>(true);
+  const [wizFuvestQCount, setWizFuvestQCount] = useState<number>(80);
+  const [wizFuvestDay2Discs, setWizFuvestDay2Discs] = useState<Record<string, number>>({
+    FUVEST_D2_MAT: 4,
+    FUVEST_D2_FIS: 4,
+    FUVEST_D2_QUI: 4,
+  });
   const [wizSessionId, setWizSessionId] = useState<number>(0);
   const [wizNewSessionName, setWizNewSessionName] = useState('Simulados Gerais');
   const [wizSubmitting, setWizSubmitting] = useState(false);
@@ -263,17 +301,19 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
       api.get<EnemYearSummary[]>('/enem/years'),
       api.get<UniRvPastEdition[]>('/vestibular/past?board=UNIRV'),
       api.get<UfgPastEdition[]>('/vestibular/past?board=UFG'),
+      api.get<FuvestPastEdition[]>('/vestibular/past?board=FUVEST'),
       api.get<EssayGrader[]>('/graders'),
       api.get<Axis[]>('/axes'),
       api.get<Repertoire[]>('/repertoires'),
       api.get<ExamDiagnosticsPayload>('/exams/diagnostics'),
     ])
-      .then(([s, ex, ey, urv, ufg, gr, ax, reps, diag]) => {
+      .then(([s, ex, ey, urv, ufg, fuv, gr, ax, reps, diag]) => {
         setSessions(s);
         setExams(ex);
         setEnemYears(ey);
         setUnirvEditions(urv);
         setUfgEditions(ufg);
+        setFuvestEditions(fuv);
         setGraders(gr);
         setAxes(ax);
         setRepertoires(reps);
@@ -290,8 +330,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
   useEffect(() => {
     const onNewExam = (ev: Event) => {
-      const prefill = (ev as CustomEvent<{ prefill?: { title?: string; date?: string } }>).detail?.prefill;
+      const prefill = (ev as CustomEvent<{ prefill?: { title?: string; date?: string; board?: ExamBoard } }>).detail?.prefill;
       openNewExamWizard(selectedSessionId ?? undefined);
+      if (prefill?.board) setWizBoard(prefill.board);
       if (prefill?.title) setWizName(prefill.title);
       if (prefill?.date && /^\d{4}-\d{2}-\d{2}$/.test(prefill.date)) setWizDate(prefill.date);
     };
@@ -311,11 +352,12 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     }
     const params = new URLSearchParams(qs);
     const qBoard = params.get('board')?.toUpperCase();
-    if (qBoard === 'UNIRV' || qBoard === 'UFG' || qBoard === 'ENEM') {
+    if (qBoard === 'UNIRV' || qBoard === 'UFG' || qBoard === 'ENEM' || qBoard === 'FUVEST') {
       setPastBoard(qBoard);
       if (qBoard !== 'ENEM') setSelectedEnemKey(null);
       if (qBoard !== 'UNIRV') setSelectedUniRvEdition(null);
       if (qBoard !== 'UFG') setSelectedUfgEdition(null);
+      if (qBoard !== 'FUVEST') setSelectedFuvestEdition(null);
     }
     const qYear = params.get('year');
     const qApp = params.get('app');
@@ -324,6 +366,11 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     if (qEd) {
       if (qBoard === 'UNIRV') setSelectedUniRvEdition(qEd);
       if (qBoard === 'UFG') setSelectedUfgEdition(qEd);
+      if (qBoard === 'FUVEST') setSelectedFuvestEdition(qEd);
+    }
+    const qPhase = params.get('phase');
+    if (qPhase === 'fase1' || qPhase === 'fase2_dia1' || qPhase === 'fase2_dia2' || qPhase === 'competencias_especificas') {
+      setSelectedFuvestPhase(qPhase);
     }
   }, [route, dataVersion]);
 
@@ -348,6 +395,14 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     setWizardStep(1);
     setWizBoard('ENEM');
     setWizUniRvModel('multiple_choice');
+    setWizFuvestPhase('fase1');
+    setWizFuvestFormat('v2027');
+    setWizFuvestBooklet('');
+    setWizFuvestCareer('');
+    setWizFuvestDay2Type(1);
+    setWizFuvestIsSimulado(true);
+    setWizFuvestQCount(80);
+    setWizFuvestDay2Discs({ FUVEST_D2_MAT: 4, FUVEST_D2_FIS: 4, FUVEST_D2_QUI: 4 });
     setWizName('');
     setWizDate(todayIso);
     setWizColor('#FF7A1F');
@@ -382,6 +437,17 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   };
 
   const getWizardTargetAreas = (): ExamArea[] => {
+    if (wizBoard === 'FUVEST') {
+      if (wizFuvestPhase === 'fase1') return ['FUVEST_CG'];
+      if (wizFuvestPhase === 'fase2_dia1') return [wizFuvestFormat === 'v2028' ? 'FUVEST_D1_LING' : 'FUVEST_D1_POR'];
+      if (wizFuvestPhase === 'fase2_dia2') {
+        if (wizFuvestFormat === 'v2028') {
+          return FUVEST_DAY2_V2028_TYPES[wizFuvestDay2Type].blocks.map((b) => b.area);
+        }
+        return Object.keys(wizFuvestDay2Discs) as ExamArea[];
+      }
+      return ['FUVEST_D2_ART'];
+    }
     if (wizBoard === 'UNIRV') {
       if (wizSplitMode === 'day') return UNIRV_DISCIPLINES.map((d) => d.code);
       return wizAreas;
@@ -408,6 +474,19 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     }
     const targetAreas = getWizardTargetAreas();
 
+    if (wizBoard === 'FUVEST' && wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2027') {
+      const discEntries = Object.entries(wizFuvestDay2Discs);
+      if (discEntries.length < 2 || discEntries.length > 4) {
+        pushToast({ message: 'Na 2ª fase Dia 2 (v2027), selecione de 2 a 4 disciplinas.', tone: 'error' });
+        return;
+      }
+      const sumQ = discEntries.reduce((acc, [, q]) => acc + Number(q || 0), 0);
+      if (sumQ !== 12) {
+        pushToast({ message: `A distribuição das disciplinas do Dia 2 deve somar 12 questões (atualmente ${sumQ}).`, tone: 'error' });
+        return;
+      }
+    }
+
     if (targetAreas.length === 0) {
       pushToast({ message: 'Selecione ao menos uma área/disciplina para o simulado.', tone: 'error' });
       return;
@@ -415,6 +494,16 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
     const sanitizedQuestions: Record<string, number> = {};
     for (const ar of targetAreas) {
+      if (wizBoard === 'FUVEST') {
+        if (ar === 'FUVEST_CG') {
+          sanitizedQuestions[ar] = Math.max(10, Math.min(120, Math.round(wizFuvestQCount || 80)));
+        } else if (wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2027') {
+          sanitizedQuestions[ar] = wizFuvestDay2Discs[ar] ?? 4;
+        } else {
+          sanitizedQuestions[ar] = getExamBlockMeta(ar).defaultQuestions;
+        }
+        continue;
+      }
       if (wizBoard === 'UNIRV' && wizUniRvModel === 'true_false') {
         sanitizedQuestions[ar] = 8;
         continue;
@@ -446,8 +535,23 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         delivery_mode: wizDeliveryMode,
         ...(wizBoard === 'UFG' ? { shift_kind: wizUfgShift, booklet_color: wizBookletType, foreign_language: wizForeignLang } : {}),
         ...(wizBoard === 'UNIRV' ? { shift_kind: 'completo', unirv_model: wizUniRvModel, foreign_language: wizForeignLang } : {}),
+        ...(wizBoard === 'FUVEST'
+          ? {
+              fuvest_phase: wizFuvestPhase,
+              fuvest_format: wizFuvestFormat,
+              fuvest_booklet: wizFuvestBooklet.trim() || null,
+              fuvest_career: wizFuvestCareer.trim() || null,
+              fuvest_day2_type: wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2028' ? wizFuvestDay2Type : null,
+              fuvest_is_simulado: wizFuvestIsSimulado,
+              fuvest_question_count: wizFuvestPhase === 'fase1' ? sanitizedQuestions['FUVEST_CG'] : undefined,
+              day2_disciplines:
+                wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2027'
+                  ? Object.entries(wizFuvestDay2Discs).map(([area, questions]) => ({ area: area as ExamArea, questions }))
+                  : undefined,
+            }
+          : {}),
         notes: wizNotes || null,
-        split_mode: wizSplitMode,
+        split_mode: wizBoard === 'FUVEST' ? 'area' : wizSplitMode,
         ...(wizBoard === 'ENEM' && wizSplitMode === 'day' ? { day_choice: wizDayChoice } : { areas: targetAreas }),
         questions_per_area: sanitizedQuestions,
         predicted_percent: wizPredictedPercent.trim() !== '' && Number.isFinite(Number(wizPredictedPercent)) ? Number(wizPredictedPercent) : null,
@@ -484,6 +588,12 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
       booklet_color?: string | null;
       foreign_language?: string | null;
       unirv_model?: UniRvModel;
+      fuvest_phase?: FuvestPhase;
+      fuvest_format?: FuvestFormat;
+      fuvest_booklet?: string | null;
+      fuvest_day2_type?: FuvestDay2Type | null;
+      fuvest_career?: string | null;
+      fuvest_is_simulado?: boolean;
       predicted_percent?: number | null;
       predicted_score?: number | null;
       perceived_fatigue?: number | null;
@@ -494,13 +604,13 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
       const updated = await api.patch<Exam>(`/exams/${examId}`, patch);
       if (selectedExam?.id === examId) setSelectedExam(updated);
       bumpData();
-      pushToast({ message: 'Dados do simulado atualizados!', tone: 'success' });
+      pushToast({ message: 'Dados da prova atualizados!', tone: 'success' });
     } catch (err) {
       pushToast({ message: (err as Error).message || 'Não foi possível atualizar a prova.', tone: 'error' });
     }
   };
 
-  const handleUploadExamFile = async (examId: number, files: FileList | null, kind: 'prova' | 'gabarito') => {
+  const handleUploadExamFile = async (examId: number, files: FileList | null, kind: ExamFile['kind']) => {
     if (!files || files.length === 0) return;
     const fd = new FormData();
     Array.from(files).forEach((f) => fd.append('files', f));
@@ -640,6 +750,10 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   const activeUfgObj = useMemo(
     () => ufgEditions.find((e) => e.edition === selectedUfgEdition) ?? null,
     [ufgEditions, selectedUfgEdition]
+  );
+  const activeFuvestObj = useMemo(
+    () => fuvestEditions.find((e) => e.edition === selectedFuvestEdition) ?? null,
+    [fuvestEditions, selectedFuvestEdition]
   );
 
   // ---------------- FULL-SCREEN EXAM CHRONOMETER (PORTALED) ----------------
@@ -890,8 +1004,14 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         )
       : null;
 
-  // ---------------- PROVAS ANTERIORES VIEW (ENEM · UNIRV · UFG) ----------------
-  if (mode === 'enem' || selectedEnemKey !== null || selectedUniRvEdition !== null || selectedUfgEdition !== null) {
+  // ---------------- PROVAS ANTERIORES VIEW (ENEM · UNIRV · UFG · FUVEST) ----------------
+  if (
+    mode === 'enem' ||
+    selectedEnemKey !== null ||
+    selectedUniRvEdition !== null ||
+    selectedUfgEdition !== null ||
+    selectedFuvestEdition !== null
+  ) {
     const completedYearsCount = enemYears.filter((y) => y.status === 'complete').length;
     const chartData = [...enemYears]
       .filter((y) => y.media_sem_redacao !== null)
@@ -1017,6 +1137,55 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                 onSendWrongBatch={handleSendWrongBatchPast}
               />
             </motion.div>
+          ) : activeFuvestObj ? (
+            <motion.div
+              key={`fuvest-ed-${activeFuvestObj.edition}`}
+              initial={{ opacity: 0, x: 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -16 }}
+              transition={{ duration: 0.18, ease: IOS_ROUTE_EASE }}
+            >
+              <FuvestEditionDetailView
+                editionData={activeFuvestObj}
+                activePhase={selectedFuvestPhase}
+                onChangePhase={setSelectedFuvestPhase}
+                onBack={() => setSelectedFuvestEdition(null)}
+                onSaveBlocks={handleSaveBlocks}
+                onDiscursiveSaved={() => {
+                  bumpData();
+                  playSound('save_item');
+                }}
+                onUpdateExamMeta={handleUpdateExamMeta}
+                onStartChrono={startExamChrono}
+                onOpenEssay={openExamEssayModal}
+                onUploadFile={handleUploadExamFile}
+                onDeleteExamFile={handleDeleteExamFile}
+                onUploadEssayFiles={handleUploadEssayFiles}
+                onDeleteEssayFile={handleDeleteEssayFile}
+                onPreviewEssayFile={openFilePreview}
+                onNavigateEssay={(essayId) => navigate(essayId ? `/redacoes?open=${essayId}` : '/redacoes')}
+                onSendWrongBatch={handleSendWrongBatchPast}
+                onAddMissingPhase={async (phase) => {
+                  try {
+                    await api.post('/vestibular/past', {
+                      board: 'FUVEST',
+                      edition: activeFuvestObj.edition,
+                      color: activeFuvestObj.color,
+                      fuvest_phase: phase,
+                      fuvest_format:
+                        activeFuvestObj.fase1?.fuvest_format ||
+                        (Number(activeFuvestObj.edition.match(/\b(20\d{2})\b/)?.[1] || 2027) >= 2028 ? 'v2028' : 'v2027'),
+                    });
+                    setSelectedFuvestPhase(phase);
+                    bumpData();
+                    pushToast({ message: 'Fase adicionada à edição FUVEST!', tone: 'success' });
+                  } catch (err) {
+                    pushToast({ message: (err as Error).message || 'Não foi possível adicionar a fase.', tone: 'error' });
+                  }
+                }}
+                onToast={(msg, tone) => pushToast({ message: msg, tone: tone ?? 'info' })}
+              />
+            </motion.div>
           ) : (
             <motion.div
               key={`past-grid-${pastBoard}`}
@@ -1033,14 +1202,18 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                       ? 'ENEM — Provas Anteriores'
                       : pastBoard === 'UNIRV'
                         ? 'UniRV Medicina — Provas Anteriores'
-                        : 'UFG Vestibular — Provas Anteriores'}
+                        : pastBoard === 'UFG'
+                          ? 'UFG Vestibular — Provas Anteriores'
+                          : 'FUVEST — Provas Anteriores'}
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {pastBoard === 'ENEM'
                       ? `Edições de 2009 em diante · Anos completos: ${completedYearsCount} de ${enemYears.length}`
                       : pastBoard === 'UNIRV'
                         ? 'Múltipla escolha (50q) ou Caderno V/F (18 questões · 72 itens) · 9 disciplinas + Redação ANEXO III (0–8,0 pts)'
-                        : 'Matutino (24q Linguagens + Redação 0–24,0) & Vespertino (72q Mat + Nat + Hum)'}
+                        : pastBoard === 'UFG'
+                          ? 'Matutino (24q Linguagens + Redação 0–24,0) & Vespertino (72q Mat + Nat + Hum)'
+                          : '1ª Fase (80/90q Conhecimentos Gerais) + 2ª Fase Dia 1 (Português/Linguagens + Redação /50) + Dia 2 (discursivas) · Nota final /1000'}
                   </p>
                 </div>
 
@@ -1055,6 +1228,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         { value: 'ENEM' as ExamBoard, label: 'ENEM' },
                         { value: 'UNIRV' as ExamBoard, label: 'UniRV' },
                         { value: 'UFG' as ExamBoard, label: 'UFG' },
+                        { value: 'FUVEST' as ExamBoard, label: 'FUVEST' },
                       ]}
                     />
                   </div>
@@ -1064,7 +1238,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                       <button
                         type="button"
                         onClick={() => setShowCompare((v) => !v)}
-                        className="px-4 py-2 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-1)] text-xs font-semibold"
+                        className="px-4 py-2 rounded-full border border-[var(--border-hairline)] bg-[var(--surface-1)] text-xs font-semibold whitespace-nowrap"
                       >
                         Comparar anos
                       </button>
@@ -1077,7 +1251,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                           setNewYearColor('#FF7A1F');
                           setAddYearOpen(true);
                         }}
-                        className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1"
+                        className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
                       >
                         <Plus className="w-4 h-4" /> Adicionar edição
                       </button>
@@ -1087,15 +1261,23 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                       type="button"
                       onClick={() => {
                         setNewPastEdition(pastBoard === 'UNIRV' ? '2026/2' : '2027');
-                        setNewPastColor(pastBoard === 'UNIRV' ? '#10B981' : '#0EA5E9');
+                        setNewPastColor(pastBoard === 'UNIRV' ? '#10B981' : pastBoard === 'UFG' ? '#0EA5E9' : '#F59E0B');
                         setNewPastLang('Inglês');
                         setNewPastBooklet('Tipo A');
                         setNewPastUniRvModel('multiple_choice');
+                        setNewFuvestPhaseMode('all');
+                        setNewFuvestFormat('v2027');
+                        setNewFuvestBooklet('V1');
+                        setNewFuvestCareer('');
+                        setNewFuvestQCount(80);
+                        setNewFuvestDay2Type(1);
+                        setNewFuvestDay2Discs({ FUVEST_D2_MAT: 4, FUVEST_D2_FIS: 4, FUVEST_D2_QUI: 4 });
                         setAddPastOpen(true);
                       }}
-                      className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1"
+                      className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
                     >
-                      <Plus className="w-4 h-4" /> Adicionar edição {pastBoard === 'UNIRV' ? 'UniRV' : 'UFG'}
+                      <Plus className="w-4 h-4" /> Adicionar edição{' '}
+                      {pastBoard === 'UNIRV' ? 'UniRV' : pastBoard === 'UFG' ? 'UFG' : 'FUVEST'}
                     </button>
                   )}
                 </div>
@@ -1215,6 +1397,127 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                       </motion.button>
                     );
                   })}
+                </div>
+              )}
+
+              {pastBoard === 'FUVEST' && (
+                <div className="space-y-5">
+                  {fuvestEditions.length === 0 ? (
+                    <div className="rounded-[20px] liquid-glass p-6 flex flex-wrap items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <h3 className="text-base font-display font-bold">Nenhuma edição FUVEST registrada</h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          Adicione a edição desejada (ex.: 2027, 2026, 2028) para registrar 1ª fase, 2ª fase discursiva, redação e nota final /1000.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewPastEdition('2027');
+                          setNewPastColor('#F59E0B');
+                          setNewFuvestPhaseMode('all');
+                          setNewFuvestFormat('v2027');
+                          setNewFuvestQCount(80);
+                          setAddPastOpen(true);
+                        }}
+                        className="px-4 py-2 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-4 h-4" /> Adicionar edição FUVEST
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {fuvestEditions.map((ed) => {
+                        const below30 = ed.fase1_percent !== null && ed.fase1_percent < 30;
+                        return (
+                          <motion.button
+                            key={ed.edition}
+                            type="button"
+                            whileHover={{ y: -2 }}
+                            whileTap={{ scale: 0.985 }}
+                            transition={IOS_ICON_SPRING}
+                            onClick={() => {
+                              setSelectedFuvestEdition(ed.edition);
+                              setSelectedFuvestPhase('fase1');
+                            }}
+                            className="text-left rounded-[20px] liquid-glass p-4 space-y-3 hover:border-[#F59E0B] transition-colors"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: ed.color }} />
+                                <span className="text-base font-display font-bold">FUVEST {ed.edition}</span>
+                              </div>
+                              <BoardBadge board="FUVEST" />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between text-[11px] gap-2">
+                                <span className="font-mono-tabular font-semibold">
+                                  1ª Fase:{' '}
+                                  {ed.fase1_percent !== null
+                                    ? `${ed.fase1_correct}/${ed.fase1_questions} (${ed.fase1_percent}%)`
+                                    : `0/${ed.fase1_questions} questões`}
+                                </span>
+                                <span
+                                  className={`font-medium ${
+                                    below30
+                                      ? 'text-[var(--semantic-error)]'
+                                      : ed.status === 'complete'
+                                        ? 'text-[var(--semantic-success)]'
+                                        : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {below30
+                                    ? '< 30% (elimina)'
+                                    : ed.status === 'complete'
+                                      ? 'Completa'
+                                      : ed.status === 'partial'
+                                        ? 'Parcial'
+                                        : 'Não feita'}
+                                </span>
+                              </div>
+                              <div className="h-2 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${below30 ? 'bg-[var(--semantic-error)]' : 'bg-[#F59E0B]'}`}
+                                  style={{ width: `${ed.fase1_percent ?? 0}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-tabular">
+                              <div className="rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5">
+                                <div className="text-[10px] text-[var(--text-tertiary)]">2ªF Dia 1</div>
+                                <div className="font-semibold">
+                                  {ed.d1_total !== null ? `${ed.d1_total.toFixed(1).replace('.', ',')}/100` : '—'}
+                                </div>
+                              </div>
+                              <div className="rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5">
+                                <div className="text-[10px] text-[var(--text-tertiary)]">2ªF Dia 2</div>
+                                <div className="font-semibold">
+                                  {ed.d2_total !== null ? `${ed.d2_total.toFixed(1).replace('.', ',')}/100` : '—'}
+                                </div>
+                              </div>
+                              <div className="rounded-xl bg-[var(--surface-2)] px-2.5 py-1.5">
+                                <div className="text-[10px] text-[var(--text-tertiary)]">NF (/1000)</div>
+                                <div className="font-bold text-[#F59E0B]">
+                                  {ed.nota_final_estimada !== null ? ed.nota_final_estimada.toFixed(2).replace('.', ',') : '—'}
+                                </div>
+                              </div>
+                            </div>
+
+                            {ed.eliminations.length > 0 && (
+                              <div className="rounded-xl bg-[var(--semantic-error)]/10 border border-[var(--semantic-error)]/30 px-2.5 py-1.5 text-[11px] text-[var(--semantic-error)] flex items-center gap-1.5">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{ed.eliminations[0]}</span>
+                              </div>
+                            )}
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <FuvestFinalScoreCalculator editions={fuvestEditions} />
                 </div>
               )}
 
@@ -1548,12 +1851,51 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
               onClose={() => setAddPastOpen(false)}
               ariaLabel="Adicionar edição de vestibular"
               zIndexClass="z-[80]"
-              panelClassName="w-full max-w-sm rounded-[22px] liquid-modal p-6"
+              panelClassName={`w-full ${pastBoard === 'FUVEST' ? 'max-w-lg' : 'max-w-sm'} rounded-[22px] liquid-modal p-6 max-h-[90vh] overflow-y-auto`}
             >
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (newPastEdition.trim().length < 2) return;
+                  if (pastBoard === 'FUVEST') {
+                    if (newFuvestPhaseMode === 'fase2_dia2' && newFuvestFormat === 'v2027') {
+                      const entries = Object.entries(newFuvestDay2Discs);
+                      const sum = entries.reduce((acc, [, q]) => acc + Number(q || 0), 0);
+                      if (entries.length < 2 || entries.length > 4 || sum !== 12) {
+                        pushToast({ message: 'Para 2ª fase Dia 2 (v2027), marque de 2 a 4 disciplinas somando 12 questões.', tone: 'error' });
+                        return;
+                      }
+                    }
+                    try {
+                      await api.post('/vestibular/past', {
+                        board: 'FUVEST',
+                        edition: newPastEdition.trim(),
+                        color: newPastColor,
+                        fuvest_format: newFuvestFormat,
+                        fuvest_booklet: newFuvestBooklet.trim() || undefined,
+                        fuvest_career: newFuvestCareer.trim() || undefined,
+                        question_count: newFuvestQCount,
+                        ...(newFuvestPhaseMode !== 'all' ? { fuvest_phase: newFuvestPhaseMode } : {}),
+                        ...(newFuvestFormat === 'v2028' && newFuvestPhaseMode === 'fase2_dia2'
+                          ? { fuvest_day2_type: newFuvestDay2Type }
+                          : {}),
+                        ...(newFuvestFormat === 'v2027'
+                          ? {
+                              day2_disciplines: Object.entries(newFuvestDay2Discs).map(([area, questions]) => ({
+                                area,
+                                questions,
+                              })),
+                            }
+                          : {}),
+                      });
+                      setAddPastOpen(false);
+                      bumpData();
+                      pushToast({ message: `Edição FUVEST ${newPastEdition.trim()} adicionada!`, tone: 'success' });
+                    } catch (err) {
+                      pushToast({ message: (err as Error).message || 'Não foi possível criar edição FUVEST.', tone: 'error' });
+                    }
+                    return;
+                  }
                   const createdBoard = pastBoard === 'UFG' ? 'UFG' : 'UNIRV';
                   await api.post('/vestibular/past', {
                     board: createdBoard,
@@ -1570,7 +1912,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
               >
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-semibold">
-                    Adicionar edição {pastBoard === 'UFG' ? 'UFG' : 'UniRV'}
+                    Adicionar edição {pastBoard === 'UFG' ? 'UFG' : pastBoard === 'FUVEST' ? 'FUVEST' : 'UniRV'}
                   </h3>
                   <button type="button" aria-label="Fechar" onClick={() => setAddPastOpen(false)} className="p-1.5 rounded-full hover:bg-[var(--surface-2)]">
                     <X className="w-4 h-4" />
@@ -1578,7 +1920,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                 </div>
                 <div>
                   <label className="block text-xs text-[var(--text-secondary)] mb-1">
-                    Edição / Ano (ex.: {pastBoard === 'UFG' ? '2027' : '2026/2'})
+                    Edição / Ano (ex.: {pastBoard === 'UNIRV' ? '2026/2' : '2027'})
                   </label>
                   <input
                     type="text"
@@ -1586,58 +1928,219 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                     minLength={2}
                     maxLength={32}
                     value={newPastEdition}
-                    onChange={(e) => setNewPastEdition(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewPastEdition(val);
+                      if (pastBoard === 'FUVEST') {
+                        const yr = Number(val.match(/\b(20\d{2})\b/)?.[1] || 0);
+                        if (yr >= 2028) {
+                          setNewFuvestFormat('v2028');
+                          setNewFuvestQCount(80);
+                        } else if (yr > 0 && yr <= 2026) {
+                          setNewFuvestFormat('v2027');
+                          setNewFuvestQCount(90);
+                        } else if (yr === 2027) {
+                          setNewFuvestFormat('v2027');
+                          setNewFuvestQCount(80);
+                        }
+                      }
+                    }}
                     className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 text-sm"
                   />
                 </div>
-                {pastBoard === 'UNIRV' && (
-                  <div>
-                    <label className="block text-xs text-[var(--text-secondary)] mb-1">Modelo de caderno UniRV</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {([
-                        ['multiple_choice', 'Múltipla Escolha (50q)'],
-                        ['true_false', 'V ou F (18q · 72 itens)'],
-                      ] as const).map(([m, lbl]) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setNewPastUniRvModel(m)}
-                          className={`py-2 px-2.5 rounded-xl border text-[11px] font-semibold transition-colors ${
-                            newPastUniRvModel === m
-                              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
-                              : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
+                {pastBoard === 'FUVEST' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-[var(--text-secondary)] mb-1">Formato das provas</label>
+                        <LiquidSelect
+                          ariaLabel="Formato FUVEST"
+                          value={newFuvestFormat}
+                          onChange={(v) => setNewFuvestFormat(v as FuvestFormat)}
+                          options={[
+                            { value: 'v2027', label: 'Vigente (v2027)' },
+                            { value: 'v2028', label: 'v2028 (pressuposto até o guia 2028)' },
+                          ]}
+                          className="w-full text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[var(--text-secondary)] mb-1">O que registrar</label>
+                        <LiquidSelect
+                          ariaLabel="Fases FUVEST"
+                          value={newFuvestPhaseMode}
+                          onChange={(v) => setNewFuvestPhaseMode(v as 'all' | FuvestPhase)}
+                          options={[
+                            { value: 'all', label: '3 fases principais (1ª + D1 + D2)' },
+                            { value: 'fase1', label: 'Somente 1ª Fase' },
+                            { value: 'fase2_dia1', label: 'Somente 2ª Fase Dia 1' },
+                            { value: 'fase2_dia2', label: 'Somente 2ª Fase Dia 2' },
+                            { value: 'competencias_especificas', label: 'Competências Específicas' },
+                          ]}
+                          className="w-full text-xs"
+                        />
+                      </div>
                     </div>
+
+                    <div className="grid grid-cols-3 gap-2.5 text-xs">
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Questões 1ª Fase</label>
+                        <input
+                          type="number"
+                          min={10}
+                          max={120}
+                          value={newFuvestQCount}
+                          onChange={(e) => setNewFuvestQCount(Math.max(10, Math.min(120, Number(e.target.value) || 80)))}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Caderno / Versão</label>
+                        <input
+                          type="text"
+                          placeholder="Ex.: V1, S1"
+                          value={newFuvestBooklet}
+                          onChange={(e) => setNewFuvestBooklet(e.target.value)}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Carreira (opcional)</label>
+                        <input
+                          type="text"
+                          placeholder="Ex.: Medicina"
+                          value={newFuvestCareer}
+                          onChange={(e) => setNewFuvestCareer(e.target.value)}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2"
+                        />
+                      </div>
+                    </div>
+
+                    {newFuvestFormat === 'v2027' && (newFuvestPhaseMode === 'all' || newFuvestPhaseMode === 'fase2_dia2') && (
+                      <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">2ª Fase Dia 2 — 2 a 4 disciplinas (soma 12 q.)</span>
+                          <span className="font-mono-tabular font-bold text-[#F59E0B]">
+                            {Object.values(newFuvestDay2Discs).reduce((a, b) => a + b, 0)} / 12 q.
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                          {FUVEST_DAY2_DISCIPLINE_AREAS.map((area) => {
+                            const meta = getExamBlockMeta(area);
+                            const selected = area in newFuvestDay2Discs;
+                            return (
+                              <div key={area} className="flex items-center justify-between gap-1 rounded-lg bg-[var(--surface-1)] px-2 py-1">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer truncate">
+                                  <input
+                                    type="checkbox"
+                                    checked={selected}
+                                    onChange={(e) => {
+                                      setNewFuvestDay2Discs((prev) => {
+                                        const next = { ...prev };
+                                        if (e.target.checked) {
+                                          if (Object.keys(next).length >= 4) return prev;
+                                          next[area] = 3;
+                                        } else {
+                                          delete next[area];
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    className="accent-[#F59E0B]"
+                                  />
+                                  <span className="truncate">{meta.short.replace('D2 ', '')}</span>
+                                </label>
+                                {selected && (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={newFuvestDay2Discs[area]}
+                                    onChange={(e) => {
+                                      const val = Math.max(1, Math.min(10, Number(e.target.value) || 1));
+                                      setNewFuvestDay2Discs((prev) => ({ ...prev, [area]: val }));
+                                    }}
+                                    className="w-11 rounded bg-[var(--surface-2)] px-1 py-0.5 text-right font-mono-tabular"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {newFuvestFormat === 'v2028' && (newFuvestPhaseMode === 'all' || newFuvestPhaseMode === 'fase2_dia2') && (
+                      <div className="space-y-1.5 text-xs">
+                        <label className="block text-[var(--text-secondary)]">Tipo de prova Dia 2 (v2028 — escolha manual)</label>
+                        <LiquidSelect
+                          ariaLabel="Tipo de prova Dia 2 v2028"
+                          value={newFuvestDay2Type}
+                          onChange={(v) => setNewFuvestDay2Type(Number(v) as FuvestDay2Type)}
+                          options={Object.values(FUVEST_DAY2_V2028_TYPES).map((t) => ({
+                            value: t.type,
+                            label: t.label,
+                          }))}
+                          className="w-full text-xs"
+                        />
+                        <p className="text-[11px] text-[var(--text-tertiary)]">
+                          Consulte seu curso em fuvest2028-fase2-tipos-prova.pdf · Cálculo v2028 é pressuposto até o guia 2028.
+                        </p>
+                      </div>
+                    )}
                   </div>
+                ) : (
+                  <>
+                    {pastBoard === 'UNIRV' && (
+                      <div>
+                        <label className="block text-xs text-[var(--text-secondary)] mb-1">Modelo de caderno UniRV</label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {([
+                            ['multiple_choice', 'Múltipla Escolha (50q)'],
+                            ['true_false', 'V ou F (18q · 72 itens)'],
+                          ] as const).map(([m, lbl]) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setNewPastUniRvModel(m)}
+                              className={`py-2 px-2.5 rounded-xl border text-[11px] font-semibold transition-colors ${
+                                newPastUniRvModel === m
+                                  ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                                  : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-[var(--text-secondary)] mb-1">Língua Estrangeira</label>
+                        <LiquidSelect
+                          ariaLabel="Língua Estrangeira"
+                          value={newPastLang}
+                          onChange={(v) => setNewPastLang(v as ForeignLanguageChoice)}
+                          options={FOREIGN_LANGUAGES.map((l) => ({ value: l, label: l }))}
+                          className="w-full text-xs"
+                        />
+                      </div>
+                      {pastBoard === 'UFG' && (
+                        <div>
+                          <label className="block text-xs text-[var(--text-secondary)] mb-1">Caderno</label>
+                          <LiquidSelect
+                            ariaLabel="Tipo de caderno UFG"
+                            value={newPastBooklet}
+                            onChange={(v) => setNewPastBooklet(v as UfgBookletType)}
+                            options={UFG_BOOKLET_TYPES.map((t) => ({ value: t, label: t }))}
+                            className="w-full text-xs"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-[var(--text-secondary)] mb-1">Língua Estrangeira</label>
-                    <LiquidSelect
-                      ariaLabel="Língua Estrangeira"
-                      value={newPastLang}
-                      onChange={(v) => setNewPastLang(v as ForeignLanguageChoice)}
-                      options={FOREIGN_LANGUAGES.map((l) => ({ value: l, label: l }))}
-                      className="w-full text-xs"
-                    />
-                  </div>
-                  {pastBoard === 'UFG' && (
-                    <div>
-                      <label className="block text-xs text-[var(--text-secondary)] mb-1">Caderno</label>
-                      <LiquidSelect
-                        ariaLabel="Tipo de caderno UFG"
-                        value={newPastBooklet}
-                        onChange={(v) => setNewPastBooklet(v as UfgBookletType)}
-                        options={UFG_BOOKLET_TYPES.map((t) => ({ value: t, label: t }))}
-                        className="w-full text-xs"
-                      />
-                    </div>
-                  )}
-                </div>
                 <ColorPicker label="Cor da edição" value={newPastColor} onChange={setNewPastColor} presets={SUBJECT_COLOR_PALETTE.slice(0, 8)} />
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={() => setAddPastOpen(false)} className="px-4 py-2 rounded-full text-xs border border-[var(--border-hairline)]">Cancelar</button>
@@ -1700,6 +2203,11 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
           exam={selectedExam}
           onBack={() => navigate('/simulados')}
           onSaveBlocks={handleSaveBlocks}
+          onDiscursiveSaved={(updated) => {
+            setSelectedExam(updated);
+            bumpData();
+            playSound('save_item');
+          }}
           onUpdateExamMeta={handleUpdateExamMeta}
           onStartChrono={() => startExamChrono(selectedExam)}
           onOpenEssay={() => openExamEssayModal(selectedExam)}
@@ -2040,8 +2548,8 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-[var(--text-secondary)] mb-1.5">Banca / Vestibular *</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((b) => {
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((b) => {
                       const active = wizBoard === b;
                       const meta = EXAM_BOARD_META[b];
                       return (
@@ -2050,10 +2558,22 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                           type="button"
                           onClick={() => {
                             setWizBoard(b);
-                            setWizSplitMode('day');
-                            if (b === 'ENEM') setWizAreas(['MT']);
-                            else if (b === 'UNIRV') setWizAreas(UNIRV_DISCIPLINES.map((d) => d.code));
-                            else setWizAreas(UFG_AREAS.map((a) => a.code));
+                            setWizSplitMode(b === 'FUVEST' ? 'area' : 'day');
+                            if (b === 'ENEM') {
+                              setWizAreas(['MT']);
+                              setWizColor('#FF7A1F');
+                            } else if (b === 'UNIRV') {
+                              setWizAreas(UNIRV_DISCIPLINES.map((d) => d.code));
+                              setWizColor('#10B981');
+                            } else if (b === 'UFG') {
+                              setWizAreas(UFG_AREAS.map((a) => a.code));
+                              setWizColor('#0EA5E9');
+                            } else {
+                              setWizFuvestPhase('fase1');
+                              setWizFuvestFormat('v2027');
+                              setWizFuvestQCount(80);
+                              setWizColor('#F59E0B');
+                            }
                           }}
                           className={`p-2.5 rounded-xl border text-left transition-colors ${
                             active
@@ -2062,12 +2582,63 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                           }`}
                         >
                           <div className="text-xs font-bold">{meta.short}</div>
-                          <div className="text-[10px] opacity-80">{meta.objectiveQuestions} questões</div>
+                          <div className="text-[10px] opacity-80">{meta.objectiveQuestions} q.</div>
                         </button>
                       );
                     })}
                   </div>
                 </div>
+
+                {wizBoard === 'FUVEST' && (
+                  <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2">
+                    <div className="text-[11px] font-semibold text-[var(--text-secondary)]">Modelos prontos FUVEST (preenchimento rápido)</div>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {([
+                        {
+                          label: 'FUVEST — 1ª fase (80 questões, 5h)',
+                          phase: 'fase1' as FuvestPhase,
+                          format: 'v2027' as FuvestFormat,
+                          qCount: 80,
+                        },
+                        {
+                          label: 'FUVEST — 2ª fase, dia 1 (10 questões de Português + redação, 4h)',
+                          phase: 'fase2_dia1' as FuvestPhase,
+                          format: 'v2027' as FuvestFormat,
+                        },
+                        {
+                          label: 'FUVEST — 2ª fase, dia 2 (12 questões, 4h)',
+                          phase: 'fase2_dia2' as FuvestPhase,
+                          format: 'v2027' as FuvestFormat,
+                        },
+                        {
+                          label: 'FUVEST 2028 — 2ª fase, dia 1 (Linguagens: 8 questões + redação, 4h)',
+                          phase: 'fase2_dia1' as FuvestPhase,
+                          format: 'v2028' as FuvestFormat,
+                        },
+                        {
+                          label: 'FUVEST 2028 — 2ª fase, dia 2 (10 questões, tipos 1–6, 4h)',
+                          phase: 'fase2_dia2' as FuvestPhase,
+                          format: 'v2028' as FuvestFormat,
+                        },
+                      ]).map((tpl, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setWizFuvestPhase(tpl.phase);
+                            setWizFuvestFormat(tpl.format);
+                            if (tpl.qCount) setWizFuvestQCount(tpl.qCount);
+                            if (!wizName.trim()) setWizName(tpl.label);
+                          }}
+                          className="text-left px-3 py-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-medium transition-colors"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-xs text-[var(--text-secondary)] mb-1">Sessão</label>
                   {sessions.some((s) => s.kind === 'custom') ? (
@@ -2109,7 +2680,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         ? 'Ex.: Simulado UniRV Medicina 01'
                         : wizBoard === 'UFG'
                           ? 'Ex.: Simulado UFG Verbena 01'
-                          : 'Ex.: Simulado Poliedro 04'
+                          : wizBoard === 'FUVEST'
+                            ? 'Ex.: Simulado FUVEST 2027 — 1ª Edição (S1)'
+                            : 'Ex.: Simulado Poliedro 04'
                     }
                     className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 text-sm"
                   />
@@ -2155,6 +2728,156 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
             {wizardStep === 2 && (
               <div className="space-y-4">
+                {wizBoard === 'FUVEST' ? (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs text-[var(--text-secondary)] mb-1.5">Fase do simulado FUVEST</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {([
+                          ['fase1', '1ª Fase (80q · 5h)'],
+                          ['fase2_dia1', '2ª Fase Dia 1 (4h + Redação)'],
+                          ['fase2_dia2', '2ª Fase Dia 2 (4h Discursivas)'],
+                          ['competencias_especificas', 'Competências Específicas (0–100)'],
+                        ] as Array<[FuvestPhase, string]>).map(([ph, lbl]) => (
+                          <button
+                            key={ph}
+                            type="button"
+                            onClick={() => setWizFuvestPhase(ph)}
+                            className={`p-2.5 rounded-xl border text-xs font-semibold text-left ${
+                              wizFuvestPhase === ph
+                                ? 'bg-[var(--accent-soft)] border-[#F59E0B] text-[var(--text-primary)]'
+                                : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Formato das questões</label>
+                        <LiquidSelect
+                          ariaLabel="Formato FUVEST"
+                          value={wizFuvestFormat}
+                          onChange={(v) => setWizFuvestFormat(v as FuvestFormat)}
+                          options={[
+                            { value: 'v2027', label: 'Vigente (v2027)' },
+                            { value: 'v2028', label: 'v2028 (pressuposto até o guia 2028)' },
+                          ]}
+                          className="w-full"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Caderno / Versão</label>
+                        <input
+                          type="text"
+                          placeholder="Ex.: S1, V1..."
+                          value={wizFuvestBooklet}
+                          onChange={(e) => setWizFuvestBooklet(e.target.value)}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Carreira alvo (opcional)</label>
+                        <input
+                          type="text"
+                          placeholder="Ex.: Medicina, Engenharia..."
+                          value={wizFuvestCareer}
+                          onChange={(e) => setWizFuvestCareer(e.target.value)}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2"
+                        />
+                      </div>
+                      <label className="inline-flex items-center gap-2 pt-5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wizFuvestIsSimulado}
+                          onChange={(e) => setWizFuvestIsSimulado(e.target.checked)}
+                          className="accent-[#F59E0B] w-4 h-4"
+                        />
+                        <span>Simulado oficial FUVEST (S1/etc.)</span>
+                      </label>
+                    </div>
+
+                    {wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2027' && (
+                      <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">Selecione 2 a 4 disciplinas (soma 12 q.)</span>
+                          <span className="font-mono-tabular font-bold text-[#F59E0B]">
+                            {Object.values(wizFuvestDay2Discs).reduce((a, b) => a + b, 0)} / 12 q.
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                          {FUVEST_DAY2_DISCIPLINE_AREAS.map((area) => {
+                            const meta = getExamBlockMeta(area);
+                            const checked = area in wizFuvestDay2Discs;
+                            return (
+                              <div key={area} className="flex items-center justify-between gap-1 rounded-lg bg-[var(--surface-1)] px-2 py-1">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer truncate">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setWizFuvestDay2Discs((prev) => {
+                                        const next = { ...prev };
+                                        if (e.target.checked) {
+                                          if (Object.keys(next).length >= 4) return prev;
+                                          next[area] = 3;
+                                        } else {
+                                          delete next[area];
+                                        }
+                                        return next;
+                                      });
+                                    }}
+                                    className="accent-[#F59E0B]"
+                                  />
+                                  <span className="truncate">{meta.short.replace('D2 ', '')}</span>
+                                </label>
+                                {checked && (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    value={wizFuvestDay2Discs[area]}
+                                    onChange={(e) => {
+                                      const val = Math.max(1, Math.min(10, Number(e.target.value) || 1));
+                                      setWizFuvestDay2Discs((prev) => ({ ...prev, [area]: val }));
+                                    }}
+                                    className="w-11 rounded bg-[var(--surface-2)] px-1 py-0.5 text-right font-mono-tabular"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2028' && (
+                      <div className="space-y-1.5 text-xs">
+                        <label className="block text-[var(--text-secondary)]">Tipo de prova Dia 2 (v2028 — escolha manual)</label>
+                        <LiquidSelect
+                          ariaLabel="Tipo de prova Dia 2 v2028"
+                          value={wizFuvestDay2Type}
+                          onChange={(v) => setWizFuvestDay2Type(Number(v) as FuvestDay2Type)}
+                          options={Object.values(FUVEST_DAY2_V2028_TYPES).map((t) => ({
+                            value: t.type,
+                            label: t.label,
+                          }))}
+                          className="w-full"
+                        />
+                        <p className="text-[11px] text-[var(--text-tertiary)]">
+                          Baseado em fuvest2028-fase2-tipos-prova.pdf · Normalização proporcional (pressuposto até o guia 2028).
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 <p className="text-xs text-[var(--text-secondary)]">
                   Estrutura do simulado ({EXAM_BOARD_META[wizBoard].name}):
                 </p>
@@ -2319,6 +3042,8 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                     )}
                   </div>
                 )}
+                  </>
+                )}
               </div>
             )}
 
@@ -2327,17 +3052,36 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                 <p className="text-xs text-[var(--text-secondary)]">
                   {wizBoard === 'UNIRV' && wizUniRvModel === 'true_false'
                     ? 'Caderno UniRV V ou F: 2 questões × 4 proposições (8 itens avaliáveis) por disciplina.'
-                    : `Quantidade de questões por bloco (padrão ${EXAM_BOARD_META[wizBoard].short}):`}
+                    : wizBoard === 'FUVEST'
+                      ? `Resumo dos blocos FUVEST (${wizFuvestPhase === 'fase1' ? 'timer 5h' : 'timer 4h'}):`
+                      : `Quantidade de questões por bloco (padrão ${EXAM_BOARD_META[wizBoard].short}):`}
                 </p>
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                   {getWizardTargetAreas().map((ar) => {
                     const meta = getExamBlockMeta(ar);
                     const isUniRvVf = wizBoard === 'UNIRV' && wizUniRvModel === 'true_false';
+                    const isFuvestCg = wizBoard === 'FUVEST' && ar === 'FUVEST_CG';
+                    const isFuvestLocked = wizBoard === 'FUVEST' && ar !== 'FUVEST_CG';
                     return (
                       <div key={ar} className="flex items-center justify-between p-3 rounded-xl bg-[var(--surface-2)]">
                         <span className="text-xs font-semibold">{meta.name}</span>
                         {isUniRvVf ? (
                           <span className="text-xs font-mono-tabular text-[var(--accent)] font-semibold">8 itens (2q V/F)</span>
+                        ) : isFuvestCg ? (
+                          <input
+                            type="number"
+                            min={10}
+                            max={120}
+                            value={wizFuvestQCount}
+                            onChange={(e) => setWizFuvestQCount(Math.max(10, Math.min(120, Number(e.target.value) || 80)))}
+                            className="w-20 rounded-lg bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2 py-1 text-xs text-right font-mono-tabular"
+                          />
+                        ) : isFuvestLocked ? (
+                          <span className="text-xs font-mono-tabular font-semibold text-[#F59E0B]">
+                            {wizFuvestPhase === 'competencias_especificas'
+                              ? 'Nota 0–100'
+                              : `${wizFuvestPhase === 'fase2_dia2' && wizFuvestFormat === 'v2027' ? (wizFuvestDay2Discs[ar] ?? 4) : meta.defaultQuestions} q. discursivas`}
+                          </span>
                         ) : (
                           <input
                             type="number"
@@ -3990,6 +4734,7 @@ function CustomExamDetailView({
   exam,
   onBack,
   onSaveBlocks,
+  onDiscursiveSaved,
   onUpdateExamMeta,
   onStartChrono,
   onOpenEssay,
@@ -4007,6 +4752,7 @@ function CustomExamDetailView({
   exam: Exam;
   onBack: () => void;
   onSaveBlocks: (exam: Exam, blocks: Exam['blocks']) => Promise<void>;
+  onDiscursiveSaved: (updated: Exam) => void;
   onUpdateExamMeta: (
     examId: number,
     patch: {
@@ -4022,7 +4768,7 @@ function CustomExamDetailView({
   ) => Promise<void>;
   onStartChrono: () => void;
   onOpenEssay: () => void;
-  onUploadFile: (files: FileList | null, kind: 'prova' | 'gabarito') => Promise<void>;
+  onUploadFile: (files: FileList | null, kind: ExamFile['kind']) => Promise<void>;
   onDeleteExamFile: (fileId: number) => Promise<void>;
   onUploadEssayFiles: (essayId: number, files: FileList | null) => Promise<void>;
   onDeleteEssayFile: (essayId: number, fileId: number) => Promise<void>;
@@ -4033,13 +4779,31 @@ function CustomExamDetailView({
   onDelete: () => Promise<void>;
   examEssayModal: React.ReactNode;
 }) {
+  const { pushToast } = useAppStore();
   const [blocks, setBlocks] = useState(exam.blocks ?? []);
-  useEffect(() => setBlocks(exam.blocks ?? []), [exam]);
+  const [uploadKind, setUploadKind] = useState<ExamFile['kind']>('prova');
+  const [ceScoreInput, setCeScoreInput] = useState(() =>
+    exam.blocks?.[0]?.tri_score !== null && exam.blocks?.[0]?.tri_score !== undefined
+      ? String(exam.blocks[0].tri_score)
+      : ''
+  );
+  useEffect(() => {
+    setBlocks(exam.blocks ?? []);
+    setCeScoreInput(
+      exam.blocks?.[0]?.tri_score !== null && exam.blocks?.[0]?.tri_score !== undefined
+        ? String(exam.blocks[0].tri_score)
+        : ''
+    );
+  }, [exam]);
 
   const examBoard: ExamBoard = exam.exam_board ?? 'ENEM';
+  const isFuvestDiscursive =
+    examBoard === 'FUVEST' && (exam.fuvest_phase === 'fase2_dia1' || exam.fuvest_phase === 'fase2_dia2');
+  const isFuvestCe = examBoard === 'FUVEST' && exam.fuvest_phase === 'competencias_especificas';
   const showConnectedEssay =
-    blocks.some((b) => b.area === 'LC' || b.area === 'UFG_L') ||
+    blocks.some((b) => b.area === 'LC' || b.area === 'UFG_L' || b.area === 'FUVEST_D1_POR' || b.area === 'FUVEST_D1_LING') ||
     examBoard === 'UNIRV' ||
+    (examBoard === 'FUVEST' && exam.fuvest_phase === 'fase2_dia1') ||
     Boolean(exam.essay);
   const totalValidAll = blocks.reduce((acc, b) => acc + computeEffectiveQuestions(b.questions, b.annulled ?? 0), 0);
   const totalCorrectAll = blocks.reduce((acc, b) => acc + b.correct, 0);
@@ -4047,7 +4811,20 @@ function CustomExamDetailView({
   const paceMinPerQ =
     exam.duration_sec > 0 && totalValidAll > 0 ? (exam.duration_sec / 60 / totalValidAll).toFixed(2) : null;
   const paceMetaLabel =
-    examBoard === 'UNIRV' ? '(meta UniRV: 5,40)' : examBoard === 'UFG' ? '(meta UFG: 2,50)' : '(meta ENEM: 3,00)';
+    examBoard === 'UNIRV'
+      ? '(meta UniRV: 5,40)'
+      : examBoard === 'UFG'
+        ? '(meta UFG: 2,50)'
+        : examBoard === 'FUVEST'
+          ? exam.fuvest_phase === 'fase1'
+            ? '(meta FUVEST 1ªF: 3,75)'
+            : '(meta FUVEST 2ªF)'
+          : '(meta ENEM: 3,00)';
+
+  const fuvestF1Pct =
+    examBoard === 'FUVEST' && !isFuvestDiscursive && !isFuvestCe && totalValidAll > 0
+      ? Math.round((totalCorrectAll / totalValidAll) * 100)
+      : null;
 
   const radarData = blocks.map((b) => {
     const validQ = computeEffectiveQuestions(b.questions, b.annulled ?? 0);
@@ -4071,20 +4848,20 @@ function CustomExamDetailView({
             <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
               <BoardBadge board={examBoard} />
               <span>{exam.session_name} · {formatDateBR(exam.date)}</span>
+              {examBoard === 'FUVEST' && exam.fuvest_phase && (
+                <span>· {exam.fuvest_phase.replace('_', ' ')}</span>
+              )}
+              {examBoard === 'FUVEST' && exam.fuvest_booklet && (
+                <span>· Caderno {exam.fuvest_booklet}</span>
+              )}
               {examBoard === 'UFG' && exam.shift_kind && (
-                <span className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[10px] font-semibold uppercase">
-                  {exam.shift_kind}
-                </span>
+                <span className="uppercase">· {exam.shift_kind}</span>
               )}
               {exam.booklet_color && (
-                <span className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[10px] font-semibold">
-                  {exam.booklet_color}
-                </span>
+                <span>· {exam.booklet_color}</span>
               )}
               {(examBoard === 'UNIRV' || examBoard === 'UFG') && exam.foreign_language && (
-                <span className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[10px] font-semibold">
-                  LE: {exam.foreign_language}
-                </span>
+                <span>· LE: {exam.foreign_language}</span>
               )}
               <span className="inline-flex items-center gap-1 text-[11px] font-medium">
                 {exam.delivery_mode === 'digital' ? <Monitor className="w-3 h-3" /> : <Printer className="w-3 h-3" />}
@@ -4125,7 +4902,7 @@ function CustomExamDetailView({
               <Monitor className="w-3 h-3" /> Digital
             </button>
           </div>
-          <button type="button" onClick={onStartChrono} className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5">
+          <button type="button" onClick={onStartChrono} className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap">
             <Play className="w-3.5 h-3.5" /> Iniciar cronômetro
           </button>
           <button type="button" aria-label="Excluir simulado" onClick={onDelete} className="p-2 rounded-full border border-[var(--border-hairline)] text-[var(--text-tertiary)] hover:text-[var(--semantic-error)]">
@@ -4184,12 +4961,19 @@ function CustomExamDetailView({
       {/* Summary Bar */}
       <div className="rounded-[20px] liquid-glass px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs">
         <div className="flex flex-wrap items-center gap-5">
-          <div>
-            <span className="text-[var(--text-secondary)]">Aproveitamento líquido: </span>
-            <strong className="font-mono-tabular text-sm">
-              {totalCorrectAll}/{totalValidAll} ({totalValidAll > 0 ? Math.round((totalCorrectAll / totalValidAll) * 100) : 0}%)
-            </strong>
-          </div>
+          {!isFuvestDiscursive && !isFuvestCe && (
+            <div>
+              <span className="text-[var(--text-secondary)]">Aproveitamento líquido: </span>
+              <strong className="font-mono-tabular text-sm">
+                {totalCorrectAll}/{totalValidAll} ({totalValidAll > 0 ? Math.round((totalCorrectAll / totalValidAll) * 100) : 0}%)
+              </strong>
+            </div>
+          )}
+          {fuvestF1Pct !== null && exam.status === 'done' && fuvestF1Pct < 30 && (
+            <span className="text-[var(--semantic-error)] font-semibold flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5" /> Abaixo de 30% na 1ª fase — não convoca para a 2ª fase.
+            </span>
+          )}
           {totalAnnulledAll > 0 && (
             <div className="text-[var(--semantic-warning)] font-medium font-mono-tabular">
               {totalAnnulledAll} {totalAnnulledAll === 1 ? 'questão anulada' : 'questões anuladas'} descontada(s)
@@ -4209,173 +4993,221 @@ function CustomExamDetailView({
       {/* Blocks */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-7 space-y-3">
-          {blocks.map((b, idx) => {
-            const annulled = b.annulled ?? 0;
-            const validQ = computeEffectiveQuestions(b.questions, annulled);
-            const pct = validQ > 0 ? Math.round((b.correct / validQ) * 100) : 0;
-            const errors = Math.max(0, validQ - b.correct - b.blank);
-            const isUniRvVf = examBoard === 'UNIRV' && exam.unirv_model === 'true_false';
-            const vfMeta = isUniRvVf ? UNIRV_VF_DISCIPLINES.find((d) => d.code === b.area) : undefined;
-            const vfStartQ = b.start_question ?? vfMeta?.vfStartQuestion ?? (idx * 2 + 1);
-            const vfQCount = Math.max(1, Math.round(b.questions / 4));
-            const startQ = isUniRvVf ? vfStartQ : getExamBlockQuestionStart(blocks, idx, exam.enem_year, exam.enem_day);
-            const areaMeta = getExamBlockMeta(b.area);
-            return (
-              <div key={b.id} className="rounded-[20px] liquid-glass p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: areaMeta.color }} />
-                    {areaMeta.name}
-                    {isUniRvVf && (
-                      <span className="text-[11px] font-mono-tabular font-normal text-[var(--text-tertiary)]">
-                        Q.{String(vfStartQ).padStart(2, '0')}–{String(vfStartQ + vfQCount - 1).padStart(2, '0')} ({b.questions} itens)
-                      </span>
-                    )}
-                  </span>
-                  <span className="font-mono-tabular text-sm font-bold">
-                    {b.correct}/{validQ} ({pct}%)
-                    {annulled > 0 && <span className="text-[11px] font-normal text-[var(--semantic-warning)] ml-1">(-{annulled} anul.)</span>}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-1">Acertos (0–{validQ})</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={validQ}
-                      value={b.correct}
-                      onChange={(e) => {
-                        const val = Math.min(validQ, Math.max(0, Number(e.target.value)));
-                        setBlocks((prev) =>
-                          prev.map((x, i) =>
-                            i === idx ? { ...x, correct: val, blank: Math.min(x.blank, Math.max(0, validQ - val)) } : x
-                          )
-                        );
-                      }}
-                      className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-1">Em branco</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={Math.max(0, validQ - b.correct)}
-                      value={b.blank}
-                      onChange={(e) => {
-                        const val = Math.min(Math.max(0, validQ - b.correct), Math.max(0, Number(e.target.value)));
-                        setBlocks((prev) => prev.map((x, i) => (i === idx ? { ...x, blank: val } : x)));
-                      }}
-                      className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-1">Anuladas (0–{b.questions})</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={b.questions}
-                      value={annulled}
-                      onChange={(e) => {
-                        const nextAnul = Math.min(b.questions, Math.max(0, Number(e.target.value)));
-                        const nextValid = computeEffectiveQuestions(b.questions, nextAnul);
-                        setBlocks((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? {
-                                  ...x,
-                                  annulled: nextAnul,
-                                  correct: Math.min(x.correct, nextValid),
-                                  blank: Math.min(x.blank, Math.max(0, nextValid - Math.min(x.correct, nextValid))),
-                                }
-                              : x
-                          )
-                        );
-                      }}
-                      className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-end">
-                    <div className="text-[var(--text-tertiary)] mb-1">Erros: {errors}</div>
-                    <button
-                      type="button"
-                      onClick={() => onSendErrors(b.area, `Revisar ${errors} erros de ${areaMeta.short}`)}
-                      className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] flex items-center justify-center gap-1"
-                    >
-                      <AlertCircle className="w-3 h-3" /> Caderno de Erros
-                    </button>
-                  </div>
-                </div>
-
-                {isUniRvVf ? (
-                  <UniRvVfGabaritoSheet
-                    block={b}
-                    startQuestion={vfStartQ}
-                    questionCount={vfQCount}
-                    area={b.area}
-                    board={examBoard}
-                    onSendWrongToErrors={(payload) => onSendWrongBatch(b.area, payload)}
-                    onChange={(nextAnswers) => {
-                      const sum = summarizeUniRvVfGabarito(nextAnswers, vfStartQ, vfQCount);
-                      setBlocks((prev) =>
-                        prev.map((x, i) =>
-                          i === idx
-                            ? {
-                                ...x,
-                                answers: nextAnswers,
-                                answers_json: JSON.stringify(nextAnswers),
-                                annulled: sum.annulled,
-                                correct: Math.min(sum.correct, sum.validQuestions),
-                                blank: Math.min(sum.blank, Math.max(0, sum.validQuestions - sum.correct)),
-                              }
-                            : x
-                        )
-                      );
-                    }}
-                  />
-                ) : (
-                  <GabaritoSheet
-                    block={b}
-                    startQuestion={startQ}
-                    area={b.area}
-                    board={examBoard}
-                    onSendWrongToErrors={(payload) => onSendWrongBatch(b.area, payload)}
-                    onChange={(nextAnswers) => {
-                      const sum = summarizeGabarito(nextAnswers, b.questions, startQ);
-                      setBlocks((prev) =>
-                        prev.map((x, i) =>
-                          i === idx
-                            ? {
-                                ...x,
-                                answers: nextAnswers,
-                                answers_json: JSON.stringify(nextAnswers),
-                                annulled: sum.annulled,
-                                correct: Math.min(sum.correct, sum.validQuestions),
-                                blank: Math.min(sum.blank, Math.max(0, sum.validQuestions - sum.correct)),
-                              }
-                            : x
-                        )
-                      );
-                    }}
-                  />
-                )}
+          {isFuvestDiscursive ? (
+            <FuvestDiscursiveEditor
+              exam={exam}
+              onSaved={onDiscursiveSaved}
+              onToast={(msg, tone) => pushToast({ message: msg, tone: tone ?? 'info' })}
+            />
+          ) : isFuvestCe ? (
+            <div className="rounded-[20px] liquid-glass p-5 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold">Competências Específicas (Artes / Música)</h3>
+                <p className="text-xs text-[var(--text-secondary)]">Nota única de 0 a 100 · Mínimo de 50 pontos (eliminatória e classificatória).</p>
               </div>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => onSaveBlocks(exam, blocks)}
-            className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold"
-          >
-            Salvar acertos do simulado
-          </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={ceScoreInput}
+                  onChange={(e) => setCeScoreInput(e.target.value)}
+                  placeholder="0 a 100"
+                  className="w-36 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const num = ceScoreInput.trim() === '' ? null : Math.max(0, Math.min(100, Number(ceScoreInput)));
+                    const updatedBlocks = (blocks.length > 0 ? blocks : [{ id: 0, exam_id: exam.id, area: 'FUVEST_D2_ART' as ExamArea, questions: 0, correct: 0, blank: 0, annulled: 0, tri_score: null, time_sec: 0 }]).map((b, i) =>
+                      i === 0 ? { ...b, tri_score: num } : b
+                    );
+                    onSaveBlocks(exam, updatedBlocks);
+                  }}
+                  className="px-4 py-2 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold"
+                >
+                  Salvar nota CE
+                </button>
+              </div>
+              {ceScoreInput !== '' && Number(ceScoreInput) < 50 && (
+                <div className="rounded-xl border border-[var(--semantic-error)]/40 bg-[var(--semantic-error)]/10 p-3 text-xs text-[var(--semantic-error)] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Nota abaixo de 50 pontos elimina o candidato na carreira com Competências Específicas.</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {blocks.map((b, idx) => {
+                const annulled = b.annulled ?? 0;
+                const validQ = computeEffectiveQuestions(b.questions, annulled);
+                const pct = validQ > 0 ? Math.round((b.correct / validQ) * 100) : 0;
+                const errors = Math.max(0, validQ - b.correct - b.blank);
+                const isUniRvVf = examBoard === 'UNIRV' && exam.unirv_model === 'true_false';
+                const vfMeta = isUniRvVf ? UNIRV_VF_DISCIPLINES.find((d) => d.code === b.area) : undefined;
+                const vfStartQ = b.start_question ?? vfMeta?.vfStartQuestion ?? (idx * 2 + 1);
+                const vfQCount = Math.max(1, Math.round(b.questions / 4));
+                const startQ = isUniRvVf ? vfStartQ : getExamBlockQuestionStart(blocks, idx, exam.enem_year, exam.enem_day);
+                const areaMeta = getExamBlockMeta(b.area);
+                return (
+                  <div key={b.id} className="rounded-[20px] liquid-glass p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: areaMeta.color }} />
+                        {areaMeta.name}
+                        {isUniRvVf && (
+                          <span className="text-[11px] font-mono-tabular font-normal text-[var(--text-tertiary)]">
+                            Q.{String(vfStartQ).padStart(2, '0')}–{String(vfStartQ + vfQCount - 1).padStart(2, '0')} ({b.questions} itens)
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-mono-tabular text-sm font-bold">
+                        {b.correct}/{validQ} ({pct}%)
+                        {annulled > 0 && <span className="text-[11px] font-normal text-[var(--semantic-warning)] ml-1">(-{annulled} anul.)</span>}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Acertos (0–{validQ})</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={validQ}
+                          value={b.correct}
+                          onChange={(e) => {
+                            const val = Math.min(validQ, Math.max(0, Number(e.target.value)));
+                            setBlocks((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, correct: val, blank: Math.min(x.blank, Math.max(0, validQ - val)) } : x
+                              )
+                            );
+                          }}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Em branco</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, validQ - b.correct)}
+                          value={b.blank}
+                          onChange={(e) => {
+                            const val = Math.min(Math.max(0, validQ - b.correct), Math.max(0, Number(e.target.value)));
+                            setBlocks((prev) => prev.map((x, i) => (i === idx ? { ...x, blank: val } : x)));
+                          }}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1">Anuladas (0–{b.questions})</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={b.questions}
+                          value={annulled}
+                          onChange={(e) => {
+                            const nextAnul = Math.min(b.questions, Math.max(0, Number(e.target.value)));
+                            const nextValid = computeEffectiveQuestions(b.questions, nextAnul);
+                            setBlocks((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      annulled: nextAnul,
+                                      correct: Math.min(x.correct, nextValid),
+                                      blank: Math.min(x.blank, Math.max(0, nextValid - Math.min(x.correct, nextValid))),
+                                    }
+                                  : x
+                              )
+                            );
+                          }}
+                          className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 font-mono-tabular"
+                        />
+                      </div>
+                      <div className="flex flex-col justify-end">
+                        <div className="text-[var(--text-tertiary)] mb-1">Erros: {errors}</div>
+                        <button
+                          type="button"
+                          onClick={() => onSendErrors(b.area, `Revisar ${errors} erros de ${areaMeta.short}`)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[11px] flex items-center justify-center gap-1"
+                        >
+                          <AlertCircle className="w-3 h-3" /> Caderno de Erros
+                        </button>
+                      </div>
+                    </div>
+
+                    {isUniRvVf ? (
+                      <UniRvVfGabaritoSheet
+                        block={b}
+                        startQuestion={vfStartQ}
+                        questionCount={vfQCount}
+                        area={b.area}
+                        board={examBoard}
+                        onSendWrongToErrors={(payload) => onSendWrongBatch(b.area, payload)}
+                        onChange={(nextAnswers) => {
+                          const sum = summarizeUniRvVfGabarito(nextAnswers, vfStartQ, vfQCount);
+                          setBlocks((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    answers: nextAnswers,
+                                    answers_json: JSON.stringify(nextAnswers),
+                                    annulled: sum.annulled,
+                                    correct: Math.min(sum.correct, sum.validQuestions),
+                                    blank: Math.min(sum.blank, Math.max(0, sum.validQuestions - sum.correct)),
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                      />
+                    ) : (
+                      <GabaritoSheet
+                        block={b}
+                        startQuestion={startQ}
+                        area={b.area}
+                        board={examBoard}
+                        onSendWrongToErrors={(payload) => onSendWrongBatch(b.area, payload)}
+                        onChange={(nextAnswers) => {
+                          const sum = summarizeGabarito(nextAnswers, b.questions, startQ);
+                          setBlocks((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    answers: nextAnswers,
+                                    answers_json: JSON.stringify(nextAnswers),
+                                    annulled: sum.annulled,
+                                    correct: Math.min(sum.correct, sum.validQuestions),
+                                    blank: Math.min(sum.blank, Math.max(0, sum.validQuestions - sum.correct)),
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onSaveBlocks(exam, blocks)}
+                className="w-full py-2.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold"
+              >
+                Salvar acertos do simulado
+              </button>
+            </>
+          )}
         </div>
 
         {/* Side Summary: Radar, Essay Link & PDFs */}
         <div className="lg:col-span-5 space-y-4">
-          {radarData.length > 0 && (
+          {!isFuvestDiscursive && !isFuvestCe && radarData.length > 1 && (
             <div className="rounded-[20px] liquid-glass p-4">
               <div className="text-xs font-semibold text-[var(--text-secondary)] mb-2">Percentual válido por área</div>
               <div className="h-44">
@@ -4397,7 +5229,9 @@ function CustomExamDetailView({
                   ? 'Redação UniRV (0–8,0)'
                   : examBoard === 'UFG'
                     ? 'Redação UFG (0–24,0)'
-                    : 'Redação deste simulado'
+                    : examBoard === 'FUVEST'
+                      ? 'Redação FUVEST (0–50 · estimativa)'
+                      : 'Redação deste simulado'
               }
               essay={exam.essay}
               addLabel={
@@ -4405,7 +5239,9 @@ function CustomExamDetailView({
                   ? 'Adicionar redação UniRV'
                   : examBoard === 'UFG'
                     ? 'Adicionar redação UFG'
-                    : 'Adicionar redação e foto/PDF'
+                    : examBoard === 'FUVEST'
+                      ? 'Criar redação desta prova'
+                      : 'Adicionar redação e foto/PDF'
               }
               onOpenModal={onOpenEssay}
               onUploadFiles={onUploadEssayFiles}
@@ -4416,12 +5252,26 @@ function CustomExamDetailView({
           )}
 
           <div className="rounded-[20px] liquid-glass p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">PDF da prova / Gabarito</span>
-              <label className="cursor-pointer px-3 py-1 rounded-full bg-[var(--surface-2)] text-xs font-medium flex items-center gap-1">
-                <Upload className="w-3.5 h-3.5" /> Anexar
-                <input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={(e) => onUploadFile(e.target.files, 'prova')} className="hidden" />
-              </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-semibold">Anexos da prova</span>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Tipo de anexo"
+                  value={uploadKind}
+                  onChange={(e) => setUploadKind(e.target.value as ExamFile['kind'])}
+                  className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2 py-1 text-[11px]"
+                >
+                  <option value="prova">Prova</option>
+                  <option value="gabarito">Gabarito</option>
+                  <option value="grade_resposta">Grade de respostas</option>
+                  <option value="resolucao">Minha resolução</option>
+                  <option value="comentarios_banca">Comentários da banca</option>
+                </select>
+                <label className="cursor-pointer px-3 py-1 rounded-full bg-[var(--surface-2)] text-xs font-medium flex items-center gap-1">
+                  <Upload className="w-3.5 h-3.5" /> Anexar
+                  <input type="file" accept=".pdf,.jpg,.jpeg,.png" multiple onChange={(e) => onUploadFile(e.target.files, uploadKind)} className="hidden" />
+                </label>
+              </div>
             </div>
             {(exam.files ?? []).length === 0 ? (
               <p className="text-xs text-[var(--text-tertiary)]">Nenhum PDF anexado.</p>
@@ -4432,6 +5282,7 @@ function CustomExamDetailView({
                     <ApiFileAnchor apiPath={`/api/files/exam/${f.id}`} className="flex items-center gap-2 min-w-0 hover:underline">
                       <FileText className="w-4 h-4 text-[var(--accent)] shrink-0" />
                       <span className="truncate">{f.original_name}</span>
+                      <span className="text-[10px] text-[var(--text-tertiary)] shrink-0">({f.kind})</span>
                     </ApiFileAnchor>
                     <button type="button" onClick={() => onDeleteExamFile(f.id)} className="p-1 text-[var(--text-tertiary)] hover:text-[var(--semantic-error)] shrink-0">
                       <Trash2 className="w-3.5 h-3.5" />
@@ -5858,6 +6709,564 @@ function UfgEditionDetailView({
           </motion.div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+// ---------------- SUB-VIEW: FUVEST EDITION DETAIL (1ª FASE + 2ª FASE D1/D2 + COMPETÊNCIAS ESPECÍFICAS) ----------------
+function FuvestEditionDetailView({
+  editionData,
+  activePhase,
+  onChangePhase,
+  onBack,
+  onSaveBlocks,
+  onDiscursiveSaved,
+  onUpdateExamMeta,
+  onStartChrono,
+  onOpenEssay,
+  onUploadFile,
+  onDeleteExamFile,
+  onUploadEssayFiles,
+  onDeleteEssayFile,
+  onPreviewEssayFile,
+  onNavigateEssay,
+  onSendWrongBatch,
+  onAddMissingPhase,
+  onToast,
+}: {
+  editionData: FuvestPastEdition;
+  activePhase: FuvestPhase;
+  onChangePhase: (p: FuvestPhase) => void;
+  onBack: () => void;
+  onSaveBlocks: (exam: Exam, blocks: Exam['blocks']) => Promise<void>;
+  onDiscursiveSaved: (updated: Exam) => void;
+  onUpdateExamMeta: (
+    examId: number,
+    patch: {
+      delivery_mode?: ExamDeliveryMode;
+      fuvest_format?: FuvestFormat;
+      fuvest_booklet?: string | null;
+      fuvest_career?: string | null;
+      fuvest_day2_type?: FuvestDay2Type | null;
+    }
+  ) => Promise<void>;
+  onStartChrono: (exam: Exam) => void;
+  onOpenEssay: (exam: Exam) => void;
+  onUploadFile: (examId: number, files: FileList | null, kind: ExamFile['kind']) => Promise<void>;
+  onDeleteExamFile: (examId: number, fileId: number) => Promise<void>;
+  onUploadEssayFiles: (essayId: number, files: FileList | null) => Promise<void>;
+  onDeleteEssayFile: (essayId: number, fileId: number) => Promise<void>;
+  onPreviewEssayFile: (file: EssayFile) => void;
+  onNavigateEssay: (essayId?: number) => void;
+  onSendWrongBatch: (exam: Exam, area: ExamArea, payload: GabaritoWrongBatchPayload) => Promise<void>;
+  onAddMissingPhase: (phase: FuvestPhase) => Promise<void>;
+  onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+}) {
+  const examByPhase: Record<FuvestPhase, Exam | null> = {
+    fase1: editionData.fase1,
+    fase2_dia1: editionData.fase2_dia1,
+    fase2_dia2: editionData.fase2_dia2,
+    competencias_especificas: editionData.competencias,
+  };
+  const currentExam = examByPhase[activePhase];
+  const [blocks, setBlocks] = useState(currentExam?.blocks ?? []);
+  const [uploadKind, setUploadKind] = useState<ExamFile['kind']>('prova');
+  const [ceInput, setCeInput] = useState('');
+  const [bookletInput, setBookletInput] = useState('');
+  const [careerInput, setCareerInput] = useState('');
+
+  useEffect(() => {
+    setBlocks(currentExam?.blocks ?? []);
+    setCeInput(
+      currentExam?.blocks?.[0]?.tri_score !== null && currentExam?.blocks?.[0]?.tri_score !== undefined
+        ? String(currentExam.blocks[0].tri_score)
+        : ''
+    );
+    setBookletInput(currentExam?.fuvest_booklet || '');
+    setCareerInput(currentExam?.fuvest_career || '');
+  }, [currentExam]);
+
+  const phaseMetaList: Array<{ key: FuvestPhase; label: string }> = [
+    { key: 'fase1', label: '1ª Fase' },
+    { key: 'fase2_dia1', label: '2ª Fase · Dia 1' },
+    { key: 'fase2_dia2', label: '2ª Fase · Dia 2' },
+    { key: 'competencias_especificas', label: 'Competências Específicas' },
+  ];
+
+  const f1Score = computeFuvestPhase1Score(blocks);
+  const f1Pace =
+    currentExam && activePhase === 'fase1' && currentExam.duration_sec > 0 && f1Score.validQuestions > 0
+      ? (currentExam.duration_sec / 60 / f1Score.validQuestions).toFixed(2)
+      : null;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[var(--border-hairline)]">
+        <div className="flex items-center gap-3">
+          <TactileBackButton
+            onClick={onBack}
+            ariaLabel="Voltar para edições FUVEST"
+            variant="arrow"
+            className="p-2 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:bg-[var(--surface-2)]"
+          />
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: editionData.color }} />
+              <h2 className="text-2xl font-display font-bold">FUVEST {editionData.edition}</h2>
+              <BoardBadge board="FUVEST" />
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {editionData.status === 'complete' ? 'Completa' : editionData.status === 'partial' ? 'Parcial' : 'Não feita'}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              1ª Fase (80/90q · até 5h) · 2ª Fase Dia 1 (discursivas + redação /50 · 4h) · Dia 2 (discursivas · 4h)
+            </p>
+          </div>
+        </div>
+
+        {currentExam && (
+          <button
+            type="button"
+            onClick={() => onStartChrono(currentExam)}
+            className="px-4 py-2 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Play className="w-3.5 h-3.5" /> Cronometrar {activePhase === 'fase1' ? '1ª Fase (5h)' : 'Fase (4h)'}
+          </button>
+        )}
+      </div>
+
+      {/* 4 Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="rounded-[20px] liquid-glass p-4">
+          <div className="text-[11px] text-[var(--text-secondary)]">1ª Fase (mín. 30%)</div>
+          <div
+            className={`text-2xl sm:text-3xl font-mono-tabular font-bold mt-1 ${
+              editionData.fase1_percent !== null && editionData.fase1_percent < 30 ? 'text-[var(--semantic-error)]' : ''
+            }`}
+          >
+            {editionData.fase1_percent !== null ? `${editionData.fase1_percent}%` : '—'}
+          </div>
+          <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+            {editionData.fase1_correct}/{editionData.fase1_questions} questões
+          </div>
+        </div>
+
+        <div className="rounded-[20px] liquid-glass p-4">
+          <div className="text-[11px] text-[var(--text-secondary)]">2ª Fase Dia 1</div>
+          <div className="text-2xl sm:text-3xl font-mono-tabular font-bold mt-1">
+            {editionData.d1_total !== null ? editionData.d1_total.toFixed(1).replace('.', ',') : '—'}
+            <span className="text-sm text-[var(--text-tertiary)] font-normal">/100</span>
+          </div>
+          <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+            Q: {editionData.d1_questions_score ?? '—'}/50 · Red: {editionData.d1_essay_score ?? '—'}/50
+          </div>
+        </div>
+
+        <div className="rounded-[20px] liquid-glass p-4">
+          <div className="text-[11px] text-[var(--text-secondary)]">2ª Fase Dia 2</div>
+          <div className="text-2xl sm:text-3xl font-mono-tabular font-bold mt-1">
+            {editionData.d2_total !== null ? editionData.d2_total.toFixed(1).replace('.', ',') : '—'}
+            <span className="text-sm text-[var(--text-tertiary)] font-normal">/100</span>
+          </div>
+          <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+            {editionData.d2_raw_points !== null && editionData.d2_max_points
+              ? `${editionData.d2_raw_points.toFixed(1).replace('.', ',')}/${editionData.d2_max_points} pts brutos`
+              : 'Sem registro'}
+          </div>
+        </div>
+
+        <div className="rounded-[20px] liquid-glass p-4">
+          <div className="text-[11px] text-[var(--text-secondary)]">Nota Final Estimada</div>
+          <div className="text-2xl sm:text-3xl font-mono-tabular font-bold text-[#F59E0B] mt-1">
+            {editionData.nota_final_estimada !== null ? editionData.nota_final_estimada.toFixed(2).replace('.', ',') : '—'}
+          </div>
+          <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+            {editionData.ce_score !== null ? `Inclui CE: ${editionData.ce_score}/100 (peso 2)` : 'Escala /1000 pontos'}
+          </div>
+        </div>
+      </div>
+
+      {editionData.eliminations.length > 0 && (
+        <div className="rounded-[20px] border border-[var(--semantic-error)]/40 bg-[var(--semantic-error)]/10 p-4 space-y-1">
+          {editionData.eliminations.map((el, i) => (
+            <div key={i} className="flex items-center gap-2 text-xs text-[var(--semantic-error)] font-medium">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{el}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Phase Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="p-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-xs">
+          <SegmentedPills
+            groupId="fuvest-phase-switcher"
+            value={activePhase}
+            onChange={(p) => onChangePhase(p)}
+            buttonClassName="px-4 py-1.5"
+            options={phaseMetaList.map((pm) => {
+              const ex = examByPhase[pm.key];
+              return {
+                value: pm.key,
+                label: (
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span>{pm.label}</span>
+                    {ex?.status === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-[var(--semantic-success)]" />}
+                  </span>
+                ),
+              };
+            })}
+          />
+        </div>
+
+        {currentExam && activePhase === 'fase1' && f1Pace && (
+          <div className="text-xs font-mono-tabular text-[var(--text-secondary)]">
+            Ritmo 1ª Fase: <strong className="text-[#F59E0B]">{f1Pace} min/q</strong> (meta: 3,75)
+          </div>
+        )}
+      </div>
+
+      {!currentExam ? (
+        <div className="rounded-[20px] liquid-glass p-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-bold">Fase não criada nesta edição</h3>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {activePhase === 'competencias_especificas'
+                ? 'Competências Específicas só são necessárias para carreiras de Artes Cênicas, Artes Visuais e Música.'
+                : 'Crie esta fase para registrar acertos, notas discursivas e anexos desta edição.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAddMissingPhase(activePhase)}
+            className="px-4 py-2 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" /> Adicionar {phaseMetaList.find((x) => x.key === activePhase)?.label}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Meta Toolbar */}
+          <div className="rounded-[20px] liquid-glass p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[var(--text-secondary)]">Formato:</span>
+                <div className="inline-flex p-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)]">
+                  {(['v2027', 'v2028'] as FuvestFormat[]).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => onUpdateExamMeta(currentExam.id, { fuvest_format: fmt })}
+                      className={`px-3 py-1 rounded-full font-medium transition-colors ${
+                        (currentExam.fuvest_format || 'v2027') === fmt
+                          ? 'bg-[#F59E0B] text-slate-950'
+                          : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {fmt === 'v2028' ? 'v2028 (pressuposto)' : 'v2027'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[var(--text-secondary)]">Caderno:</span>
+                <input
+                  type="text"
+                  value={bookletInput}
+                  onChange={(e) => setBookletInput(e.target.value)}
+                  onBlur={() => {
+                    if (bookletInput !== (currentExam.fuvest_booklet || '')) {
+                      onUpdateExamMeta(currentExam.id, { fuvest_booklet: bookletInput.trim() || null });
+                    }
+                  }}
+                  placeholder="V1, S1..."
+                  className="w-20 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2.5 py-1"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-[var(--text-secondary)]">Carreira:</span>
+                <input
+                  type="text"
+                  value={careerInput}
+                  onChange={(e) => setCareerInput(e.target.value)}
+                  onBlur={() => {
+                    if (careerInput !== (currentExam.fuvest_career || '')) {
+                      onUpdateExamMeta(currentExam.id, { fuvest_career: careerInput.trim() || null });
+                    }
+                  }}
+                  placeholder="Opcional"
+                  className="w-32 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2.5 py-1"
+                />
+              </div>
+            </div>
+
+            <div className="inline-flex p-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => onUpdateExamMeta(currentExam.id, { delivery_mode: 'printed' })}
+                className={`px-3 py-1 rounded-full flex items-center gap-1 font-medium ${
+                  currentExam.delivery_mode !== 'digital' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Printer className="w-3 h-3" /> Impresso
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateExamMeta(currentExam.id, { delivery_mode: 'digital' })}
+                className={`px-3 py-1 rounded-full flex items-center gap-1 font-medium ${
+                  currentExam.delivery_mode === 'digital' ? 'bg-[var(--accent)] text-[var(--accent-fg)]' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Monitor className="w-3 h-3" /> Digital
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7 space-y-4">
+              {activePhase === 'fase1' &&
+                blocks.map((b, idx) => {
+                  const annulled = b.annulled ?? 0;
+                  const validQ = computeEffectiveQuestions(b.questions, annulled);
+                  const pct = validQ > 0 ? Math.round((b.correct / validQ) * 100) : 0;
+                  return (
+                    <div key={b.id} className="rounded-[20px] liquid-glass p-5 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold">1ª Fase — Conhecimentos Gerais (Q.01–{b.questions})</span>
+                        <span className={`font-mono-tabular text-xs font-bold ${pct < 30 ? 'text-[var(--semantic-error)]' : 'text-[#F59E0B]'}`}>
+                          {b.correct}/{validQ} ({pct}%)
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <label className="block text-[var(--text-secondary)] mb-1">Nº de questões (80/90)</label>
+                          <input
+                            type="number"
+                            min={10}
+                            max={120}
+                            value={b.questions}
+                            onChange={(e) => {
+                              const nextQ = Math.max(10, Math.min(120, Number(e.target.value) || 80));
+                              const nextValid = computeEffectiveQuestions(nextQ, b.annulled ?? 0);
+                              setBlocks((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, questions: nextQ, correct: Math.min(x.correct, nextValid) } : x
+                                )
+                              );
+                            }}
+                            className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[var(--text-secondary)] mb-1">Acertos (0–{validQ})</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={validQ}
+                            value={b.correct}
+                            onChange={(e) => {
+                              const val = Math.min(validQ, Math.max(0, Number(e.target.value)));
+                              setBlocks((prev) => prev.map((x, i) => (i === idx ? { ...x, correct: val } : x)));
+                            }}
+                            className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[var(--text-secondary)] mb-1">Em branco</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={Math.max(0, validQ - b.correct)}
+                            value={b.blank}
+                            onChange={(e) => {
+                              const val = Math.min(Math.max(0, validQ - b.correct), Math.max(0, Number(e.target.value)));
+                              setBlocks((prev) => prev.map((x, i) => (i === idx ? { ...x, blank: val } : x)));
+                            }}
+                            className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[var(--text-secondary)] mb-1">Anuladas</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={b.questions}
+                            value={annulled}
+                            onChange={(e) => {
+                              const nextAnul = Math.min(b.questions, Math.max(0, Number(e.target.value)));
+                              const nextValid = computeEffectiveQuestions(b.questions, nextAnul);
+                              setBlocks((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx ? { ...x, annulled: nextAnul, correct: Math.min(x.correct, nextValid) } : x
+                                )
+                              );
+                            }}
+                            className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular"
+                          />
+                        </div>
+                      </div>
+
+                      <GabaritoSheet
+                        block={b}
+                        startQuestion={1}
+                        area={b.area}
+                        board="FUVEST"
+                        onSendWrongToErrors={(payload) => onSendWrongBatch(currentExam, b.area, payload)}
+                        onChange={(nextAnswers) => {
+                          const sum = summarizeGabarito(nextAnswers, b.questions, 1);
+                          setBlocks((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    answers: nextAnswers,
+                                    answers_json: JSON.stringify(nextAnswers),
+                                    annulled: sum.annulled,
+                                    correct: Math.min(sum.correct, sum.validQuestions),
+                                    blank: Math.min(sum.blank, Math.max(0, sum.validQuestions - sum.correct)),
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => onSaveBlocks(currentExam, blocks)}
+                        className="w-full py-3 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold hover:opacity-90"
+                      >
+                        Salvar acertos e gabarito da 1ª Fase
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {(activePhase === 'fase2_dia1' || activePhase === 'fase2_dia2') && (
+                <FuvestDiscursiveEditor
+                  exam={currentExam}
+                  onSaved={onDiscursiveSaved}
+                  onToast={onToast}
+                />
+              )}
+
+              {activePhase === 'competencias_especificas' && (
+                <div className="rounded-[20px] liquid-glass p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-bold">Competências Específicas (Artes Cênicas, Visuais e Música)</h3>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Nota única de 0 a 100 · Eliminatória abaixo de 50 pontos · Entra com peso 2 na Nota Final.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={ceInput}
+                      onChange={(e) => setCeInput(e.target.value)}
+                      placeholder="Nota 0–100"
+                      className="w-36 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 font-mono-tabular text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = ceInput.trim() === '' ? null : Math.max(0, Math.min(100, Number(ceInput)));
+                        const nextBlocks = blocks.map((b, i) => (i === 0 ? { ...b, tri_score: val } : b));
+                        onSaveBlocks(currentExam, nextBlocks);
+                      }}
+                      className="px-4 py-2 rounded-full bg-[#F59E0B] text-slate-950 text-xs font-semibold"
+                    >
+                      Salvar Competências Específicas
+                    </button>
+                  </div>
+                  {ceInput !== '' && Number(ceInput) < 50 && (
+                    <div className="rounded-xl border border-[var(--semantic-error)]/40 bg-[var(--semantic-error)]/10 p-3 text-xs text-[var(--semantic-error)] flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>Nota inferior a 50 pontos elimina o candidato em Competências Específicas.</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-5 space-y-4">
+              {activePhase === 'fase2_dia1' && (
+                <ConnectedEssayCard
+                  title={`Redação FUVEST ${editionData.edition} (0–50 · estimativa)`}
+                  essay={currentExam.essay}
+                  addLabel="Criar redação desta prova"
+                  onOpenModal={() => onOpenEssay(currentExam)}
+                  onUploadFiles={onUploadEssayFiles}
+                  onDeleteFile={onDeleteEssayFile}
+                  onPreviewFile={onPreviewEssayFile}
+                  onNavigateEssay={onNavigateEssay}
+                />
+              )}
+
+              <div className="rounded-[20px] liquid-glass p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold">Anexos desta fase</span>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Tipo de anexo FUVEST"
+                      value={uploadKind}
+                      onChange={(e) => setUploadKind(e.target.value as ExamFile['kind'])}
+                      className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2 py-1 text-[11px]"
+                    >
+                      <option value="prova">Prova</option>
+                      <option value="gabarito">Gabarito</option>
+                      <option value="grade_resposta">Grade de respostas</option>
+                      <option value="resolucao">Minha resolução</option>
+                      <option value="comentarios_banca">Comentários da banca</option>
+                    </select>
+                    <label className="cursor-pointer px-3 py-1 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium flex items-center gap-1 shrink-0">
+                      <Upload className="w-3.5 h-3.5" /> Anexar
+                      <input
+                        type="file"
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        multiple
+                        onChange={(e) => onUploadFile(currentExam.id, e.target.files, uploadKind)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+                {(currentExam.files ?? []).length === 0 ? (
+                  <p className="text-xs text-[var(--text-tertiary)]">Nenhum caderno, grade ou resolução anexada para esta fase.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {currentExam.files!.map((f) => (
+                      <div key={f.id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--surface-2)] text-xs">
+                        <ApiFileAnchor apiPath={`/api/files/exam/${f.id}`} className="flex items-center gap-2 min-w-0 hover:underline">
+                          <FileText className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                          <span className="truncate">{f.original_name}</span>
+                          <span className="text-[10px] text-[var(--text-tertiary)] shrink-0">({f.kind})</span>
+                        </ApiFileAnchor>
+                        <button
+                          type="button"
+                          aria-label={`Remover ${f.original_name}`}
+                          onClick={() => onDeleteExamFile(currentExam.id, f.id)}
+                          className="p-1 text-[var(--text-tertiary)] hover:text-[var(--semantic-error)] shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <ExamLinkedErrorsCard examId={currentExam.id} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

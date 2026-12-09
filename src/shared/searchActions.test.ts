@@ -264,3 +264,33 @@ test('runAction executes quick task creation with 5s undo toast and safe danger-
   assert.equal(navigated[0], '/ajustes?section=zona-perigo');
   assert.equal(deleted.length, 1);
 });
+
+test('FUVEST global search actions match fuvest, usp, fases, nota final, redacao and prova queries cleanly', () => {
+  for (const q of ['fuvest', 'usp', 'primeira fase', 'segunda fase', '2ª fase', 'nota final fuvest']) {
+    const res = rankActions(q, BASE_CTX);
+    assert.equal(
+      res.items[0]?.action.id,
+      'open-fuvest-past',
+      `Expected open-fuvest-past first for "${q}", got "${res.items[0]?.action.id}"`
+    );
+  }
+
+  for (const q of ['adicionar redação fuvest', 'nova redacao fuvest']) {
+    const res = rankActions(q, BASE_CTX);
+    assert.equal(
+      res.items[0]?.action.id,
+      'new-essay-fuvest',
+      `Expected new-essay-fuvest first for "${q}", got "${res.items[0]?.action.id}"`
+    );
+  }
+
+  for (const q of ['registrar prova fuvest', 'novo simulado fuvest']) {
+    const res = rankActions(q, BASE_CTX);
+    assert.equal(
+      res.items[0]?.action.id,
+      'new-exam-fuvest',
+      `Expected new-exam-fuvest first for "${q}", got "${res.items[0]?.action.id}"`
+    );
+  }
+});
+

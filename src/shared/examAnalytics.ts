@@ -13,6 +13,7 @@ import type {
 export function getBoardTargetSecPerQuestion(board: ExamBoard): number {
   if (board === 'UNIRV') return 324; // ~5,4 min/questão
   if (board === 'UFG') return 150; // ~2,5 min/questão
+  if (board === 'FUVEST') return 225; // 1ª fase: 300 min / 80q = 3,75 min/questão
   return 180; // ENEM: ~3,0 min/questão
 }
 
@@ -29,16 +30,34 @@ function matchSplitAreaCode(label: string, blocks: NonNullable<Exam['blocks']>):
     }
   }
   if (norm.includes('ling') || norm.includes('port')) {
-    return blocks.find((b) => b.area === 'LC' || b.area === 'UFG_L' || b.area === 'UNIRV_POR')?.area ?? null;
+    return (
+      blocks.find((b) =>
+        ['LC', 'UFG_L', 'UNIRV_POR', 'FUVEST_D1_POR', 'FUVEST_D1_LING', 'FUVEST_CG'].includes(b.area)
+      )?.area ?? null
+    );
   }
   if (norm.includes('hum') || norm.includes('hist') || norm.includes('geo')) {
-    return blocks.find((b) => b.area === 'CH' || b.area === 'UFG_CH')?.area ?? null;
+    return (
+      blocks.find((b) =>
+        ['CH', 'UFG_CH', 'FUVEST_D2_HIS', 'FUVEST_D2_GEO', 'FUVEST_D2_AREA_CH'].includes(b.area)
+      )?.area ?? null
+    );
   }
   if (norm.includes('nat') || norm.includes('bio') || norm.includes('fis') || norm.includes('fís') || norm.includes('qui')) {
-    return blocks.find((b) => b.area === 'CN' || b.area === 'UFG_CN')?.area ?? null;
+    return (
+      blocks.find((b) =>
+        ['CN', 'UFG_CN', 'FUVEST_D2_BIO', 'FUVEST_D2_FIS', 'FUVEST_D2_QUI', 'FUVEST_D2_AREA_CN'].includes(b.area)
+      )?.area ?? null
+    );
   }
   if (norm.includes('mat')) {
-    return blocks.find((b) => b.area === 'MT' || b.area === 'UFG_M' || b.area === 'UNIRV_MAT')?.area ?? null;
+    return (
+      blocks.find((b) => ['MT', 'UFG_M', 'UNIRV_MAT', 'FUVEST_D2_MAT', 'FUVEST_D2_AREA_MT'].includes(b.area))?.area ??
+      null
+    );
+  }
+  if (norm.includes('geral') || norm.includes('1ª fase') || norm.includes('1a fase')) {
+    return blocks.find((b) => b.area === 'FUVEST_CG')?.area ?? null;
   }
   return null;
 }

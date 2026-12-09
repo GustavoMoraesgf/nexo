@@ -10,7 +10,7 @@ import {
 import { WEEKLY_BLOCK_TYPE_META, resolveBlockTypeMeta } from './weeklySchedule.ts';
 import { applyPendingMigrations } from './backend/schema.ts';
 import { ensureInitialData } from './backend/seed.ts';
-import { initAuthDb } from './backend/auth.ts';
+import { initAuthSchema } from './backend/auth.ts';
 import { registerStudyFrontsRoutes } from './backend/routes/studyFrontsRoutes.ts';
 import { registerWeeklyScheduleRoutes } from './backend/routes/weeklyScheduleRoutes.ts';
 import type {
@@ -234,7 +234,7 @@ test('study fronts CRUD, batch suggestions, topic progress, and Cronograma front
   assert.equal(patchTopic.data.progress_pct, 50);
 
   // 3) Connect Frente A to Cronograma Semanal (template + batch-create)
-  const tplRes = await call<WeeklyScheduleTemplate>('POST', '/weekly-schedule/templates', {
+  const tplRes = await call<WeeklyScheduleTemplate[]>('POST', '/weekly-schedule/templates', {
     title: `${bioSubject.name} — Frente A: Citologia e Genética`,
     block_type: 'front',
     days_of_week: [1, 3],
@@ -247,8 +247,9 @@ test('study fronts CRUD, batch suggestions, topic progress, and Cronograma front
     splitBySlots: true,
   });
   assert.equal(tplRes.status, 201);
-  assert.equal(tplRes.data.front_id, createRes.data.id);
-  assert.equal(tplRes.data.front_code, 'Frente A');
+  assert.equal(tplRes.data.length, 2);
+  assert.equal(tplRes.data[0].front_id, createRes.data.id);
+  assert.equal(tplRes.data[0].front_code, 'Frente A');
 
   // Verify Cronograma GET hydrates front_code and front_name
   const schedRes = await call<WeeklySchedulePayload>('GET', '/weekly-schedule?weekStart=2026-12-07');
@@ -272,7 +273,7 @@ test('study fronts CRUD, batch suggestions, topic progress, and Cronograma front
       priority: 'normal',
     },
   });
-  assert.equal(pasteRes.status, 200);
+  assert.equal(pasteRes.status, 201);
   assert.equal(pasteRes.data.createdCount, 1);
 
   // Verify GET /study-fronts computes weekly planned minutes from Cronograma templates (3 blocks x 60m = 180m)
@@ -311,14 +312,14 @@ test('study fronts CRUD, batch suggestions, topic progress, and Cronograma front
       })),
     }
   );
-  assert.equal(batchCreateRes.status, 200);
+  assert.equal(batchCreateRes.status, 201);
   assert.equal(batchCreateRes.data.createdCount, 2);
 });
 
 test('app_updates automatically seeds recent Cronograma and Frentes updates without exposing stealth monitoring', () => {
   const authDb = new Database(':memory:');
   const dbLike = authDb as unknown as DbLike;
-  initAuthDb(dbLike);
+  initAuthSchema(dbLike);
 
   const updates = dbLike
     .prepare('SELECT slug, title, summary, highlights_json FROM app_updates ORDER BY published_at DESC')

@@ -8,6 +8,8 @@ export const DEFAULT_EXAM_TIMER_CONFIG: ExamTimerConfig = {
   ufgMatutinoMin: 240, // 4h00
   ufgVespertinoMin: 240, // 4h00
   ufgCompletoMin: 240, // 4h00
+  fuvestFase1Min: 300, // 5h00
+  fuvestFase2Min: 240, // 4h00
   customSessionMinutes: {},
 };
 
@@ -40,6 +42,8 @@ export function normalizeExamTimerConfig(raw: unknown): ExamTimerConfig {
     ufgMatutinoMin: clampMinutes(obj.ufgMatutinoMin, DEFAULT_EXAM_TIMER_CONFIG.ufgMatutinoMin),
     ufgVespertinoMin: clampMinutes(obj.ufgVespertinoMin, DEFAULT_EXAM_TIMER_CONFIG.ufgVespertinoMin),
     ufgCompletoMin: clampMinutes(obj.ufgCompletoMin, DEFAULT_EXAM_TIMER_CONFIG.ufgCompletoMin),
+    fuvestFase1Min: clampMinutes(obj.fuvestFase1Min, DEFAULT_EXAM_TIMER_CONFIG.fuvestFase1Min),
+    fuvestFase2Min: clampMinutes(obj.fuvestFase2Min, DEFAULT_EXAM_TIMER_CONFIG.fuvestFase2Min),
     customSessionMinutes,
   };
 }
@@ -47,7 +51,7 @@ export function normalizeExamTimerConfig(raw: unknown): ExamTimerConfig {
 export function resolveExamTargetSeconds(
   exam: Pick<
     Exam,
-    'target_duration_sec' | 'session_id' | 'session_kind' | 'exam_board' | 'enem_day' | 'shift_kind' | 'blocks'
+    'target_duration_sec' | 'session_id' | 'session_kind' | 'exam_board' | 'enem_day' | 'shift_kind' | 'fuvest_phase' | 'blocks'
   >,
   settings?: Record<string, unknown> | null
 ): { seconds: number; source: 'exam_override' | 'session_custom' | 'board_default' } {
@@ -64,7 +68,15 @@ export function resolveExamTargetSeconds(
     }
   }
 
-  const board = exam.exam_board ?? 'ENEM';
+  const board =
+    exam.exam_board ??
+    (exam.session_kind === 'unirv_past'
+      ? 'UNIRV'
+      : exam.session_kind === 'ufg_past'
+        ? 'UFG'
+        : exam.session_kind === 'fuvest_past'
+          ? 'FUVEST'
+          : 'ENEM');
   if (board === 'UNIRV') {
     return { seconds: cfg.unirvMin * 60, source: 'board_default' };
   }
@@ -77,6 +89,17 @@ export function resolveExamTargetSeconds(
       return { seconds: cfg.ufgVespertinoMin * 60, source: 'board_default' };
     }
     return { seconds: cfg.ufgCompletoMin * 60, source: 'board_default' };
+  }
+
+  if (board === 'FUVEST') {
+    if (exam.fuvest_phase === 'fase2_dia1' || exam.fuvest_phase === 'fase2_dia2') {
+      return { seconds: cfg.fuvestFase2Min * 60, source: 'board_default' };
+    }
+    const blockAreas = (exam.blocks ?? []).map((b) => String(b.area));
+    if (blockAreas.some((a) => a.startsWith('FUVEST_D1_') || a.startsWith('FUVEST_D2_'))) {
+      return { seconds: cfg.fuvestFase2Min * 60, source: 'board_default' };
+    }
+    return { seconds: cfg.fuvestFase1Min * 60, source: 'board_default' };
   }
 
   // ENEM (Provas Anteriores or Simulados)

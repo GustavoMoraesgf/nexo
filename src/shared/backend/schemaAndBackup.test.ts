@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import initSqlJs from 'sql.js';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   MIGRATIONS,
   SCHEMA_VERSION,
@@ -15,6 +16,7 @@ import {
   createBackupArchive,
 } from './backup.ts';
 import { ensureInitialData, seedRichDemoData } from './seed.ts';
+import { sha256Hex } from './sha256.ts';
 import type { BackendPlatform, DbLike, DbRunResult, DbStatement } from './types.ts';
 
 const TECHNICAL_TABLES = new Set([
@@ -300,6 +302,15 @@ test('backup round-trip exports and restores exact row counts for every table in
     'INSERT OR IGNORE INTO syllabus_progress (topic_key, exam_board, seen, mastery, notes, updated_at) VALUES (?, ?, 1, ?, ?, ?)'
   ).run('enem:mt:funcoes', 'ENEM', 'dominado', 'Nota teste', now);
 
+  const anyExam = db.prepare('SELECT id FROM exams LIMIT 1').get() as { id: number } | undefined;
+  if (anyExam) {
+    db.prepare(
+      `INSERT INTO exam_discursive_items
+       (exam_id, question_number, area, max_points, points, my_answer, expected_answer, discount_reason, created_at, updated_at)
+       VALUES (?, 1, 'FUVEST_D1_POR', 5, 4.5, 'Minha resposta teste', 'Esperada teste', 'desatencao', ?, ?)`
+    ).run(anyExam.id, now, now);
+  }
+
   const countsBefore: Record<string, number> = {};
   for (const table of BACKUP_TABLES) {
     countsBefore[table] = Number((db.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as { c: number }).c);
@@ -340,3 +351,163 @@ test('backup round-trip exports and restores exact row counts for every table in
 
   db.close();
 });
+
+test('schema 15 database with ENEM, UNIRV & UFG upgrades to v18 without data loss and seeds fuvest_past idempotently', () => {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  const dbLike = db as unknown as DbLike;
+
+  ensureMigrationsTable(dbLike);
+  for (const mig of MIGRATIONS.filter((m) => m.version <= 15)) {
+    db.transaction(() => {
+      dbLike.exec(mig.sql);
+      dbLike.prepare('INSERT INTO _migrations (version, applied_at) VALUES (?, ?)').run(mig.version, Date.now());
+    })();
+  }
+  ensureInitialData(dbLike, 'Backups ENEM');
+
+  // Verify UniRV & UFG rows exist prior to v18 upgrade
+  const beforeUnirv = (db.prepare("SELECT COUNT(*) as c FROM exam_sessions WHERE kind = 'unirv_past'").get() as { c: number }).c;
+  const beforeUfg = (db.prepare("SELECT COUNT(*) as c FROM exam_sessions WHERE kind = 'ufg_past'").get() as { c: number }).c;
+  assert.equal(beforeUnirv, 1);
+  assert.equal(beforeUfg, 1);
+
+  applyPendingMigrations(dbLike);
+  ensureInitialData(dbLike, 'Backups ENEM');
+  ensureInitialData(dbLike, 'Backups ENEM'); // idempotency check
+
+  const maxMig = (db.prepare('SELECT MAX(version) as v FROM _migrations').get() as { v: number }).v;
+  assert.equal(maxMig, SCHEMA_VERSION);
+
+  const fuvestSessions = (
+    db.prepare("SELECT COUNT(*) as c FROM exam_sessions WHERE kind = 'fuvest_past' AND deleted_at IS NULL").get() as { c: number }
+  ).c;
+  assert.equal(fuvestSessions, 1);
+  assert.equal((db.prepare("SELECT COUNT(*) as c FROM exam_sessions WHERE kind = 'unirv_past'").get() as { c: number }).c, 1);
+  assert.equal((db.prepare("SELECT COUNT(*) as c FROM exam_sessions WHERE kind = 'ufg_past'").get() as { c: number }).c, 1);
+
+  db.close();
+});
+
+test('legacy schema-15 backup restores cleanly onto SCHEMA_VERSION and FUVEST backup round-trip preserves discursive items', async () => {
+  const { platform: memPlatform, backups: memBackups } = createMemoryPlatform();
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = ON');
+  const dbLike = db as unknown as DbLike;
+  applyPendingMigrations(dbLike);
+  ensureInitialData(dbLike, 'Backups ENEM');
+  const now = Date.now();
+
+  // Seed UFG exam, export archive, and strip FUVEST schema-16+ additions to simulate a true schema-15 .enembackup
+  const ufgSess = db.prepare("SELECT id FROM exam_sessions WHERE kind = 'ufg_past' LIMIT 1").get() as { id: number };
+  db.prepare(
+    `INSERT INTO exams (session_id, name, date, status, color, split_mode, exam_board, exam_edition, shift_kind, delivery_mode, duration_sec, created_at, updated_at)
+     VALUES (?, 'UFG 2025 Matutino', '2026-10-10', 'done', '#EC407A', 'area', 'UFG', '2025', 'matutino', 'printed', 7200, ?, ?)`
+  ).run(ufgSess.id, now, now);
+
+  const baseArchive = await createBackupArchive(dbLike, memPlatform, {
+    kind: 'manual',
+    customName: 'Legacy15Sim',
+    includeUploads: false,
+  });
+  const baseBytes = memBackups.get(baseArchive.filename)!;
+  const parsedZip = unzipSync(baseBytes);
+  const dataJson = JSON.parse(strFromU8(parsedZip['data.json'])) as Record<string, Array<Record<string, unknown>>>;
+  delete dataJson.exam_discursive_items;
+  if (Array.isArray(dataJson.exams)) {
+    dataJson.exams = dataJson.exams.map((row) => {
+      const copy = { ...row };
+      delete copy.fuvest_phase;
+      delete copy.fuvest_format;
+      delete copy.fuvest_booklet;
+      delete copy.fuvest_day2_type;
+      delete copy.fuvest_career;
+      delete copy.fuvest_is_simulado;
+      return copy;
+    });
+  }
+  const manifest = JSON.parse(strFromU8(parsedZip['manifest.json']));
+  manifest.schema_version = 15;
+  const manifestBytes = strToU8(JSON.stringify(manifest, null, 2));
+  const dataBytes = strToU8(JSON.stringify(dataJson, null, 2));
+  const checksums = JSON.parse(strFromU8(parsedZip['checksums.json'])) as Record<string, string>;
+  checksums['manifest.json'] = sha256Hex(manifestBytes);
+  checksums['data.json'] = sha256Hex(dataBytes);
+  const legacyBytes = zipSync({
+    ...parsedZip,
+    'manifest.json': manifestBytes,
+    'data.json': dataBytes,
+    'checksums.json': strToU8(JSON.stringify(checksums, null, 2)),
+  });
+
+  // Restore schema-15 archive cleanly onto SCHEMA_VERSION DB
+  await commitBackupRestore(dbLike, memPlatform, legacyBytes, 'replace', 'RESTAURAR');
+  const restoredUfg = db.prepare("SELECT exam_board, fuvest_is_simulado FROM exams WHERE name = 'UFG 2025 Matutino'").get() as {
+    exam_board: string;
+    fuvest_is_simulado: number;
+  };
+  assert.equal(restoredUfg.exam_board, 'UFG');
+  assert.equal(restoredUfg.fuvest_is_simulado, 0);
+
+  // Now create FUVEST edition + discursive items + FUVEST essay, export backup, wipe, and restore
+  const fuvestSess = db.prepare("SELECT id FROM exam_sessions WHERE kind = 'fuvest_past' LIMIT 1").get() as { id: number };
+  const essayId = Number(
+    db
+      .prepare(
+        `INSERT INTO essays (theme, origin, exam_board, theme_option, total, max_score, status, rubric_data, done_date, created_at, updated_at)
+         VALUES ('Proposta 1 FUVEST', 'fuvest_past', 'FUVEST', 'Proposta 1', 42.5, 50, 'graded', '{"rubric_version":"guia_2027"}', '2026-12-06', ?, ?)`
+      )
+      .run(now, now).lastInsertRowid
+  );
+  const examId = Number(
+    db
+      .prepare(
+        `INSERT INTO exams (session_id, name, date, status, color, split_mode, exam_board, exam_edition, fuvest_phase, fuvest_format, fuvest_booklet, fuvest_career, essay_id, delivery_mode, duration_sec, created_at, updated_at)
+         VALUES (?, 'FUVEST 2027 — 2ª Fase D1', '2026-12-06', 'done', '#F59E0B', 'area', 'FUVEST', '2027', 'fase2_dia1', 'v2027', 'D1', 'Medicina', ?, 'printed', 14400, ?, ?)`
+      )
+      .run(fuvestSess.id, essayId, now, now).lastInsertRowid
+  );
+  db.prepare(
+    `INSERT INTO exam_blocks (exam_id, area, questions, start_question, correct, blank, annulled, tri_score, time_sec)
+     VALUES (?, 'FUVEST_D1_POR', 10, 1, 0, 0, 0, 38.5, 7200)`
+  ).run(examId);
+  db.prepare(
+    `INSERT INTO exam_discursive_items (exam_id, area, question_number, subitem, points, max_points, self_assessed, notes, created_at, updated_at)
+     VALUES (?, 'FUVEST_D1_POR', 1, 'a', 4.5, 5, 1, 'Boa justificativa', ?, ?)`
+  ).run(examId, now, now);
+
+  const created = await createBackupArchive(dbLike, memPlatform, {
+    kind: 'manual',
+    customName: 'FuvestRoundTrip',
+    includeUploads: false,
+  });
+  const bytes = memBackups.get(created.filename);
+  assert.ok(bytes);
+
+  db.pragma('foreign_keys = OFF');
+  for (const table of [...BACKUP_TABLES].reverse()) {
+    db.prepare(`DELETE FROM ${table}`).run();
+  }
+  db.pragma('foreign_keys = ON');
+
+  await commitBackupRestore(dbLike, memPlatform, bytes, 'replace', 'RESTAURAR');
+
+  const restoredExam = db.prepare("SELECT * FROM exams WHERE exam_board = 'FUVEST'").get() as {
+    fuvest_phase: string;
+    fuvest_format: string;
+    fuvest_career: string;
+  };
+  assert.equal(restoredExam.fuvest_phase, 'fase2_dia1');
+  assert.equal(restoredExam.fuvest_format, 'v2027');
+  assert.equal(restoredExam.fuvest_career, 'Medicina');
+
+  const restoredItem = db.prepare('SELECT points, notes FROM exam_discursive_items LIMIT 1').get() as {
+    points: number;
+    notes: string;
+  };
+  assert.equal(restoredItem.points, 4.5);
+  assert.equal(restoredItem.notes, 'Boa justificativa');
+
+  db.close();
+});
+

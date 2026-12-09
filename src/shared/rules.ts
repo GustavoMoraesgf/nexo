@@ -6,7 +6,15 @@ import type {
   ExamArea,
   ExamBlock,
   ExamBoard,
+  ExamDiscursiveItem,
   ForeignLanguageChoice,
+  FuvestDay2Type,
+  FuvestEssayCriteria,
+  FuvestEssayRubric,
+  FuvestExamArea,
+  FuvestFormat,
+  FuvestPhase,
+  FuvestZeroReason,
   GabaritoChoice,
   GabaritoMap,
   PomodoroConfig,
@@ -71,6 +79,81 @@ export const UFG_AREAS: Array<ExamBlockMeta & { code: UfgExamArea; shift: 'matut
   { code: 'UFG_CH', name: 'Ciências Humanas e suas Tecnologias', short: 'Humanas UFG', color: '#29B6F6', board: 'UFG', defaultQuestions: 24, canonicalStart: 73, enemCategory: 'CH', shift: 'vespertino' },
 ];
 
+export const FUVEST_AREAS: Array<ExamBlockMeta & { code: FuvestExamArea }> = [
+  { code: 'FUVEST_CG', name: '1ª Fase — Conhecimentos Gerais', short: '1ª Fase Geral', color: '#F59E0B', board: 'FUVEST', defaultQuestions: 80, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D1_POR', name: '2ª Fase Dia 1 — Língua Portuguesa e Literatura', short: 'D1 Português', color: '#D97706', board: 'FUVEST', defaultQuestions: 10, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D1_LING', name: '2ª Fase Dia 1 — Linguagens (v2028)', short: 'D1 Linguagens', color: '#EA580C', board: 'FUVEST', defaultQuestions: 8, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D2_MAT', name: '2ª Fase Dia 2 — Matemática', short: 'D2 Matemática', color: '#B71C1C', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'MT' },
+  { code: 'FUVEST_D2_FIS', name: '2ª Fase Dia 2 — Física', short: 'D2 Física', color: '#7BC47F', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CN' },
+  { code: 'FUVEST_D2_QUI', name: '2ª Fase Dia 2 — Química', short: 'D2 Química', color: '#43A047', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CN' },
+  { code: 'FUVEST_D2_BIO', name: '2ª Fase Dia 2 — Biologia', short: 'D2 Biologia', color: '#1B5E20', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CN' },
+  { code: 'FUVEST_D2_GEO', name: '2ª Fase Dia 2 — Geografia', short: 'D2 Geografia', color: '#29B6F6', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CH' },
+  { code: 'FUVEST_D2_HIS', name: '2ª Fase Dia 2 — História', short: 'D2 História', color: '#039BE5', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CH' },
+  { code: 'FUVEST_D2_FIL', name: '2ª Fase Dia 2 — Filosofia', short: 'D2 Filosofia', color: '#0288D1', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CH' },
+  { code: 'FUVEST_D2_SOC', name: '2ª Fase Dia 2 — Sociologia', short: 'D2 Sociologia', color: '#01579B', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'CH' },
+  { code: 'FUVEST_D2_ING', name: '2ª Fase Dia 2 — Língua Inglesa', short: 'D2 Inglês', color: '#F5B942', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D2_ART', name: '2ª Fase Dia 2 — Arte', short: 'D2 Arte', color: '#EC407A', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D2_EF', name: '2ª Fase Dia 2 — Educação Física', short: 'D2 Ed. Física', color: '#AB47BC', board: 'FUVEST', defaultQuestions: 4, canonicalStart: 1, enemCategory: 'LC' },
+  { code: 'FUVEST_D2_AREA_MT', name: '2ª Fase Dia 2 — Matemática (v2028)', short: 'D2 Área Mat.', color: '#B71C1C', board: 'FUVEST', defaultQuestions: 5, canonicalStart: 1, enemCategory: 'MT' },
+  { code: 'FUVEST_D2_AREA_CN', name: '2ª Fase Dia 2 — Ciências da Natureza (v2028)', short: 'D2 Área CN', color: '#43A047', board: 'FUVEST', defaultQuestions: 5, canonicalStart: 1, enemCategory: 'CN' },
+  { code: 'FUVEST_D2_AREA_CH', name: '2ª Fase Dia 2 — Ciências Humanas (v2028)', short: 'D2 Área CH', color: '#29B6F6', board: 'FUVEST', defaultQuestions: 5, canonicalStart: 1, enemCategory: 'CH' },
+];
+
+export const FUVEST_DAY2_DISCIPLINE_AREAS: FuvestExamArea[] = [
+  'FUVEST_D2_MAT',
+  'FUVEST_D2_FIS',
+  'FUVEST_D2_QUI',
+  'FUVEST_D2_BIO',
+  'FUVEST_D2_GEO',
+  'FUVEST_D2_HIS',
+  'FUVEST_D2_FIL',
+  'FUVEST_D2_SOC',
+  'FUVEST_D2_ING',
+  'FUVEST_D2_ART',
+  'FUVEST_D2_EF',
+];
+
+export const FUVEST_DAY2_V2028_TYPES: Record<
+  FuvestDay2Type,
+  {
+    type: FuvestDay2Type;
+    label: string;
+    shortLabel: string;
+    blocks: Array<{ area: FuvestExamArea; questions: number }>;
+  }
+> = {
+  1: { type: 1, label: 'Tipo 1 — Matemática e suas Tecnologias', shortLabel: 'Tipo 1 (Mat)', blocks: [{ area: 'FUVEST_D2_AREA_MT', questions: 10 }] },
+  2: { type: 2, label: 'Tipo 2 — Ciências da Natureza e suas Tecnologias', shortLabel: 'Tipo 2 (CN)', blocks: [{ area: 'FUVEST_D2_AREA_CN', questions: 10 }] },
+  3: { type: 3, label: 'Tipo 3 — Ciências Humanas e Sociais Aplicadas', shortLabel: 'Tipo 3 (CH)', blocks: [{ area: 'FUVEST_D2_AREA_CH', questions: 10 }] },
+  4: {
+    type: 4,
+    label: 'Tipo 4 — Matemática + Ciências da Natureza',
+    shortLabel: 'Tipo 4 (Mat + CN)',
+    blocks: [
+      { area: 'FUVEST_D2_AREA_MT', questions: 5 },
+      { area: 'FUVEST_D2_AREA_CN', questions: 5 },
+    ],
+  },
+  5: {
+    type: 5,
+    label: 'Tipo 5 — Matemática + Ciências Humanas',
+    shortLabel: 'Tipo 5 (Mat + CH)',
+    blocks: [
+      { area: 'FUVEST_D2_AREA_MT', questions: 5 },
+      { area: 'FUVEST_D2_AREA_CH', questions: 5 },
+    ],
+  },
+  6: {
+    type: 6,
+    label: 'Tipo 6 — Ciências da Natureza + Ciências Humanas',
+    shortLabel: 'Tipo 6 (CN + CH)',
+    blocks: [
+      { area: 'FUVEST_D2_AREA_CN', questions: 5 },
+      { area: 'FUVEST_D2_AREA_CH', questions: 5 },
+    ],
+  },
+};
+
 export const ALL_EXAM_BLOCK_META: Record<ExamArea, ExamBlockMeta> = {
   LC: { code: 'LC', name: 'Linguagens e Códigos', short: 'Linguagens', color: '#C8B560', board: 'ENEM', defaultQuestions: 45, canonicalStart: 1, enemCategory: 'LC' },
   CH: { code: 'CH', name: 'Ciências Humanas', short: 'Humanas', color: '#29B6F6', board: 'ENEM', defaultQuestions: 45, canonicalStart: 46, enemCategory: 'CH' },
@@ -78,6 +161,7 @@ export const ALL_EXAM_BLOCK_META: Record<ExamArea, ExamBlockMeta> = {
   MT: { code: 'MT', name: 'Matemática', short: 'Matemática', color: '#B71C1C', board: 'ENEM', defaultQuestions: 45, canonicalStart: 136, enemCategory: 'MT' },
   ...Object.fromEntries(UNIRV_DISCIPLINES.map((d) => [d.code, d])) as Record<UniRvExamArea, ExamBlockMeta>,
   ...Object.fromEntries(UFG_AREAS.map((a) => [a.code, a])) as Record<UfgExamArea, ExamBlockMeta>,
+  ...Object.fromEntries(FUVEST_AREAS.map((f) => [f.code, f])) as Record<FuvestExamArea, ExamBlockMeta>,
 };
 
 export const ALL_EXAM_AREA_CODES = Object.keys(ALL_EXAM_BLOCK_META) as ExamArea[];
@@ -129,6 +213,14 @@ export const EXAM_BOARD_META: Record<ExamBoard, {
     essayMax: 24,
     essayLineHint: 'Até 30 linhas · Nota mínima 10,0 · 4 critérios (0–24,0)',
     objectiveQuestions: 96,
+  },
+  FUVEST: {
+    name: 'FUVEST — USP',
+    short: 'FUVEST',
+    color: '#F59E0B',
+    essayMax: 50,
+    essayLineHint: 'Escolha 1 de 2 propostas · 4 critérios (pesos 3-2-3-2)',
+    objectiveQuestions: 80,
   },
 };
 
@@ -265,6 +357,63 @@ export function buildUfgExamBlocks(shift: UfgShift): Array<{ area: UfgExamArea; 
     questions: a.defaultQuestions,
     start_question: a.canonicalStart,
   }));
+}
+
+export function buildFuvestExamBlocks(opts: {
+  phase: FuvestPhase;
+  format?: FuvestFormat;
+  editionYear?: number | null;
+  questionCount?: number | null;
+  day2Disciplines?: Array<{ area: FuvestExamArea; questions?: number }>;
+  day2Type?: FuvestDay2Type | null;
+}): Array<{ area: FuvestExamArea; questions: number; start_question: number }> {
+  const format: FuvestFormat = opts.format ?? (opts.editionYear && opts.editionYear >= 2028 ? 'v2028' : 'v2027');
+  if (opts.phase === 'fase1') {
+    const fallbackCount = opts.editionYear && opts.editionYear <= 2026 ? 90 : 80;
+    const questions = Math.max(10, Math.min(120, Math.round(Number(opts.questionCount ?? fallbackCount))));
+    return [{ area: 'FUVEST_CG', questions, start_question: 1 }];
+  }
+  if (opts.phase === 'fase2_dia1') {
+    if (format === 'v2028') {
+      return [{ area: 'FUVEST_D1_LING', questions: 8, start_question: 1 }];
+    }
+    return [{ area: 'FUVEST_D1_POR', questions: 10, start_question: 1 }];
+  }
+  if (opts.phase === 'fase2_dia2') {
+    if (format === 'v2028') {
+      const cfg = FUVEST_DAY2_V2028_TYPES[opts.day2Type ?? 1] ?? FUVEST_DAY2_V2028_TYPES[1];
+      let cursor = 1;
+      return cfg.blocks.map((b) => {
+        const start_question = cursor;
+        cursor += b.questions;
+        return { area: b.area, questions: b.questions, start_question };
+      });
+    }
+    const chosen = (opts.day2Disciplines ?? []).slice(0, 4);
+    const list =
+      chosen.length >= 2
+        ? chosen
+        : [
+            { area: 'FUVEST_D2_MAT' as FuvestExamArea },
+            { area: 'FUVEST_D2_FIS' as FuvestExamArea },
+            { area: 'FUVEST_D2_QUI' as FuvestExamArea },
+          ];
+    const hasExplicitCounts = list.every((d) => typeof d.questions === 'number' && Number(d.questions) > 0);
+    const totalTarget = 12;
+    const base = Math.floor(totalTarget / list.length);
+    const rem = totalTarget % list.length;
+    let cursor = 1;
+    return list.map((item, idx) => {
+      const qCount = hasExplicitCounts
+        ? Math.max(1, Math.round(Number(item.questions)))
+        : base + (idx < rem ? 1 : 0);
+      const start_question = cursor;
+      cursor += qCount;
+      return { area: item.area, questions: qCount, start_question };
+    });
+  }
+  // competências específicas: nota única 0–100 salva em bloco sintético
+  return [{ area: 'FUVEST_D2_ART', questions: 0, start_question: 1 }];
 }
 
 export const ENEM_AREA_LABELS: Record<EnemArea, string> = {
@@ -675,6 +824,243 @@ export function computeUfgEssayScore(
   };
 }
 
+export const FUVEST_ESSAY_CRITERIA_META: Array<{
+  key: keyof FuvestEssayCriteria;
+  code: string;
+  weight: 3 | 2;
+  title: string;
+  short: string;
+  levelsGuia2027: Record<1 | 2 | 3 | 4, string>;
+  levelsSimulado2025: Record<1 | 2 | 3, string>;
+}> = [
+  {
+    key: 'tema_coletanea_autoria',
+    code: 'Q1',
+    weight: 3,
+    title: 'Desenvolvimento do tema, uso da coletânea e autoria',
+    short: 'Tema, coletânea e autoria',
+    levelsGuia2027: {
+      1: '1 · Tangencial, sem indícios de autoria e/ou indício de plágio.',
+      2: '2 · Razoável, paráfrase superficial da coletânea e algum indício de autoria.',
+      3: '3 · Adequada, uso produtivo da coletânea e fortes indícios de autoria.',
+      4: '4 · Aprimorada, apropriação consistente da coletânea e robustos indícios de autoria.',
+    },
+    levelsSimulado2025: {
+      1: '1 · Desenvolvimento tangencial, paráfrase da coletânea e/ou falta de autoria.',
+      2: '2 · Desenvolvimento razoável, apropriação superficial da coletânea.',
+      3: '3 · Desenvolvimento adequado, apropriação consistente da coletânea e autoria.',
+    },
+  },
+  {
+    key: 'tipo_genero',
+    code: 'Q2',
+    weight: 2,
+    title: 'Compreensão e atendimento à modalidade/gênero textual',
+    short: 'Gênero e tipo textual',
+    levelsGuia2027: {
+      1: '1 · Parcial, com traços conflitantes de gêneros.',
+      2: '2 · Satisfatório, gênero identificável com traços de outras modalidades.',
+      3: '3 · Adequado, gênero nítido com falta pontual de algum traço.',
+      4: '4 · Completo, evidente domínio da estrutura composicional do gênero.',
+    },
+    levelsSimulado2025: {
+      1: '1 · Atendimento primário ao gênero e/ou ao tipo textual.',
+      2: '2 · Atendimento razoável ao gênero e/ou ao tipo textual.',
+      3: '3 · Atendimento adequado ao gênero e ao tipo textual.',
+    },
+  },
+  {
+    key: 'coesao_coerencia',
+    code: 'Q3',
+    weight: 3,
+    title: 'Recursos linguísticos (coesão e coerência) e progressão textual',
+    short: 'Coesão, coerência e progressão',
+    levelsGuia2027: {
+      1: '1 · Razoável, poucos recursos coesivos e muitas falhas.',
+      2: '2 · Satisfatória, poucos recursos coesivos e algumas falhas.',
+      3: '3 · Boa, recursos coesivos adequados e raras falhas.',
+      4: '4 · Ótima, recursos aprimorados e composição consistente.',
+    },
+    levelsSimulado2025: {
+      1: '1 · Razoável articulação formal e de sentido, com falhas na composição.',
+      2: '2 · Boa articulação formal e de sentido, composição adequada.',
+      3: '3 · Ótima articulação formal e de sentido, projeto consistente.',
+    },
+  },
+  {
+    key: 'norma_vocabulario',
+    code: 'Q4',
+    weight: 2,
+    title: 'Correção gramatical, convenções da escrita e adequação vocabular',
+    short: 'Norma-padrão e vocabulário',
+    levelsGuia2027: {
+      1: '1 · Rompe frequentemente convenções, domínio elementar.',
+      2: '2 · Rompe algumas vezes, domínio satisfatório.',
+      3: '3 · Rompe raramente, bom domínio da norma-padrão.',
+      4: '4 · Rompe mínima e pontualmente, ótimo domínio vocabular e gramatical.',
+    },
+    levelsSimulado2025: {
+      1: '1 · Rompe frequentemente convenções, domínio razoável.',
+      2: '2 · Rompe poucas vezes, domínio bom da norma-padrão.',
+      3: '3 · Rompe raramente, domínio muito bom da norma-padrão.',
+    },
+  },
+];
+
+export const FUVEST_ZERO_REASONS: Array<{ value: FuvestZeroReason; label: string; description: string }> = [
+  {
+    value: 'nao_marcou_proposta',
+    label: 'Não marcou a proposta na folha',
+    description: 'Sem marcação entre Proposta 1 e Proposta 2, a redação recebe nota zero.',
+  },
+  {
+    value: 'fuga_tema',
+    label: 'Não abordagem / fuga do tema',
+    description: 'Texto não desenvolve o tema proposto no recorte escolhido.',
+  },
+  {
+    value: 'genero_nao_atendido',
+    label: 'Não atendimento à modalidade/gênero',
+    description: 'Desrespeita o gênero ou tipo textual exigido pela proposta.',
+  },
+  {
+    value: 'copia_coletanea',
+    label: 'Cópia integral ou parcial da coletânea',
+    description: 'Reprodução indevida dos textos motivadores sem autoria.',
+  },
+  {
+    value: 'identificacao',
+    label: 'Identificação na folha de redação',
+    description: 'Qualquer marca ou assinatura que identifique o candidato (exceto termo exigido, como "Nome").',
+  },
+];
+
+export function createDefaultFuvestCriteria(): FuvestEssayCriteria {
+  return {
+    tema_coletanea_autoria: 3,
+    tipo_genero: 3,
+    coesao_coerencia: 3,
+    norma_vocabulario: 3,
+  };
+}
+
+export function createDefaultFuvestRubric(): FuvestEssayRubric {
+  return {
+    board: 'FUVEST',
+    rubric_version: 'guia_2027',
+    proposta: 1,
+    genero: 'dissertativo_argumentativo',
+    genero_outro: null,
+    use_two_graders: false,
+    criteria_1: createDefaultFuvestCriteria(),
+    criteria_2: null,
+    criteria_3: null,
+    zero_reason: null,
+  };
+}
+
+function clampFuvestCriterion(val: unknown, maxLevel: number): number {
+  const num = Math.round(Number(val ?? 3));
+  if (!Number.isFinite(num)) return Math.min(3, maxLevel);
+  return Math.max(1, Math.min(maxLevel, num));
+}
+
+function normalizeFuvestCriteria(
+  raw: Partial<FuvestEssayCriteria> | null | undefined,
+  maxLevel: number
+): FuvestEssayCriteria {
+  return {
+    tema_coletanea_autoria: clampFuvestCriterion(raw?.tema_coletanea_autoria, maxLevel),
+    tipo_genero: clampFuvestCriterion(raw?.tipo_genero, maxLevel),
+    coesao_coerencia: clampFuvestCriterion(raw?.coesao_coerencia, maxLevel),
+    norma_vocabulario: clampFuvestCriterion(raw?.norma_vocabulario, maxLevel),
+  };
+}
+
+function computeSingleFuvestWeighted(c: FuvestEssayCriteria): number {
+  return (
+    c.tema_coletanea_autoria * 3 +
+    c.tipo_genero * 2 +
+    c.coesao_coerencia * 3 +
+    c.norma_vocabulario * 2
+  );
+}
+
+export function computeFuvestEssayScore(
+  rubric: Partial<FuvestEssayRubric> | null | undefined,
+  status?: string
+): {
+  rubricVersion: 'guia_2027' | 'simulado_2025';
+  weightedRaw: number;
+  weightedMax: number;
+  total50: number;
+  perCriterion: {
+    tema_coletanea_autoria: { level: number; weight: 3; weighted: number };
+    tipo_genero: { level: number; weight: 2; weighted: number };
+    coesao_coerencia: { level: number; weight: 3; weighted: number };
+    norma_vocabulario: { level: number; weight: 2; weighted: number };
+  };
+  grader1Raw: number;
+  grader2Raw: number | null;
+  grader3Raw: number | null;
+  isEliminated: boolean;
+  zeroReason: FuvestZeroReason | null;
+  label: string;
+} {
+  const rubricVersion: 'guia_2027' | 'simulado_2025' =
+    rubric?.rubric_version === 'simulado_2025' ? 'simulado_2025' : 'guia_2027';
+  const maxLevel = rubricVersion === 'simulado_2025' ? 3 : 4;
+  const weightedMax = maxLevel === 3 ? 30 : 40;
+
+  const zeroReason: FuvestZeroReason | null = rubric?.zero_reason ?? null;
+  const isEliminated = status === 'zero' || Boolean(zeroReason);
+
+  const c1 = normalizeFuvestCriteria(rubric?.criteria_1, maxLevel);
+  const c2 = rubric?.use_two_graders && rubric?.criteria_2 ? normalizeFuvestCriteria(rubric.criteria_2, maxLevel) : null;
+  const c3 = rubric?.criteria_3 ? normalizeFuvestCriteria(rubric.criteria_3, maxLevel) : null;
+
+  const activeList = [c1, ...(c2 ? [c2] : []), ...(c3 ? [c3] : [])];
+  const avg = (key: keyof FuvestEssayCriteria) =>
+    Number((activeList.reduce((acc, item) => acc + item[key], 0) / activeList.length).toFixed(2));
+
+  const avgQ1 = avg('tema_coletanea_autoria');
+  const avgQ2 = avg('tipo_genero');
+  const avgQ3 = avg('coesao_coerencia');
+  const avgQ4 = avg('norma_vocabulario');
+
+  const g1Raw = computeSingleFuvestWeighted(c1);
+  const g2Raw = c2 ? computeSingleFuvestWeighted(c2) : null;
+  const g3Raw = c3 ? computeSingleFuvestWeighted(c3) : null;
+
+  const weightedRaw = isEliminated
+    ? 0
+    : Number((activeList.reduce((acc, item) => acc + computeSingleFuvestWeighted(item), 0) / activeList.length).toFixed(2));
+  const total50 = isEliminated ? 0 : Number(((weightedRaw / weightedMax) * 50).toFixed(1));
+
+  const label = isEliminated
+    ? 'Zerada — elimina da FUVEST'
+    : `${total50.toFixed(1).replace('.', ',')} / 50 · estimativa (conversão proporcional)`;
+
+  return {
+    rubricVersion,
+    weightedRaw,
+    weightedMax,
+    total50,
+    perCriterion: {
+      tema_coletanea_autoria: { level: avgQ1, weight: 3, weighted: Number((avgQ1 * 3).toFixed(2)) },
+      tipo_genero: { level: avgQ2, weight: 2, weighted: Number((avgQ2 * 2).toFixed(2)) },
+      coesao_coerencia: { level: avgQ3, weight: 3, weighted: Number((avgQ3 * 3).toFixed(2)) },
+      norma_vocabulario: { level: avgQ4, weight: 2, weighted: Number((avgQ4 * 2).toFixed(2)) },
+    },
+    grader1Raw: g1Raw,
+    grader2Raw: g2Raw,
+    grader3Raw: g3Raw,
+    isEliminated,
+    zeroReason,
+    label,
+  };
+}
+
 export function getEssayScoreBand(
   score: number | null | undefined,
   board: ExamBoard = 'ENEM'
@@ -690,6 +1076,12 @@ export function getEssayScoreBand(
     if (score < 10) return 'error';
     if (score <= 15.9) return 'warning';
     if (score <= 19.9) return 'info';
+    return 'success';
+  }
+  if (board === 'FUVEST') {
+    if (score < 20) return 'error';
+    if (score <= 29.9) return 'warning';
+    if (score <= 39.9) return 'info';
     return 'success';
   }
   if (score <= 499) return 'error';
@@ -711,6 +1103,10 @@ export function formatEssayScore(
     const formatted = Number.isInteger(total) ? String(total) : Number(total).toFixed(1).replace('.', ',');
     return `${formatted} / 24`;
   }
+  if (board === 'FUVEST' || maxScore === 50) {
+    const formatted = Number.isInteger(total) ? String(total) : Number(total).toFixed(1).replace('.', ',');
+    return `${formatted} / 50`;
+  }
   return String(Math.round(Number(total)));
 }
 
@@ -720,8 +1116,211 @@ export function getEssayNormalizedPercent(
   board: ExamBoard = 'ENEM'
 ): number | null {
   if (total === null || total === undefined) return null;
-  const max = maxScore && maxScore > 0 ? maxScore : board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : 1000;
+  const max = maxScore && maxScore > 0 ? maxScore : board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : board === 'FUVEST' ? 50 : 1000;
   return Math.round((Number(total) / max) * 1000) / 10;
+}
+
+export function computeFuvestPhase1Score(
+  blocks: Array<Pick<ExamBlock, 'questions' | 'correct' | 'annulled'>>
+): {
+  correct: number;
+  validQuestions: number;
+  annulled: number;
+  percent: number | null;
+  normalized100: number | null;
+  belowMin30: boolean;
+} {
+  let correct = 0;
+  let validQuestions = 0;
+  let annulled = 0;
+  for (const b of blocks) {
+    const ann = Math.max(0, Number(b.annulled ?? 0));
+    const valid = computeEffectiveQuestions(Number(b.questions ?? 80), ann);
+    correct += Math.max(0, Math.min(valid, Number(b.correct ?? 0)));
+    validQuestions += valid;
+    annulled += ann;
+  }
+  if (validQuestions <= 0) {
+    return { correct: 0, validQuestions: 0, annulled, percent: null, normalized100: null, belowMin30: false };
+  }
+  const normalized100 = Number(((correct / validQuestions) * 100).toFixed(2));
+  const percent = Math.round(normalized100);
+  return {
+    correct,
+    validQuestions,
+    annulled,
+    percent,
+    normalized100,
+    belowMin30: normalized100 < 30,
+  };
+}
+
+/**
+ * Calcula a pontuação discursiva FUVEST a partir de exam_discursive_items (preferido quando
+ * existem itens lançados) ou, como atalho, a partir dos totais dos blocos (tri_score / correct).
+ */
+export function computeFuvestDayScore(params: {
+  phase: FuvestPhase;
+  blocks?: Array<Pick<ExamBlock, 'area' | 'questions'> & Partial<Pick<ExamBlock, 'correct' | 'tri_score'>>>;
+  discursiveItems?: Array<Pick<ExamDiscursiveItem, 'area' | 'question_number' | 'points' | 'max_points'>>;
+  essayTotal?: number | null;
+}): {
+  rawPoints: number | null;
+  maxRawPoints: number;
+  questionsNormalized50: number | null;
+  essayScore50: number | null;
+  dayTotal100: number | null;
+  hasZeroQuestions: boolean;
+} {
+  const { phase, blocks = [], discursiveItems = [], essayTotal } = params;
+  if (phase === 'competencias_especificas') {
+    const firstVal = blocks[0]?.tri_score ?? null;
+    const score100 =
+      firstVal !== null && firstVal !== undefined && !Number.isNaN(Number(firstVal))
+        ? Math.max(0, Math.min(100, Number(firstVal)))
+        : null;
+    return {
+      rawPoints: score100,
+      maxRawPoints: 100,
+      questionsNormalized50: null,
+      essayScore50: null,
+      dayTotal100: score100 !== null ? Number(score100.toFixed(2)) : null,
+      hasZeroQuestions: false,
+    };
+  }
+
+  const totalQuestionsFromBlocks = blocks.reduce((acc, b) => acc + Math.max(0, Number(b.questions ?? 0)), 0);
+  const scoredItems = discursiveItems.filter((it) => it.points !== null && it.points !== undefined && !Number.isNaN(Number(it.points)));
+
+  let rawPoints: number | null = null;
+  let totalQuestions = totalQuestionsFromBlocks;
+
+  if (scoredItems.length > 0) {
+    const byQuestion = new Map<string, number>();
+    for (const it of scoredItems) {
+      const k = `${it.area}:${it.question_number}`;
+      const maxPts = Math.max(0, Math.min(5, Number(it.max_points ?? 5)));
+      const pts = Math.max(0, Math.min(maxPts, Number(it.points ?? 0)));
+      byQuestion.set(k, Math.min(5, (byQuestion.get(k) ?? 0) + pts));
+    }
+    rawPoints = Number(Array.from(byQuestion.values()).reduce((a, b) => a + b, 0).toFixed(2));
+    if (totalQuestions <= 0) {
+      totalQuestions = Math.max(byQuestion.size, phase === 'fase2_dia1' ? 10 : 12);
+    }
+  } else if (blocks.length > 0) {
+    const blocksWithPoints = blocks.filter((b) => b.tri_score !== null && b.tri_score !== undefined && !Number.isNaN(Number(b.tri_score)));
+    if (blocksWithPoints.length > 0) {
+      rawPoints = Number(
+        blocksWithPoints
+          .reduce((acc, b) => acc + Math.max(0, Math.min(Math.max(0, Number(b.questions ?? 0)) * 5, Number(b.tri_score ?? 0))), 0)
+          .toFixed(2)
+      );
+    }
+  }
+
+  if (totalQuestions <= 0) {
+    totalQuestions = phase === 'fase2_dia1' ? 10 : 12;
+  }
+  const maxRawPoints = totalQuestions * 5;
+
+  if (phase === 'fase2_dia1') {
+    const questionsNormalized50 =
+      rawPoints !== null && maxRawPoints > 0 ? Number(((rawPoints / maxRawPoints) * 50).toFixed(2)) : null;
+    const essayScore50 =
+      essayTotal !== null && essayTotal !== undefined && !Number.isNaN(Number(essayTotal))
+        ? Math.max(0, Math.min(50, Number(essayTotal)))
+        : null;
+    const dayTotal100 =
+      questionsNormalized50 !== null || essayScore50 !== null
+        ? Number(((questionsNormalized50 ?? 0) + (essayScore50 ?? 0)).toFixed(2))
+        : null;
+    return {
+      rawPoints,
+      maxRawPoints,
+      questionsNormalized50,
+      essayScore50,
+      dayTotal100,
+      hasZeroQuestions: rawPoints === 0,
+    };
+  }
+
+  const dayTotal100 = rawPoints !== null && maxRawPoints > 0 ? Number(((rawPoints / maxRawPoints) * 100).toFixed(2)) : null;
+  return {
+    rawPoints,
+    maxRawPoints,
+    questionsNormalized50: null,
+    essayScore50: null,
+    dayTotal100,
+    hasZeroQuestions: rawPoints === 0,
+  };
+}
+
+export function computeFuvestFinalScore(input: {
+  f1: number | null | undefined;
+  d1: number | null | undefined;
+  d2: number | null | undefined;
+  ce?: number | null | undefined;
+}): {
+  nf100: number | null;
+  scale1000: number | null;
+  usesCe: boolean;
+} {
+  const { f1, d1, d2, ce } = input;
+  if (
+    f1 === null ||
+    f1 === undefined ||
+    d1 === null ||
+    d1 === undefined ||
+    d2 === null ||
+    d2 === undefined
+  ) {
+    return { nf100: null, scale1000: null, usesCe: ce !== null && ce !== undefined };
+  }
+  const usesCe = ce !== null && ce !== undefined && !Number.isNaN(Number(ce));
+  const nf100 = usesCe ? (Number(f1) + Number(d1) + Number(d2) + 2 * Number(ce)) / 5 : (Number(f1) + Number(d1) + Number(d2)) / 3;
+  const scale1000 = Number((nf100 * 10).toFixed(2));
+  return {
+    nf100: Number(nf100.toFixed(2)),
+    scale1000,
+    usesCe,
+  };
+}
+
+export function detectFuvestEliminations(input: {
+  f1Correct?: number | null;
+  f1TotalQuestions?: number | null;
+  essayTotal?: number | null;
+  essayZero?: boolean;
+  d1QuestionsRaw?: number | null;
+  d2QuestionsRaw?: number | null;
+  ceScore?: number | null;
+}): string[] {
+  const alerts: string[] = [];
+  if (
+    input.f1Correct !== null &&
+    input.f1Correct !== undefined &&
+    input.f1TotalQuestions !== null &&
+    input.f1TotalQuestions !== undefined &&
+    input.f1TotalQuestions > 0
+  ) {
+    const pct = (input.f1Correct / input.f1TotalQuestions) * 100;
+    if (pct < 30) {
+      alerts.push(`1ª fase abaixo de 30% (${input.f1Correct}/${input.f1TotalQuestions}) — não convoca para a 2ª fase.`);
+    }
+  }
+  if (input.essayZero || input.essayTotal === 0) {
+    alerts.push('Nota 0 na redação — elimina do vestibular FUVEST.');
+  }
+  if (input.d1QuestionsRaw === 0) {
+    alerts.push('Nota 0 nas questões da 2ª fase (Dia 1) — elimina do vestibular FUVEST.');
+  }
+  if (input.d2QuestionsRaw === 0) {
+    alerts.push('Nota 0 nas questões da 2ª fase (Dia 2) — elimina do vestibular FUVEST.');
+  }
+  if (input.ceScore !== null && input.ceScore !== undefined && input.ceScore < 50) {
+    alerts.push(`Competências Específicas abaixo de 50 (${input.ceScore.toFixed(1).replace('.', ',')}/100) — elimina na carreira.`);
+  }
+  return alerts;
 }
 
 /**
@@ -986,16 +1585,16 @@ export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'frentes', path: '/frentes', label: 'Frentes', iconKey: 'Layers', description: 'Organização de matérias por frentes (Frente A, B, C...) ligadas ao edital e ao cronograma' },
   { id: 'planner', path: '/plano', label: 'Plano Adaptativo', iconKey: 'Compass', description: 'Agenda semanal inteligente, prioridades e projeção de nota de corte' },
   { id: 'statistics', path: '/estatisticas', label: 'Estatísticas', iconKey: 'BarChart3', description: 'Central analítica completa de estudos, simulados e redações' },
-  { id: 'syllabus', path: '/conteudos', label: 'Conteúdos', iconKey: 'PieChart', description: 'ENEM Anatomy, Medicina UniRV e Matriz UFG, gráficos, estrelas e checklist' },
+  { id: 'syllabus', path: '/conteudos', label: 'Conteúdos', iconKey: 'PieChart', description: 'ENEM Anatomy, Medicina UniRV, Matriz UFG e Programa FUVEST' },
   { id: 'yield', path: '/rendimento', label: 'Rendimento', iconKey: 'TrendingUp', description: 'Correlação entre sono, madrugada, carga horária e desempenho' },
   { id: 'timer', path: '/timer', label: 'Timer', iconKey: 'Timer', description: 'Cronômetro YPT, Pomodoro e estatísticas' },
-  { id: 'countdown', path: '/contagem', label: 'Contagem', iconKey: 'Hourglass', description: 'Provas do ENEM, UNIRV, UFG e prazos importantes' },
+  { id: 'countdown', path: '/contagem', label: 'Contagem', iconKey: 'Hourglass', description: 'Provas do ENEM, UNIRV, UFG, FUVEST e prazos importantes' },
   { id: 'milestones', path: '/marcos', label: 'Marcos', iconKey: 'Award', description: 'Marcos de horas acumuladas, insígnias e desbloqueios visuais' },
   { id: 'readings', path: '/leituras', label: 'Leituras', iconKey: 'BookOpen', description: 'Estante, progresso de páginas, timer de leitura, destaques e metas' },
   { id: 'todo', path: '/todo', label: 'To-Do', iconKey: 'CheckSquare', description: 'Tarefas, metas do dia e prioridades' },
   { id: 'exams', path: '/simulados', label: 'Simulados', iconKey: 'ClipboardCheck', description: 'Simulados autorais e gabarito' },
-  { id: 'enem', path: '/enem', label: 'Provas Anteriores', iconKey: 'GraduationCap', description: 'Provas anteriores do ENEM, UniRV e UFG por edição' },
-  { id: 'essays', path: '/redacoes', label: 'Redações', iconKey: 'FileText', description: 'Correções C1–C5, ANEXO III, UFG e anexos' },
+  { id: 'enem', path: '/enem', label: 'Provas Anteriores', iconKey: 'GraduationCap', description: 'Provas anteriores do ENEM, UniRV, UFG e FUVEST por edição' },
+  { id: 'essays', path: '/redacoes', label: 'Redações', iconKey: 'FileText', description: 'Correções ENEM, ANEXO III, UFG, FUVEST e anexos' },
   { id: 'repertoires', path: '/repertorios', label: 'Repertórios', iconKey: 'Quote', description: 'Banco de repertórios socioculturais, eixos temáticos e treino ativo' },
   { id: 'calendar', path: '/calendario', label: 'Calendário', iconKey: 'Calendar', description: 'Agenda de provas, eventos, feriados e planejamento mensal' },
   { id: 'errors', path: '/erros', label: 'Central de Erros', iconKey: 'AlertCircle', description: 'Diagnóstico de erros por motivo, evolução em simulados e revisão' },
@@ -1472,6 +2071,7 @@ export const READING_MEDIUM_OPTIONS: Array<{ value: ReadingMedium; label: string
 }));
 
 export const DEFAULT_READING_PURPOSES: Array<{ name: string; color: string }> = [
+  { name: 'Obra obrigatória FUVEST', color: '#F59E0B' },
   { name: 'Obra obrigatória UFG', color: '#0EA5E9' },
   { name: 'Obra obrigatória UniRV', color: '#10B981' },
   { name: 'Repertório sociocultural ENEM', color: '#FF7A1F' },

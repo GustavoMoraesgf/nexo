@@ -5,9 +5,14 @@ import {
   computeDaysDiff,
   computeEnemYearAccuracy,
   computeExamAverages,
+  computeFuvestDayScore,
+  computeFuvestFinalScore,
+  computeFuvestPhase1Score,
   computeStudyDay,
+  detectFuvestEliminations,
   EXAM_BOARD_META,
   formatHM,
+  FUVEST_AREAS,
   getEnemAccuracyLevel,
   getEssayNormalizedPercent,
   getExamBlockMeta,
@@ -25,6 +30,10 @@ import type {
   ExamArea,
   ExamBlock,
   ExamBoard,
+  ExamDiscursiveItem,
+  FuvestFormat,
+  FuvestPastEdition,
+  FuvestPhase,
   UniRvModel,
 } from '../../types.ts';
 
@@ -36,6 +45,7 @@ const ORIGIN_LABELS: Record<string, string> = {
   enem_past: 'ENEM Anterior',
   unirv_past: 'UniRV Anterior',
   ufg_past: 'UFG Anterior',
+  fuvest_past: 'FUVEST Anterior',
   course: 'Cursinho',
 };
 
@@ -434,6 +444,7 @@ export function buildFullStatisticsPayload(
 
   const allExamIds = allExamRows.map((e) => Number(e.id));
   const blocksByExam = new Map<number, ExamBlock[]>();
+  const discursiveByExam = new Map<number, ExamDiscursiveItem[]>();
   if (allExamIds.length > 0) {
     const blocks = db
       .prepare('SELECT id, exam_id, area, questions, start_question, correct, blank, annulled, tri_score, time_sec FROM exam_blocks ORDER BY COALESCE(start_question, id) ASC, id ASC')
@@ -442,6 +453,20 @@ export function buildFullStatisticsPayload(
       const list = blocksByExam.get(b.exam_id) ?? [];
       list.push(b);
       blocksByExam.set(b.exam_id, list);
+    }
+    const dRows = db
+      .prepare(
+        `SELECT id, exam_id, area, question_number, subitem, points, max_points, self_assessed,
+                my_answer, expected_answer, discount_reason, notes, created_at, updated_at
+         FROM exam_discursive_items
+         ORDER BY question_number ASC, id ASC`
+      )
+      .all() as ExamDiscursiveItem[];
+    for (const d of dRows) {
+      if (typeof d.exam_id !== 'number') continue;
+      const list = discursiveByExam.get(d.exam_id) ?? [];
+      list.push(d);
+      discursiveByExam.set(d.exam_id, list);
     }
   }
 
@@ -454,6 +479,7 @@ export function buildFullStatisticsPayload(
   const enrichExam = (raw: Record<string, unknown>) => {
     const id = Number(raw.id);
     const blocks = blocksByExam.get(id) ?? [];
+    const discursiveItems = discursiveByExam.get(id) ?? [];
     let totalCorrect = 0;
     let totalValidQuestions = 0;
     let totalAnnulled = 0;
@@ -472,14 +498,46 @@ export function buildFullStatisticsPayload(
       }
     }
 
-    const percent =
-      raw.status === 'done' && totalValidQuestions > 0 ? Math.round((totalCorrect / totalValidQuestions) * 100) : null;
+    const board = (
+      raw.exam_board
+        ? String(raw.exam_board)
+        : raw.session_kind === 'unirv_past'
+          ? 'UNIRV'
+          : raw.session_kind === 'ufg_past'
+            ? 'UFG'
+            : raw.session_kind === 'fuvest_past'
+              ? 'FUVEST'
+              : 'ENEM'
+    ) as ExamBoard;
+    const fuvestPhase = (raw.fuvest_phase ? String(raw.fuvest_phase) : null) as FuvestPhase | null;
+    const fuvestFormat = (raw.fuvest_format ? String(raw.fuvest_format) : 'v2027') as FuvestFormat;
+    const fuvestIsSimulado = Number(raw.fuvest_is_simulado ?? 0) === 1;
+    const essayTotal =
+      raw.essay_score !== null && raw.essay_score !== undefined ? Number(raw.essay_score) : null;
+
+    let percent: number | null = null;
+    if (
+      board === 'FUVEST' &&
+      (fuvestPhase === 'fase2_dia1' || fuvestPhase === 'fase2_dia2' || fuvestPhase === 'competencias_especificas')
+    ) {
+      const dayScore = computeFuvestDayScore({
+        phase: fuvestPhase,
+        discursiveItems,
+        blocks,
+        essayTotal,
+      });
+      if ((raw.status === 'done' || dayScore.dayTotal100 !== null) && dayScore.dayTotal100 !== null) {
+        percent = Number(dayScore.dayTotal100.toFixed(1));
+      }
+    } else if (raw.status === 'done' && totalValidQuestions > 0) {
+      percent = Math.round((totalCorrect / totalValidQuestions) * 100);
+    }
+
     const avgTri =
       triValues.length > 0 ? Number((triValues.reduce((a, b) => a + b, 0) / triValues.length).toFixed(1)) : null;
     const durationSec = Number(raw.duration_sec ?? 0);
     const minPerQuestion =
       durationSec > 0 && totalValidQuestions > 0 ? Number((durationSec / 60 / totalValidQuestions).toFixed(2)) : null;
-    const board = (raw.exam_board ? String(raw.exam_board) : raw.session_kind === 'unirv_past' ? 'UNIRV' : raw.session_kind === 'ufg_past' ? 'UFG' : 'ENEM') as ExamBoard;
 
     return {
       id,
@@ -488,11 +546,21 @@ export function buildFullStatisticsPayload(
       session_kind: String(raw.session_kind ?? 'custom'),
       exam_board: board,
       unirv_model: ((raw.unirv_model as UniRvModel) || 'multiple_choice'),
+      fuvest_phase: fuvestPhase,
+      fuvest_format: fuvestFormat,
+      fuvest_booklet: raw.fuvest_booklet ? String(raw.fuvest_booklet) : null,
+      fuvest_career: raw.fuvest_career ? String(raw.fuvest_career) : null,
+      fuvest_is_simulado: fuvestIsSimulado,
       exam_edition: raw.exam_edition ? String(raw.exam_edition) : null,
       shift_kind: raw.shift_kind ? String(raw.shift_kind) : null,
       foreign_language: raw.foreign_language ? String(raw.foreign_language) : null,
+      essay_id: raw.essay_id !== null && raw.essay_id !== undefined ? Number(raw.essay_id) : null,
       essay_max_score:
-        raw.essay_max_score !== null && raw.essay_max_score !== undefined ? Number(raw.essay_max_score) : null,
+        raw.essay_max_score !== null && raw.essay_max_score !== undefined
+          ? Number(raw.essay_max_score)
+          : board === 'FUVEST' && fuvestPhase === 'fase2_dia1'
+            ? 50
+            : null,
       name: String(raw.name ?? ''),
       date: String(raw.date ?? ''),
       status: String(raw.status ?? 'scheduled'),
@@ -507,7 +575,8 @@ export function buildFullStatisticsPayload(
       percent,
       avg_tri: avgTri,
       min_per_question: minPerQuestion,
-      essay_total: raw.essay_score !== null && raw.essay_score !== undefined ? Number(raw.essay_score) : null,
+      essay_total: essayTotal,
+      discursive_items: discursiveItems,
       blocks: blocks.map((b) => {
         const ann = Math.max(0, Number(b.annulled ?? 0));
         const valid = Math.max(0, Number(b.questions ?? 45) - ann);
@@ -1124,6 +1193,285 @@ export function buildFullStatisticsPayload(
     };
   });
 
+  // ---------- 3C. FUVEST PAST EXAMS & SIMULADOS ----------
+  const fuvestPastExams = allExamRows
+    .filter((e) => e.session_kind === 'fuvest_past')
+    .map((raw) => enrichExam(raw));
+
+  const fuvestNonSimuladoPast = fuvestPastExams.filter((ex) => !ex.fuvest_is_simulado);
+  const fuvestByEditionMap = new Map<
+    string,
+    {
+      color: string;
+      format: FuvestFormat;
+      f1: ReturnType<typeof enrichExam> | null;
+      d1: ReturnType<typeof enrichExam> | null;
+      d2: ReturnType<typeof enrichExam> | null;
+      ce: ReturnType<typeof enrichExam> | null;
+    }
+  >();
+
+  for (const ex of fuvestNonSimuladoPast) {
+    const edition = ex.exam_edition || ex.name;
+    const entry = fuvestByEditionMap.get(edition) ?? {
+      color: ex.color,
+      format: ex.fuvest_format,
+      f1: null,
+      d1: null,
+      d2: null,
+      ce: null,
+    };
+    const phase = ex.fuvest_phase || 'fase1';
+    if (phase === 'fase1') entry.f1 = ex;
+    else if (phase === 'fase2_dia1') entry.d1 = ex;
+    else if (phase === 'fase2_dia2') entry.d2 = ex;
+    else if (phase === 'competencias_especificas') entry.ce = ex;
+    fuvestByEditionMap.set(edition, entry);
+  }
+
+  const fuvestEditionsList = Array.from(fuvestByEditionMap.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([edition, group]) => {
+      const f1Active =
+        group.f1 !== null &&
+        (group.f1.status === 'done' || group.f1.blocks.some((b) => b.correct > 0 || b.annulled > 0));
+      const f1Res = group.f1 && f1Active ? computeFuvestPhase1Score(group.f1.blocks) : null;
+
+      const d1Score = group.d1
+        ? computeFuvestDayScore({
+            phase: 'fase2_dia1',
+            discursiveItems: group.d1.discursive_items,
+            blocks: group.d1.blocks,
+            essayTotal: group.d1.essay_total,
+          })
+        : null;
+      const d1Active =
+        group.d1 !== null &&
+        (group.d1.status === 'done' ||
+          group.d1.discursive_items.some((it) => it.points !== null) ||
+          group.d1.blocks.some((b) => b.tri_score !== null) ||
+          group.d1.essay_total !== null);
+      const d1Total100 = d1Active && d1Score ? d1Score.dayTotal100 : null;
+
+      const d2Score = group.d2
+        ? computeFuvestDayScore({
+            phase: 'fase2_dia2',
+            discursiveItems: group.d2.discursive_items,
+            blocks: group.d2.blocks,
+          })
+        : null;
+      const d2Active =
+        group.d2 !== null &&
+        (group.d2.status === 'done' ||
+          group.d2.discursive_items.some((it) => it.points !== null) ||
+          group.d2.blocks.some((b) => b.tri_score !== null));
+      const d2Total100 = d2Active && d2Score ? d2Score.dayTotal100 : null;
+
+      const ceScore = group.ce
+        ? computeFuvestDayScore({
+            phase: 'competencias_especificas',
+            discursiveItems: group.ce.discursive_items,
+            blocks: group.ce.blocks,
+          })
+        : null;
+      const ceActive =
+        group.ce !== null &&
+        (group.ce.status === 'done' || group.ce.blocks.some((b) => b.tri_score !== null));
+      const ceTotal100 = ceActive && ceScore ? ceScore.dayTotal100 : null;
+
+      const finalScore = computeFuvestFinalScore({
+        f1: f1Res?.normalized100 ?? null,
+        d1: d1Total100,
+        d2: d2Total100,
+        ce: ceTotal100,
+      });
+
+      const eliminationReasons = detectFuvestEliminations({
+        f1Correct: f1Active ? (f1Res?.correct ?? null) : null,
+        f1TotalQuestions: f1Active ? (f1Res?.validQuestions ?? null) : null,
+        essayTotal: d1Active ? (group.d1?.essay_total ?? null) : null,
+        d1QuestionsRaw: d1Active && group.d1?.status === 'done' ? (d1Score?.rawPoints ?? null) : null,
+        d2QuestionsRaw: d2Active && group.d2?.status === 'done' ? (d2Score?.rawPoints ?? null) : null,
+        ceScore: ceActive && group.ce?.status === 'done' ? ceTotal100 : null,
+      });
+
+      const doneCore =
+        group.f1?.status === 'done' &&
+        group.d1?.status === 'done' &&
+        group.d2?.status === 'done' &&
+        (!group.ce || group.ce.status === 'done');
+      const status: FuvestPastEdition['status'] = doneCore
+        ? 'complete'
+        : f1Active || d1Active || d2Active || ceActive
+          ? 'partial'
+          : 'not_done';
+
+      const dates = [group.f1?.date, group.d1?.date, group.d2?.date, group.ce?.date]
+        .filter((d): d is string => Boolean(d))
+        .sort();
+
+      return {
+        edition,
+        format: group.format,
+        color: group.color,
+        status,
+        latest_date: dates[dates.length - 1] ?? '',
+        f1_percent: f1Res?.percent ?? null,
+        f1_correct: f1Active ? (group.f1?.total_correct ?? null) : null,
+        f1_questions: f1Active ? (group.f1?.total_questions ?? null) : null,
+        d1_total_100: d1Total100,
+        d1_discursive_50: d1Active && d1Score ? d1Score.questionsNormalized50 : null,
+        d1_essay_50: d1Active ? (group.d1?.essay_total ?? null) : null,
+        d2_total_100: d2Total100,
+        ce_total_100: ceTotal100,
+        nota_final_estimada: finalScore.scale1000,
+        eliminated: eliminationReasons.length > 0,
+        elimination_reasons: eliminationReasons,
+      };
+    });
+
+  const activeFuvestExams = [
+    ...fuvestPastExams.filter(
+      (ex) =>
+        ex.status === 'done' ||
+        ex.blocks.some((b) => b.correct > 0 || b.annulled > 0 || (b.tri_score ?? 0) > 0) ||
+        ex.discursive_items.some((d) => d.points !== null)
+    ),
+    ...doneCustomExams.filter((ex) => ex.exam_board === 'FUVEST'),
+  ];
+  const uniqueFuvestMap = new Map<number, ReturnType<typeof enrichExam>>();
+  for (const ex of activeFuvestExams) {
+    uniqueFuvestMap.set(ex.id, ex);
+  }
+  const uniqueFuvestExams = Array.from(uniqueFuvestMap.values());
+
+  const f1History = uniqueFuvestExams
+    .filter((ex) => (ex.fuvest_phase === 'fase1' || !ex.fuvest_phase) && ex.total_questions > 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((ex) => ({
+      id: ex.id,
+      name: ex.exam_edition || ex.name,
+      date: ex.date,
+      correct: ex.total_correct,
+      questions: ex.total_questions,
+      percent: Number(((ex.total_correct / ex.total_questions) * 100).toFixed(1)),
+      is_simulado: ex.fuvest_is_simulado || ex.session_kind === 'custom',
+    }));
+
+  const phase2History = uniqueFuvestExams
+    .filter(
+      (ex) =>
+        ex.fuvest_phase === 'fase2_dia1' ||
+        ex.fuvest_phase === 'fase2_dia2' ||
+        ex.fuvest_phase === 'competencias_especificas'
+    )
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((ex) => {
+      const score = computeFuvestDayScore({
+        phase: ex.fuvest_phase || 'fase2_dia2',
+        discursiveItems: ex.discursive_items,
+        blocks: ex.blocks,
+        essayTotal: ex.essay_total,
+      });
+      return {
+        id: ex.id,
+        name: ex.exam_edition || ex.name,
+        phase: ex.fuvest_phase,
+        date: ex.date,
+        dayTotal100: score.dayTotal100,
+        discursive50: score.questionsNormalized50,
+        essay50: score.essayScore50,
+        is_simulado: ex.fuvest_is_simulado || ex.session_kind === 'custom',
+      };
+    });
+
+  const finalScoreHistory = [...fuvestEditionsList]
+    .filter((ed) => ed.nota_final_estimada !== null)
+    .sort((a, b) => a.latest_date.localeCompare(b.latest_date))
+    .map((ed) => ({
+      edition: ed.edition,
+      date: ed.latest_date,
+      nota_final_1000: ed.nota_final_estimada!,
+      f1_percent: ed.f1_percent,
+      d1_total_100: ed.d1_total_100,
+      d2_total_100: ed.d2_total_100,
+      ce_total_100: ed.ce_total_100,
+      eliminated: ed.eliminated,
+    }));
+
+  const fuvestAreaAgg = new Map<
+    string,
+    { examsCount: number; correct: number; validQuestions: number; annulled: number; pointsSum: number; maxPointsSum: number }
+  >();
+  for (const areaMeta of FUVEST_AREAS) {
+    fuvestAreaAgg.set(areaMeta.code, {
+      examsCount: 0,
+      correct: 0,
+      validQuestions: 0,
+      annulled: 0,
+      pointsSum: 0,
+      maxPointsSum: 0,
+    });
+  }
+  let fuvestDurSec = 0;
+  let fuvestTimedQ = 0;
+  for (const ex of uniqueFuvestExams) {
+    if (ex.duration_sec > 0 && ex.total_questions > 0) {
+      fuvestDurSec += ex.duration_sec;
+      fuvestTimedQ += ex.total_questions;
+    }
+    const seenAreaInExam = new Set<string>();
+    for (const b of ex.blocks) {
+      const rec = fuvestAreaAgg.get(b.area);
+      if (rec) {
+        if (!seenAreaInExam.has(b.area)) {
+          rec.examsCount++;
+          seenAreaInExam.add(b.area);
+        }
+        rec.correct += b.correct;
+        rec.validQuestions += b.questions;
+        rec.annulled += b.annulled;
+      }
+    }
+    for (const d of ex.discursive_items) {
+      if (d.points === null) continue;
+      const rec = fuvestAreaAgg.get(d.area);
+      if (rec) {
+        rec.pointsSum += Number(d.points);
+        rec.maxPointsSum += Number(d.max_points || 5);
+      }
+    }
+  }
+
+  const fuvestByDiscipline = FUVEST_AREAS.map((a) => {
+    const rec = fuvestAreaAgg.get(a.code)!;
+    const pct =
+      rec.maxPointsSum > 0
+        ? Number(((rec.pointsSum / rec.maxPointsSum) * 100).toFixed(1))
+        : rec.validQuestions > 0
+          ? Number(((rec.correct / rec.validQuestions) * 100).toFixed(1))
+          : null;
+    return {
+      area: a.code,
+      name: a.name,
+      short: a.short,
+      color: a.color,
+      phase:
+        a.code === 'FUVEST_CG'
+          ? ('fase1' as const)
+          : a.code.startsWith('FUVEST_D1_')
+            ? ('fase2_dia1' as const)
+            : ('fase2_dia2' as const),
+      examsCount: rec.examsCount,
+      correct: rec.correct,
+      validQuestions: rec.validQuestions,
+      annulled: rec.annulled,
+      pointsSum: Number(rec.pointsSum.toFixed(1)),
+      maxPointsSum: Number(rec.maxPointsSum.toFixed(1)),
+      percent: pct,
+    };
+  });
+
   // ---------- 4. ESSAYS ----------
   const essayRows = db
     .prepare(
@@ -1160,7 +1508,7 @@ export function buildFullStatisticsPayload(
   }>;
 
   const getBoardOfEssay = (e: { exam_board?: string | null }): ExamBoard =>
-    e.exam_board === 'UNIRV' || e.exam_board === 'UFG' ? e.exam_board : 'ENEM';
+    e.exam_board === 'UNIRV' || e.exam_board === 'UFG' || e.exam_board === 'FUVEST' ? e.exam_board : 'ENEM';
 
   const enemEssayRows = essayRows.filter((e) => getBoardOfEssay(e) === 'ENEM');
   const gradedEnemOnly = enemEssayRows.filter((e) => e.status === 'graded' || e.status === 'zero');
@@ -1301,7 +1649,7 @@ export function buildFullStatisticsPayload(
     avg_percent: rec.pcts.length > 0 ? Math.round((rec.pcts.reduce((a, b) => a + b, 0) / rec.pcts.length) * 10) / 10 : null,
   }));
 
-  const essaysByBoard = (['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((board) => {
+  const essaysByBoard = (['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((board) => {
     const list = essayRows.filter((e) => getBoardOfEssay(e) === board);
     const gradedList = list.filter((e) => (e.status === 'graded' || e.status === 'zero') && typeof e.total === 'number');
     const totals = gradedList.map((e) => Number(e.total));
@@ -1336,7 +1684,7 @@ export function buildFullStatisticsPayload(
     { band: '1000', count: validScores.filter((v) => v === 1000).length },
   ];
 
-  // ---------- 4B. MULTI-VESTIBULAR COMPARISON (ENEM vs UNIRV vs UFG) ----------
+  // ---------- 4B. MULTI-VESTIBULAR COMPARISON (ENEM vs UNIRV vs UFG vs FUVEST) ----------
   const activeEnemPastExams = enemPastExams
     .map((x) => x.enriched)
     .filter((ex) => ex.status === 'done' || ex.blocks.some((b) => b.correct > 0 || b.annulled > 0));
@@ -1345,6 +1693,7 @@ export function buildFullStatisticsPayload(
     ...activeEnemPastExams,
     ...unirvPastExams.filter((ex) => ex.status === 'done' || ex.blocks.some((b) => b.correct > 0 || b.annulled > 0)),
     ...ufgPastExams.filter((ex) => ex.status === 'done' || ex.blocks.some((b) => b.correct > 0 || b.annulled > 0)),
+    ...uniqueFuvestExams,
   ];
   const uniqueBoardExamsMap = new Map<number, ReturnType<typeof enrichExam>>();
   for (const ex of allBoardExamPool) {
@@ -1352,19 +1701,28 @@ export function buildFullStatisticsPayload(
   }
   const uniqueBoardExams = Array.from(uniqueBoardExamsMap.values());
 
-  const vestibularComparison = (['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((board) => {
+  const vestibularComparison = (['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((board) => {
     const meta = EXAM_BOARD_META[board];
     const bExams = uniqueBoardExams.filter((ex) => ex.exam_board === board);
     const totalCorrect = bExams.reduce((a, b) => a + b.total_correct, 0);
     const totalQuestions = bExams.reduce((a, b) => a + b.total_questions, 0);
     const totalAnnulled = bExams.reduce((a, b) => a + b.total_annulled, 0);
     const examPcts = bExams
-      .map((ex) => (ex.total_questions > 0 ? Math.round((ex.total_correct / ex.total_questions) * 100) : null))
+      .map((ex) => ex.percent ?? (ex.total_questions > 0 ? Math.round((ex.total_correct / ex.total_questions) * 100) : null))
       .filter((p): p is number => p !== null);
     const timed = bExams.filter((ex) => ex.duration_sec > 0 && ex.total_questions > 0);
     const durSec = timed.reduce((a, b) => a + b.duration_sec, 0);
     const durQ = timed.reduce((a, b) => a + b.total_questions, 0);
     const essaySummary = essaysByBoard.find((eb) => eb.board === board)!;
+
+    const avgPercent =
+      board === 'FUVEST'
+        ? examPcts.length > 0
+          ? Math.round(examPcts.reduce((a, b) => a + b, 0) / examPcts.length)
+          : null
+        : totalQuestions > 0
+          ? Math.round((totalCorrect / totalQuestions) * 100)
+          : null;
 
     return {
       board,
@@ -1376,7 +1734,7 @@ export function buildFullStatisticsPayload(
       totalCorrect,
       totalQuestions,
       totalAnnulled,
-      avgPercent: totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : null,
+      avgPercent,
       bestPercent: examPcts.length > 0 ? Math.max(...examPcts) : null,
       avgMinPerQuestion: durQ > 0 ? Number((durSec / 60 / durQ).toFixed(2)) : null,
       essaysCount: essaySummary.count,
@@ -1799,6 +2157,36 @@ export function buildFullStatisticsPayload(
       editions: ufgEditionsList,
       byArea: ufgByArea,
     },
+    fuvestPast: {
+      editionsTotal: fuvestEditionsList.length,
+      completedEditions: fuvestEditionsList.filter((e) => e.status === 'complete').length,
+      partialEditions: fuvestEditionsList.filter((e) => e.status === 'partial').length,
+      avgF1Percent: (() => {
+        const vals = fuvestEditionsList.map((e) => e.f1_percent).filter((v): v is number => v !== null);
+        return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)) : null;
+      })(),
+      avgD1Total100: (() => {
+        const vals = fuvestEditionsList.map((e) => e.d1_total_100).filter((v): v is number => v !== null);
+        return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)) : null;
+      })(),
+      avgD2Total100: (() => {
+        const vals = fuvestEditionsList.map((e) => e.d2_total_100).filter((v): v is number => v !== null);
+        return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)) : null;
+      })(),
+      avgFinalScore1000: (() => {
+        const vals = finalScoreHistory.map((h) => h.nota_final_1000);
+        return vals.length > 0 ? Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)) : null;
+      })(),
+      bestFinalScore1000:
+        finalScoreHistory.length > 0 ? Math.max(...finalScoreHistory.map((h) => h.nota_final_1000)) : null,
+      avgMinPerQuestion: fuvestTimedQ > 0 ? Number((fuvestDurSec / 60 / fuvestTimedQ).toFixed(2)) : null,
+      eliminationsCount: fuvestEditionsList.filter((e) => e.eliminated).length,
+      editions: fuvestEditionsList,
+      f1History,
+      phase2History,
+      finalScoreHistory,
+      byDiscipline: fuvestByDiscipline,
+    },
     vestibularComparison,
     essays: {
       total: essayRows.length,
@@ -1824,7 +2212,7 @@ export function buildFullStatisticsPayload(
       scoreDistribution,
       evolution: essayRows.map((e) => {
         const board = getBoardOfEssay(e);
-        const maxScore = e.max_score ?? (board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : 1000);
+        const maxScore = e.max_score ?? (board === 'UNIRV' ? 8 : board === 'UFG' ? 24 : board === 'FUVEST' ? 50 : 1000);
         return {
           id: e.id,
           exam_board: board,

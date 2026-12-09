@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -947,6 +947,35 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       ALTER TABLE weekly_schedule_entries ADD COLUMN front_id INTEGER REFERENCES study_fronts(id) ON DELETE SET NULL;
       CREATE INDEX IF NOT EXISTS idx_weekly_templates_front ON weekly_schedule_templates(front_id);
       CREATE INDEX IF NOT EXISTS idx_weekly_entries_front ON weekly_schedule_entries(front_id);
+    `,
+  },
+  {
+    version: 18,
+    sql: `
+      ALTER TABLE exams ADD COLUMN fuvest_phase TEXT;
+      ALTER TABLE exams ADD COLUMN fuvest_format TEXT;
+      ALTER TABLE exams ADD COLUMN fuvest_booklet TEXT;
+      ALTER TABLE exams ADD COLUMN fuvest_day2_type INTEGER;
+      ALTER TABLE exams ADD COLUMN fuvest_career TEXT;
+      ALTER TABLE exams ADD COLUMN fuvest_is_simulado INTEGER NOT NULL DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS exam_discursive_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+        area TEXT NOT NULL,
+        question_number INTEGER NOT NULL,
+        subitem TEXT,
+        points REAL,
+        max_points REAL NOT NULL DEFAULT 5,
+        self_assessed INTEGER NOT NULL DEFAULT 1,
+        my_answer TEXT,
+        expected_answer TEXT,
+        discount_reason TEXT,
+        notes TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_discursive_exam ON exam_discursive_items(exam_id);
     `,
   },
 ];

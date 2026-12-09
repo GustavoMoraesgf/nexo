@@ -1236,6 +1236,7 @@ export function ReviewsPage() {
                   { value: 'ENEM', label: 'ENEM' },
                   { value: 'UNIRV', label: 'UniRV Medicina' },
                   { value: 'UFG', label: 'UFG' },
+                  { value: 'FUVEST', label: 'FUVEST — USP' },
                 ]}
               />
             </div>

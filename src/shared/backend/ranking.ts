@@ -320,13 +320,14 @@ export function resolveRankingPeriodWindow(
 }
 
 function normalizeEssayBoard(raw: string | null | undefined): ExamBoard {
-  if (raw === 'UNIRV' || raw === 'UFG') return raw;
+  if (raw === 'UNIRV' || raw === 'UFG' || raw === 'FUVEST') return raw;
   return 'ENEM';
 }
 
 function defaultMaxScoreForBoard(board: ExamBoard): number {
   if (board === 'UNIRV') return 8;
   if (board === 'UFG') return 24;
+  if (board === 'FUVEST') return 50;
   return 1000;
 }
 
@@ -380,7 +381,7 @@ function summarizeEssayScores(scores: RankingEssayScoreEntry[]): {
     }
   }
 
-  const byBoard: RankingBoardSummary[] = (['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((board) => {
+  const byBoard: RankingBoardSummary[] = (['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((board) => {
     const boardAll = scores.filter((e) => e.exam_board === board);
     const boardGraded = boardAll.filter((e) => (e.status === 'graded' || e.status === 'zero') && e.total !== null);
     const totals = boardGraded.map((e) => Number(e.total));
@@ -450,7 +451,7 @@ function summarizeExamPerf(
 }
 
 function emptyBoardSummaries(): RankingBoardSummary[] {
-  return (['ENEM', 'UNIRV', 'UFG'] as ExamBoard[]).map((board) => ({
+  return (['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((board) => ({
     board,
     total_count: 0,
     graded_count: 0,

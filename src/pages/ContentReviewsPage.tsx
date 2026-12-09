@@ -1436,7 +1436,7 @@ export function ContentReviewsPage() {
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
-                    Puxar do Edital (ENEM / UniRV / UFG)
+                    Puxar do Edital (ENEM / UniRV / UFG / FUVEST)
                   </label>
                   <TopicSelector
                     value={formSyllabusKey}

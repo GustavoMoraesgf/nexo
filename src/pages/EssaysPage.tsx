@@ -49,7 +49,9 @@ import { useAppStore } from '../stores/useAppStore';
 import {
   COMPETENCIES,
   EXAM_BOARD_META,
+  FUVEST_ESSAY_CRITERIA_META,
   SUBJECT_COLOR_PALETTE,
+  computeFuvestEssayScore,
   computeStudyDay,
   computeUfgEssayScore,
   computeUniRvEssayScore,
@@ -123,8 +125,10 @@ export function EssaysPage() {
 
   useEffect(() => {
     const onNewEssay = (ev: Event) => {
-      const prefill = (ev as CustomEvent<{ prefill?: { title?: string } }>).detail?.prefill;
-      openNewEssay('free', prefill?.title || '');
+      const prefill = (
+        ev as CustomEvent<{ prefill?: { title?: string; board?: ExamBoard; origin?: Essay['origin'] } }>
+      ).detail?.prefill;
+      openNewEssay(prefill?.origin ?? 'free', prefill?.title || '', prefill?.board ?? 'ENEM');
     };
     const onNewGrader = (ev: Event) => {
       const prefill = (ev as CustomEvent<{ prefill?: { title?: string } }>).detail?.prefill;
@@ -308,13 +312,54 @@ export function EssaysPage() {
     });
   }, [evolutionEssays]);
 
+  const fuvestCriterionAverages = useMemo(() => {
+    const fuvestOnly = evolutionEssays.filter(
+      (e) => (e.exam_board ?? 'ENEM') === 'FUVEST' && e.rubric_data?.board === 'FUVEST'
+    );
+    if (fuvestOnly.length === 0) return { items: [], weakestKey: null as string | null };
+    const rows = FUVEST_ESSAY_CRITERIA_META.map((cm) => {
+      let sumWeightedPct = 0;
+      let sumWeighted = 0;
+      let sumLevel = 0;
+      for (const e of fuvestOnly) {
+        const res = computeFuvestEssayScore(e.rubric_data as Parameters<typeof computeFuvestEssayScore>[0], e.status);
+        const maxLvl = res.rubricVersion === 'simulado_2025' ? 3 : 4;
+        const item = res.perCriterion[cm.key];
+        sumLevel += item.level;
+        sumWeighted += item.weighted;
+        sumWeightedPct += (item.weighted / (cm.weight * maxLvl)) * 100;
+      }
+      const n = fuvestOnly.length;
+      const avgWeighted = Number((sumWeighted / n).toFixed(2));
+      const avgLevel = Number((sumLevel / n).toFixed(2));
+      const avgPct = Math.round(sumWeightedPct / n);
+      return {
+        key: cm.key,
+        code: `${cm.code} (P${cm.weight})`,
+        short: cm.short,
+        weight: cm.weight,
+        mediaPonderada: avgWeighted,
+        mediaNivel: avgLevel,
+        pct: avgPct,
+        perdaPonderada: Number((cm.weight * 4 - avgWeighted).toFixed(2)),
+      };
+    });
+    // Critério mais fraco ponderado pelo peso: menor aproveitamento ponderal (ou maior perda ponderada)
+    const weakest = rows.reduce((min, cur) =>
+      cur.pct < min.pct || (cur.pct === min.pct && cur.weight > min.weight) ? cur : min
+    );
+    return { items: rows, weakestKey: weakest.key };
+  }, [evolutionEssays]);
+
   return (
     <div className="space-y-5">
       {/* Top Bar: Title + [+ Adicionar redação] and [+ Adicionar corretor] side-by-side outside any form */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-2xl font-display font-bold">Redações</h2>
-          <p className="text-xs text-[var(--text-secondary)]">ENEM (C1–C5 · 1000), UniRV (ANEXO III · 8,0) e UFG (24,0 pts)</p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            ENEM (C1–C5 · 1000), UniRV (ANEXO III · 8,0), UFG (24,0 pts) e FUVEST (4 critérios · /50 estimativa)
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
@@ -372,6 +417,7 @@ export function EssaysPage() {
                 { value: 'ENEM', label: 'ENEM', dotColor: EXAM_BOARD_META.ENEM.color },
                 { value: 'UNIRV', label: 'UniRV', dotColor: EXAM_BOARD_META.UNIRV.color },
                 { value: 'UFG', label: 'UFG', dotColor: EXAM_BOARD_META.UFG.color },
+                { value: 'FUVEST', label: 'FUVEST', dotColor: EXAM_BOARD_META.FUVEST.color },
               ]}
               className="rounded-full bg-[var(--surface-1)] px-3 py-1.5 text-xs"
             />
@@ -449,6 +495,9 @@ export function EssaysPage() {
                 : null;
               const ufgCalc = eBoard === 'UFG' && e.rubric_data?.board === 'UFG'
                 ? computeUfgEssayScore(e.rubric_data, e.status)
+                : null;
+              const fuvestCalc = eBoard === 'FUVEST' && e.rubric_data?.board === 'FUVEST'
+                ? computeFuvestEssayScore(e.rubric_data, e.status)
                 : null;
               return (
                 <div
@@ -530,6 +579,19 @@ export function EssaysPage() {
                         <div className="rounded-lg bg-[var(--surface-2)] py-1">M {ufgCalc.avgCriteria.modalidade}</div>
                         <div className="rounded-lg bg-[var(--surface-2)] py-1">C {ufgCalc.avgCriteria.coesao_coerencia}</div>
                       </div>
+                    ) : eBoard === 'FUVEST' && fuvestCalc ? (
+                      <div className="space-y-1 pt-1">
+                        <div className="grid grid-cols-4 gap-1 text-[10px] font-mono-tabular text-center">
+                          <div className="rounded-lg bg-[var(--surface-2)] py-1">Q1 {fuvestCalc.perCriterion.tema_coletanea_autoria.level}</div>
+                          <div className="rounded-lg bg-[var(--surface-2)] py-1">Q2 {fuvestCalc.perCriterion.tipo_genero.level}</div>
+                          <div className="rounded-lg bg-[var(--surface-2)] py-1">Q3 {fuvestCalc.perCriterion.coesao_coerencia.level}</div>
+                          <div className="rounded-lg bg-[var(--surface-2)] py-1">Q4 {fuvestCalc.perCriterion.norma_vocabulario.level}</div>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-[var(--text-tertiary)]">
+                          <span>Proposta {e.rubric_data?.board === 'FUVEST' ? e.rubric_data.proposta : 1}</span>
+                          <span>{fuvestCalc.isEliminated ? 'Zerada — elimina' : 'estimativa'}</span>
+                        </div>
+                      </div>
                     ) : null}
                   </button>
 
@@ -580,6 +642,7 @@ export function EssaysPage() {
                   { value: 'ENEM', label: 'ENEM (0–1000)' },
                   { value: 'UNIRV', label: 'UniRV (0–8,0)' },
                   { value: 'UFG', label: 'UFG (0–24)' },
+                  { value: 'FUVEST', label: 'FUVEST (0–50 estimativa)' },
                 ]}
               />
             </div>
@@ -590,7 +653,9 @@ export function EssaysPage() {
               <h3 className="text-base font-semibold">
                 {evolBoardFilter === 'ALL'
                   ? 'Aproveitamento normalizado ao longo do tempo (%)'
-                  : `Nota ${EXAM_BOARD_META[evolBoardFilter].short} ao longo do tempo`}
+                  : evolBoardFilter === 'FUVEST'
+                    ? 'Nota FUVEST ao longo do tempo (/50 estimativa)'
+                    : `Nota ${EXAM_BOARD_META[evolBoardFilter].short} ao longo do tempo`}
               </h3>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
@@ -600,7 +665,15 @@ export function EssaysPage() {
                     <YAxis
                       domain={[
                         0,
-                        evolBoardFilter === 'ALL' ? 100 : evolBoardFilter === 'UNIRV' ? 8 : evolBoardFilter === 'UFG' ? 24 : 1000,
+                        evolBoardFilter === 'ALL'
+                          ? 100
+                          : evolBoardFilter === 'UNIRV'
+                            ? 8
+                            : evolBoardFilter === 'UFG'
+                              ? 24
+                              : evolBoardFilter === 'FUVEST'
+                                ? 50
+                                : 1000,
                       ]}
                       tick={{ fill: 'var(--text-tertiary)', fontSize: 11 }}
                       axisLine={false}
@@ -627,26 +700,99 @@ export function EssaysPage() {
               </div>
             </div>
 
-            <div className="rounded-[20px] bg-[var(--surface-1)] border border-[var(--border-hairline)] p-5 space-y-3">
-              <h3 className="text-base font-semibold">Média por competência ENEM (C1–C5)</h3>
-              {compAverages.length === 0 ? (
-                <div className="h-64 flex items-center justify-center text-xs text-[var(--text-tertiary)]">
-                  Sem redações ENEM corrigidas para exibir competências.
+            {evolBoardFilter === 'FUVEST' ? (
+              <div className="rounded-[20px] bg-[var(--surface-1)] border border-[var(--border-hairline)] p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-base font-semibold">Média FUVEST por quesito (pesos 3-2-3-2)</h3>
+                  {fuvestCriterionAverages.weakestKey && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[var(--semantic-warning)]/15 text-[var(--semantic-warning)] text-[11px] font-semibold">
+                      Mais fraco: {fuvestCriterionAverages.items.find((i) => i.key === fuvestCriterionAverages.weakestKey)?.code}
+                    </span>
+                  )}
                 </div>
-              ) : (
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={compAverages}>
-                      <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="comp" tick={{ fill: 'var(--text-secondary)', fontSize: 12 }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 200]} tick={{ fill: 'var(--text-tertiary)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                      <Tooltip contentStyle={{ backgroundColor: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 12, fontSize: 12 }} />
-                      <Bar dataKey="media" name="Média" fill="var(--accent)" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                {fuvestCriterionAverages.items.length === 0 ? (
+                  <div className="h-64 flex items-center justify-center text-xs text-[var(--text-tertiary)]">
+                    Sem redações FUVEST corrigidas para exibir quesitos.
+                  </div>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={fuvestCriterionAverages.items}>
+                        <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="code" tick={{ fill: 'var(--text-secondary)', fontSize: 12 }} axisLine={false} tickLine={false} />
+                        <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-tertiary)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 12, fontSize: 12 }}
+                          formatter={(val: unknown, _name: unknown, props: { payload?: (typeof fuvestCriterionAverages.items)[number] }) => {
+                            const p = props?.payload;
+                            return [`${val}% · S médio ${p?.mediaPonderada ?? 0} (nível ${p?.mediaNivel ?? 0})`, p?.short ?? 'Quesito'];
+                          }}
+                        />
+                        <Bar dataKey="pct" name="Aproveitamento %" fill="#F59E0B" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-[20px] bg-[var(--surface-1)] border border-[var(--border-hairline)] p-5 space-y-3">
+                <h3 className="text-base font-semibold">Média por competência ENEM (C1–C5)</h3>
+                {compAverages.length === 0 ? (
+                  <div className="h-64 flex items-center justify-center text-xs text-[var(--text-tertiary)]">
+                    Sem redações ENEM corrigidas para exibir competências.
+                  </div>
+                ) : (
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={compAverages}>
+                        <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" vertical={false} />
+                        <XAxis dataKey="comp" tick={{ fill: 'var(--text-secondary)', fontSize: 12 }} axisLine={false} tickLine={false} />
+                        <YAxis domain={[0, 200]} tick={{ fill: 'var(--text-tertiary)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                        <Tooltip contentStyle={{ backgroundColor: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 12, fontSize: 12 }} />
+                        <Bar dataKey="media" name="Média" fill="var(--accent)" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {evolBoardFilter === 'ALL' && fuvestCriterionAverages.items.length > 0 && (
+              <div className="rounded-[20px] bg-[var(--surface-1)] border border-[var(--border-hairline)] p-5 space-y-3 lg:col-span-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-base font-semibold">Média FUVEST por quesito ponderado (pesos 3-2-3-2)</h3>
+                  {fuvestCriterionAverages.weakestKey && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-[var(--semantic-warning)]/15 text-[var(--semantic-warning)] text-[11px] font-semibold">
+                      Ponto mais fraco ponderado: {fuvestCriterionAverages.items.find((i) => i.key === fuvestCriterionAverages.weakestKey)?.short}
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  {fuvestCriterionAverages.items.map((item) => {
+                    const isWeakest = item.key === fuvestCriterionAverages.weakestKey;
+                    return (
+                      <div
+                        key={item.key}
+                        className={`p-3.5 rounded-2xl border ${
+                          isWeakest
+                            ? 'bg-[var(--semantic-warning)]/10 border-[var(--semantic-warning)]/40'
+                            : 'bg-[var(--surface-2)] border-[var(--border-hairline)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span>{item.code}</span>
+                          <span className="font-mono-tabular text-[#F59E0B]">{item.pct}%</span>
+                        </div>
+                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 line-clamp-1">{item.short}</div>
+                        <div className="text-[10px] font-mono-tabular text-[var(--text-tertiary)] mt-1">
+                          S médio {item.mediaPonderada} · Nível {item.mediaNivel}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-[20px] bg-[var(--surface-1)] border border-[var(--border-hairline)] p-5 space-y-3 lg:col-span-2">
               <h3 className="text-base font-semibold">Média por corretor</h3>
@@ -908,7 +1054,7 @@ export function EssaysPage() {
                   )}
                 </div>
 
-                {(detailEssay.exam_board === 'UNIRV' || detailEssay.exam_board === 'UFG') ? (
+                {(detailEssay.exam_board === 'UNIRV' || detailEssay.exam_board === 'UFG' || detailEssay.exam_board === 'FUVEST') ? (
                   <BoardRubricDetail essay={detailEssay} />
                 ) : (
                   <div className="space-y-2.5">

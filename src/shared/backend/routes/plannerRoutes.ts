@@ -47,12 +47,13 @@ function parseAvailableDays(raw: unknown): WeekdayShortKey[] {
 
 function hydrateConfigRow(row: Record<string, unknown>): StudyPlanConfig {
   const boardRaw = String(row.board || 'ENEM');
-  const board: ExamBoard = boardRaw === 'UNIRV' || boardRaw === 'UFG' ? boardRaw : 'ENEM';
+  const board: ExamBoard =
+    boardRaw === 'UNIRV' || boardRaw === 'UFG' || boardRaw === 'FUVEST' ? boardRaw : 'ENEM';
   return {
     id: Number(row.id ?? 1),
     board,
     target_course: String(row.target_course || 'Medicina'),
-    target_score: Number(row.target_score ?? (board === 'ENEM' ? 790 : 75)),
+    target_score: Number(row.target_score ?? (board === 'ENEM' ? 790 : board === 'FUVEST' ? 650 : 75)),
     weekly_hours_target: Number(row.weekly_hours_target ?? 30),
     weight_lc: Number(row.weight_lc ?? 1),
     weight_ch: Number(row.weight_ch ?? 1),
@@ -414,23 +415,36 @@ function buildCutScoreDataPoints(db: DbLike, config: StudyPlanConfig): CutScoreD
     return points.sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  // UNIRV / UFG (percentage 0-100 scale combining blocks weighted by area or overall accuracy + essay if linked)
+  // UNIRV / UFG / FUVEST (percentage 0-100 scale, or 0-1000 when FUVEST target_score > 100)
+  const fuvestUseThousandScale = config.board === 'FUVEST' && config.target_score > 100;
   const points: CutScoreDataPoint[] = [];
   for (const ex of exams) {
     const exBlocks = blocksByExam.get(ex.id) ?? [];
     let totalEff = 0;
     let totalCorr = 0;
+    let triSum = 0;
+    let triCount = 0;
     for (const b of exBlocks) {
       const eff = Math.max(0, Number(b.questions ?? 0) - Number(b.annulled ?? 0));
       totalEff += eff;
       totalCorr += Math.max(0, Number(b.correct ?? 0));
+      if (typeof b.tri_score === 'number' && !Number.isNaN(b.tri_score)) {
+        triSum += b.tri_score;
+        triCount++;
+      }
     }
-    if (totalEff <= 0 || (totalCorr === 0 && ex.status !== 'done')) continue;
-    const pct = (totalCorr / totalEff) * 100;
+    let pct: number | null = null;
+    if (totalEff > 0 && (totalCorr > 0 || ex.status === 'done')) {
+      pct = (totalCorr / totalEff) * 100;
+    } else if (config.board === 'FUVEST' && triCount > 0) {
+      pct = triSum / triCount;
+    }
+    if (pct === null) continue;
+    const score = fuvestUseThousandScale ? pct * 10 : pct;
     points.push({
       date: ex.date,
       label: ex.name,
-      score: Number(pct.toFixed(1)),
+      score: Number(score.toFixed(1)),
     });
   }
   return points.sort((a, b) => a.date.localeCompare(b.date));
@@ -516,7 +530,7 @@ export function registerPlannerRoutes(
 
   router.put('/planner/config', (req, res) => {
     const schema = z.object({
-      board: z.enum(['ENEM', 'UNIRV', 'UFG']).optional(),
+      board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).optional(),
       target_course: z.string().min(1).max(120).optional(),
       target_score: z.number().min(0).max(1000).optional(),
       weekly_hours_target: z.number().min(2).max(100).optional(),

@@ -35,6 +35,7 @@ import { SegmentedPills } from '../components/MotionPrimitives';
 import { IOS_ROUTE_EASE } from '../components/motionConfig';
 import { useAppStore } from '../stores/useAppStore';
 import { BoardBadge } from '../components/BoardEssayRubricFields';
+import { FuvestFinalScoreCalculator } from '../components/FuvestFinalScoreCalculator';
 import {
   ENEM_AREA_LABELS,
   READING_MEDIA_META,
@@ -49,6 +50,8 @@ import {
   type EnemArea,
   type ExamArea,
   type ExamBoard,
+  type FuvestFormat,
+  type FuvestPhase,
   type ReadingMedium,
   type UniRvModel,
 } from '../shared/types';
@@ -388,6 +391,79 @@ interface FullStatsPayload {
       percent: number | null;
     }>;
   };
+  fuvestPast?: {
+    editionsTotal: number;
+    completedEditions: number;
+    partialEditions: number;
+    avgF1Percent: number | null;
+    avgD1Total100: number | null;
+    avgD2Total100: number | null;
+    avgFinalScore1000: number | null;
+    bestFinalScore1000: number | null;
+    avgMinPerQuestion: number | null;
+    eliminationsCount: number;
+    editions: Array<{
+      edition: string;
+      format: FuvestFormat;
+      color: string;
+      status: 'complete' | 'partial' | 'not_done';
+      latest_date: string;
+      f1_percent: number | null;
+      f1_correct: number | null;
+      f1_questions: number | null;
+      d1_total_100: number | null;
+      d1_discursive_50: number | null;
+      d1_essay_50: number | null;
+      d2_total_100: number | null;
+      ce_total_100: number | null;
+      nota_final_estimada: number | null;
+      eliminated: boolean;
+      elimination_reasons: string[];
+    }>;
+    f1History: Array<{
+      id: number;
+      name: string;
+      date: string;
+      correct: number;
+      questions: number;
+      percent: number;
+      is_simulado: boolean | number;
+    }>;
+    phase2History: Array<{
+      id: number;
+      name: string;
+      phase: FuvestPhase | null;
+      date: string;
+      dayTotal100: number | null;
+      discursive50: number | null;
+      essay50: number | null;
+      is_simulado: boolean | number;
+    }>;
+    finalScoreHistory: Array<{
+      edition: string;
+      date: string;
+      nota_final_1000: number;
+      f1_percent: number | null;
+      d1_total_100: number | null;
+      d2_total_100: number | null;
+      ce_total_100: number | null;
+      eliminated: boolean;
+    }>;
+    byDiscipline: Array<{
+      area: ExamArea;
+      name: string;
+      short: string;
+      color: string;
+      phase: 'fase1' | 'fase2_dia1' | 'fase2_dia2';
+      examsCount: number;
+      correct: number;
+      validQuestions: number;
+      annulled: number;
+      pointsSum: number;
+      maxPointsSum: number;
+      percent: number | null;
+    }>;
+  };
   vestibularComparison?: Array<{
     board: ExamBoard;
     name: string;
@@ -634,7 +710,7 @@ const SECTION_TABS: Array<{ key: StatsTab; label: string }> = [
   { key: 'study', label: 'Tempo Estudado' },
   { key: 'customExams', label: 'Simulados & Sessões' },
   { key: 'enemPast', label: 'ENEM Antigo' },
-  { key: 'vestibulares', label: 'ENEM × UniRV × UFG' },
+  { key: 'vestibulares', label: 'ENEM × UniRV × UFG × FUVEST' },
   { key: 'essays', label: 'Redações' },
   { key: 'reading', label: 'Leituras & Repertórios' },
   { key: 'habits', label: 'Erros & Hábitos' },
@@ -735,7 +811,7 @@ export function StatisticsPage() {
 
   if (!data) return null;
 
-  const { overview, study, customExams, enemPast, unirvPast, ufgPast, vestibularComparison, essays, reading, essaysByAxis, habits, meta } = data;
+  const { overview, study, customExams, enemPast, unirvPast, ufgPast, fuvestPast, vestibularComparison, essays, reading, essaysByAxis, habits, meta } = data;
 
   return (
     <div className="space-y-6">
@@ -1618,7 +1694,7 @@ export function StatisticsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <GraduationCap className="w-4 h-4 text-[var(--accent)]" />
-              <h3 className="text-base font-display font-bold">4B. ENEM × UniRV × UFG — Comparativo de Vestibulares</h3>
+              <h3 className="text-base font-display font-bold">4B. ENEM × UniRV × UFG × FUVEST — Comparativo de Vestibulares</h3>
             </div>
             <button
               type="button"
@@ -1629,8 +1705,8 @@ export function StatisticsPage() {
             </button>
           </div>
 
-          {/* 3 Board Comparison Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* 4 Board Comparison Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
             {vestibularComparison.map((b) => (
               <div key={b.board} className="rounded-2xl bg-[var(--surface-2)]/40 p-4 space-y-3 border border-[var(--border-hairline)]/60">
                 <div className="flex items-center justify-between gap-2">
@@ -1918,6 +1994,176 @@ export function StatisticsPage() {
               </div>
             )}
           </div>
+
+          {/* FUVEST Detailed Breakdown + Final Score Calculator */}
+          {fuvestPast && (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-[var(--surface-2)]/35 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold">FUVEST — USP (1ª Fase + 2ª Fase Discursiva & Redação)</span>
+                    <BoardBadge board="FUVEST" />
+                  </div>
+                  <div className="flex items-center gap-3 text-xs font-mono-tabular">
+                    {fuvestPast.eliminationsCount > 0 && (
+                      <span className="text-[var(--semantic-error)] font-semibold">
+                        {fuvestPast.eliminationsCount} edição(ões) com eliminação
+                      </span>
+                    )}
+                    <span className="font-bold text-[#F59E0B]">
+                      {fuvestPast.bestFinalScore1000 !== null ? `Recorde NF: ${fuvestPast.bestFinalScore1000.toFixed(2)} / 1000` : 'Sem NF completa'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Edições</div>
+                    <div className="font-mono-tabular font-bold">{fuvestPast.completedEditions}/{fuvestPast.editionsTotal}</div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Média 1ª Fase</div>
+                    <div className="font-mono-tabular font-bold text-[#F59E0B]">
+                      {fuvestPast.avgF1Percent !== null ? `${fuvestPast.avgF1Percent}%` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Média D1 (/100)</div>
+                    <div className="font-mono-tabular font-bold">
+                      {fuvestPast.avgD1Total100 !== null ? fuvestPast.avgD1Total100.toFixed(1) : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Média D2 (/100)</div>
+                    <div className="font-mono-tabular font-bold">
+                      {fuvestPast.avgD2Total100 !== null ? fuvestPast.avgD2Total100.toFixed(1) : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Média NF (/1000)</div>
+                    <div className="font-mono-tabular font-bold">
+                      {fuvestPast.avgFinalScore1000 !== null ? fuvestPast.avgFinalScore1000.toFixed(2) : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Ritmo Médio</div>
+                    <div className="font-mono-tabular font-bold">
+                      {fuvestPast.avgMinPerQuestion !== null ? `${fuvestPast.avgMinPerQuestion}m/q` : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {(fuvestPast.f1History.length > 0 || fuvestPast.finalScoreHistory.length > 0) && (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="rounded-xl bg-[var(--surface-1)]/60 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold">Evolução 1ª Fase (%)</span>
+                        <span className="text-[10px] text-[var(--text-tertiary)]">Corte mínimo eliminação: 30%</span>
+                      </div>
+                      <div className="h-44">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart data={fuvestPast.f1History}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" vertical={false} />
+                            <XAxis dataKey="name" tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <YAxis domain={[0, 100]} unit="%" tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <Tooltip contentStyle={TOOLTIP_STYLE} />
+                            <Line type="monotone" dataKey="percent" name="1ª Fase (%)" stroke="#F59E0B" strokeWidth={2.5} dot={{ r: 3.5 }} />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[var(--surface-1)]/60 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold">Nota Final Estimada (0–1000)</span>
+                        <span className="text-[10px] text-[var(--text-tertiary)]">Edições completas</span>
+                      </div>
+                      {fuvestPast.finalScoreHistory.length > 0 ? (
+                        <div className="h-44">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart data={fuvestPast.finalScoreHistory}>
+                              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" vertical={false} />
+                              <XAxis dataKey="edition" tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                              <YAxis domain={[0, 1000]} tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                              <Tooltip contentStyle={TOOLTIP_STYLE} />
+                              <Bar dataKey="nota_final_1000" name="NF Estimada (/1000)" fill="#F59E0B" radius={[6, 6, 0, 0]} animationDuration={280} />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <div className="h-44 flex items-center justify-center text-xs text-[var(--text-tertiary)] text-center px-4">
+                          Complete 1ª Fase + D1 + D2 de pelo menos uma edição FUVEST para ver a evolução da Nota Final estimada.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {fuvestPast.byDiscipline.some((d) => d.examsCount > 0 || d.maxPointsSum > 0) && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[var(--text-secondary)]">Desempenho por Bloco / Disciplina FUVEST</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                      {fuvestPast.byDiscipline
+                        .filter((d) => d.examsCount > 0 || d.maxPointsSum > 0)
+                        .map((d) => (
+                          <div key={d.area} className="space-y-1 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium truncate">{d.name}</span>
+                              <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)] shrink-0">
+                                {d.maxPointsSum > 0
+                                  ? `${d.pointsSum}/${d.maxPointsSum} pts (${d.percent ?? 0}%)`
+                                  : d.validQuestions > 0
+                                    ? `${d.correct}/${d.validQuestions} (${d.percent ?? 0}%)`
+                                    : '—'}
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                              <div className="h-full rounded-full" style={{ width: `${d.percent ?? 0}%`, backgroundColor: d.color }} />
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
+                {fuvestPast.editions.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--border-hairline)]/50 space-y-1 text-xs">
+                    {fuvestPast.editions.map((ed) => (
+                      <div key={ed.edition} className="flex flex-wrap items-center justify-between py-1 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/enem?board=fuvest&edition=${encodeURIComponent(ed.edition)}`)}
+                          className="font-medium hover:text-[#F59E0B] text-left truncate"
+                        >
+                          FUVEST {ed.edition}{' '}
+                          <span className="text-[10px] text-[var(--text-tertiary)]">({ed.format})</span>
+                        </button>
+                        <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)] shrink-0">
+                          F1: {ed.f1_percent !== null ? `${ed.f1_percent}%` : '—'} · D1:{' '}
+                          {ed.d1_total_100 !== null ? ed.d1_total_100.toFixed(1) : '—'} · D2:{' '}
+                          {ed.d2_total_100 !== null ? ed.d2_total_100.toFixed(1) : '—'}
+                          {ed.nota_final_estimada !== null ? ` · NF ${ed.nota_final_estimada.toFixed(2)}` : ''}
+                          {ed.eliminated ? ' · Eliminada' : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <FuvestFinalScoreCalculator
+                compact
+                editions={fuvestPast.editions.map((ed) => ({
+                  edition: ed.edition,
+                  fase1_correct: ed.f1_correct,
+                  fase1_questions: ed.f1_questions,
+                  d1_total: ed.d1_total_100,
+                  d2_total: ed.d2_total_100,
+                  ce_score: ed.ce_total_100,
+                }))}
+              />
+            </div>
+          )}
         </section>
       )}
 
@@ -1979,7 +2225,7 @@ export function StatisticsPage() {
           </div>
 
           {essays.byBoard && essays.byBoard.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {essays.byBoard.map((bb) => (
                 <div key={bb.board} className="rounded-xl bg-[var(--surface-2)]/40 px-4 py-3 flex items-center justify-between gap-2 text-xs">
                   <div className="space-y-0.5 min-w-0">
