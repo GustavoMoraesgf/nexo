@@ -8,7 +8,9 @@ import {
   PinOff,
   Plus,
   Search,
+  Settings2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAppStore } from '../stores/useAppStore';
@@ -16,28 +18,9 @@ import { SUBJECT_COLOR_PALETTE, computeStudyDay, formatDateBR } from '../shared/
 import type { DDay } from '../shared/types';
 import { LiquidDatePicker } from '../components/LiquidDatePicker';
 import { SpringModal } from '../components/MotionPrimitives';
+import { CountdownPresetsManager } from '../components/CountdownPresetsManager';
 
 type CountdownFilter = 'all' | 'upcoming' | 'pinned' | 'past';
-
-interface QuickPreset {
-  label: string;
-  title: string;
-  color: string;
-  date?: string;
-}
-
-const EXAM_PRESETS: readonly QuickPreset[] = [
-  { label: 'ENEM — 1º dia', title: 'ENEM — 1º dia', color: '#8BC34A' },
-  { label: 'ENEM — 2º dia', title: 'ENEM — 2º dia', color: '#4DA3FF' },
-  { label: 'UNIRV Medicina', title: 'Prova UNIRV Medicina', color: '#FF7A1F' },
-  { label: 'UFG Vestibular', title: 'Vestibular UFG', color: '#EC407A' },
-  { label: 'FUVEST 2027 — 1ª Fase', title: 'FUVEST 2027 — 1ª Fase', color: '#F59E0B', date: '2026-11-01' },
-  { label: 'FUVEST 2027 — 2ª Fase D1', title: 'FUVEST 2027 — 2ª Fase Dia 1', color: '#F59E0B', date: '2026-12-06' },
-  { label: 'FUVEST 2027 — 2ª Fase D2', title: 'FUVEST 2027 — 2ª Fase Dia 2', color: '#F59E0B', date: '2026-12-07' },
-  { label: 'FUVEST 2027 — 1ª Chamada', title: 'FUVEST 2027 — 1ª Chamada de Matrícula', color: '#F59E0B', date: '2027-01-26' },
-  { label: 'FUVEST 2028 (data manual)', title: 'FUVEST 2028', color: '#F59E0B' },
-  { label: 'Simulado Geral', title: 'Simulado Geral', color: '#A855F7' },
-];
 
 const WEEKDAYS_PT = [
   'Domingo',
@@ -106,17 +89,21 @@ function getCountdownMetrics(isoDate: string, todayIso: string, nowMs: number) {
 }
 
 export function CountdownPage() {
-  const { ddays, metaLoaded, refreshMeta, bumpData, pushToast, settings } = useAppStore();
+  const { ddays, countdownPresets, currentUser, metaLoaded, refreshMeta, bumpData, pushToast, settings } =
+    useAppStore();
+  const isAdmin = currentUser?.role === 'admin';
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<CountdownFilter>('all');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [presetsModalOpen, setPresetsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<DDay | null>(null);
   const [formTitle, setFormTitle] = useState('');
   const [formDate, setFormDate] = useState('');
   const [formColor, setFormColor] = useState('#FF7A1F');
   const [formPinned, setFormPinned] = useState(true);
+  const [formPresetKey, setFormPresetKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -127,12 +114,19 @@ export function CountdownPage() {
   const rolloverHour = Number(settings.rolloverHour ?? 5);
   const todayIso = useMemo(() => computeStudyDay(nowMs, rolloverHour), [nowMs, rolloverHour]);
 
-  const openCreateModal = (prefill?: { title?: string; date?: string; color?: string }) => {
+  const openCreateModal = (prefill?: {
+    title?: string;
+    date?: string;
+    color?: string;
+    pinned?: boolean;
+    presetKey?: string | null;
+  }) => {
     setEditingItem(null);
     setFormTitle(prefill?.title ?? '');
     setFormDate(prefill?.date ?? todayIso);
     setFormColor(prefill?.color ?? '#FF7A1F');
-    setFormPinned(true);
+    setFormPinned(prefill?.pinned ?? true);
+    setFormPresetKey(prefill?.presetKey ?? null);
     setModalOpen(true);
   };
 
@@ -142,6 +136,7 @@ export function CountdownPage() {
     setFormDate(item.date);
     setFormColor(item.color || '#FF7A1F');
     setFormPinned(Number(item.pinned) === 1);
+    setFormPresetKey(item.preset_key ?? null);
     setModalOpen(true);
   };
 
@@ -222,6 +217,7 @@ export function CountdownPage() {
           date: formDate,
           color: formColor,
           pinned: formPinned,
+          preset_key: formPresetKey,
         });
         pushToast({ message: 'Contagem regressiva adicionada!', tone: 'success' });
       }
@@ -289,14 +285,26 @@ export function CountdownPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateModal()}
-          className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Novo evento</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setPresetsModalOpen(true)}
+              className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Gerenciar prefixos</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5 hover:opacity-95 transition-opacity whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Novo evento</span>
+          </button>
+        </div>
       </div>
 
       {/* Featured Next Upcoming Countdown */}
@@ -362,30 +370,44 @@ export function CountdownPage() {
 
       {/* Quick Presets + Search & Filter Toolbar */}
       <div className="rounded-[20px] liquid-glass p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">
-            Modelos rápidos para adicionar
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {EXAM_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() =>
-                  openCreateModal({
-                    title: preset.title,
-                    date: preset.date ?? todayIso,
-                    color: preset.color,
-                  })
-                }
-                className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
-              >
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: preset.color }} />
-                <span>{preset.label}</span>
-              </button>
-            ))}
+        {(countdownPresets.length > 0 || isAdmin) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-secondary)]">
+              Modelos rápidos para adicionar
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {countdownPresets.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    openCreateModal({
+                      title: preset.title,
+                      date: preset.default_date ?? todayIso,
+                      color: preset.color,
+                      pinned: Number(preset.pinned_default) === 1,
+                      presetKey: preset.preset_key,
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                >
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: preset.color }} />
+                  <span>{preset.label}</span>
+                </button>
+              ))}
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setPresetsModalOpen(true)}
+                  className="px-3 py-1.5 rounded-lg border border-dashed border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-medium text-[var(--accent)] transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Editar prefixos</span>
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="pt-2 border-t border-[var(--border-hairline)]/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-sm">
@@ -557,8 +579,9 @@ export function CountdownPage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         ariaLabel={editingItem ? 'Editar contagem regressiva' : 'Nova contagem regressiva'}
+        panelClassName="w-full max-w-lg rounded-[24px] liquid-modal p-6 space-y-4 max-h-[90vh] overflow-y-auto"
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <div className="flex items-start justify-between gap-3">
           <div>
             <h3 className="text-base font-display font-semibold">
               {editingItem ? 'Editar contagem regressiva' : 'Nova contagem regressiva'}
@@ -567,21 +590,38 @@ export function CountdownPage() {
               Adicione provas, vestibulares ou compromissos importantes.
             </p>
           </div>
+          <button
+            type="button"
+            aria-label="Fechar modal"
+            onClick={() => setModalOpen(false)}
+            className="p-1.5 rounded-full hover:bg-[var(--surface-2)] shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
-          {!editingItem && (
+        <form onSubmit={handleSave} className="space-y-4">
+          {!editingItem && countdownPresets.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {EXAM_PRESETS.map((preset) => (
+              {countdownPresets.map((preset) => (
                 <button
-                  key={preset.label}
+                  key={preset.id}
                   type="button"
                   onClick={() => {
                     setFormTitle(preset.title);
                     setFormColor(preset.color);
-                    if (preset.date) setFormDate(preset.date);
+                    setFormPinned(Number(preset.pinned_default) === 1);
+                    setFormPresetKey(preset.preset_key);
+                    if (preset.default_date) setFormDate(preset.default_date);
                   }}
-                  className="px-2.5 py-1 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-[11px] font-medium transition-colors whitespace-nowrap"
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                    formPresetKey === preset.preset_key
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
+                      : 'bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border-[var(--border-hairline)]'
+                  }`}
                 >
-                  {preset.label}
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: preset.color }} />
+                  <span>{preset.label}</span>
                 </button>
               ))}
             </div>
@@ -665,6 +705,28 @@ export function CountdownPage() {
           </div>
         </form>
       </SpringModal>
+
+      {/* Admin Global Presets Manager Modal */}
+      {isAdmin && (
+        <SpringModal
+          open={presetsModalOpen}
+          onClose={() => setPresetsModalOpen(false)}
+          ariaLabel="Gerenciar prefixos globais da contagem regressiva"
+          panelClassName="w-full max-w-3xl rounded-[24px] liquid-modal p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        >
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              aria-label="Fechar gerenciador de prefixos"
+              onClick={() => setPresetsModalOpen(false)}
+              className="p-1.5 rounded-full hover:bg-[var(--surface-2)]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <CountdownPresetsManager compact />
+        </SpringModal>
+      )}
     </div>
   );
 }

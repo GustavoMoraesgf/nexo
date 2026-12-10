@@ -248,6 +248,11 @@ test('Users ranking aggregates weekly, monthly, 30d, yearly, all-time, and offse
     assert.equal(allRanking.totals.totalAllTimeStudySec, 36000 + 14400);
     assert.equal(allRanking.totals.totalPeriodStudySec, 36000 + 14400);
     assert.equal(allRanking.totals.totalEssaysCount, 4);
+    assert.ok(allRanking.leaders.xpUserId !== null);
+    assert.ok(allRanking.users[0].gamification_total_xp > 0);
+    assert.ok(allRanking.users[0].gamification_level >= 1);
+    assert.ok(allRanking.users[0].gamification_rank_title.length > 0);
+    assert.equal(allRanking.users[0].gamification_pillars.length, 6);
 
     // 4e. Today & 30d periods respond cleanly
     const todayRes = await backend.dispatch('GET', '/auth/ranking?period=today');

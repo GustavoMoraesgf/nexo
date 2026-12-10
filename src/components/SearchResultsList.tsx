@@ -18,6 +18,7 @@ import {
   FolderPlus,
   GraduationCap,
   HardDrive,
+  HelpCircle,
   Highlighter,
   Layers,
   LayoutDashboard,
@@ -103,6 +104,7 @@ const ICON_MAP: Record<ActionIconName, React.ComponentType<{ className?: string 
   Smartphone,
   Upload,
   ShieldAlert,
+  HelpCircle,
   Download,
 };
 

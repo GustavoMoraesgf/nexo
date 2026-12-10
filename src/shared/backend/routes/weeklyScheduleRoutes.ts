@@ -24,6 +24,7 @@ import type {
 import { getSettingValue, setSettingValue } from '../backup.ts';
 import { logActivity } from '../schema.ts';
 import type { AppRouterLike, BackendPlatform, DbLike } from '../types.ts';
+import { registerWeeklyTempoRoutes } from './weeklyTempoRoutes.ts';
 
 const BLOCK_TYPE_SCHEMA = z.string().trim().min(1, 'Selecione o tipo de bloco').max(60);
 
@@ -252,8 +253,10 @@ export function ensureWeekMaterialized(db: DbLike, weekStart: string): {
 export function registerWeeklyScheduleRoutes(
   router: AppRouterLike,
   db: DbLike,
-  _platform: BackendPlatform
+  platform: BackendPlatform
 ) {
+  registerWeeklyTempoRoutes(router, db, platform);
+
   router.get('/weekly-schedule', (req, res) => {
     const rolloverHour = getSettingValue<number>(db, 'rolloverHour', 5);
     const todayIso = computeStudyDay(Date.now(), rolloverHour);

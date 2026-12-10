@@ -371,6 +371,7 @@ export interface DDay {
   color: string;
   pinned: number;
   archived: number;
+  preset_key?: string | null;
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
@@ -1967,6 +1968,113 @@ export interface WeeklySchedulePayload {
   customBlockTypes: WeeklyCustomBlockType[];
 }
 
+export type WeeklyTempoKind = 'tempo' | 'intervalo';
+
+export interface WeeklyTempoTemplate {
+  id: number;
+  day_of_week: number; // 1=Seg .. 7=Dom
+  position: number;
+  kind: WeeklyTempoKind;
+  title: string;
+  duration_min: number;
+  block_type: WeeklyBlockType;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  front_id?: number | null;
+  front_code?: string | null;
+  front_name?: string | null;
+  syllabus_key: string | null;
+  color: string;
+  notes: string | null;
+  priority: WeeklyBlockPriority;
+  active: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WeeklyTempoEntry {
+  id: number;
+  week_start: string;
+  entry_date: string;
+  template_id: number | null;
+  day_of_week: number; // 1=Seg .. 7=Dom
+  position: number;
+  kind: WeeklyTempoKind;
+  title: string;
+  duration_min: number;
+  block_type: WeeklyBlockType;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  front_id?: number | null;
+  front_code?: string | null;
+  front_name?: string | null;
+  syllabus_key: string | null;
+  color: string;
+  notes: string | null;
+  priority: WeeklyBlockPriority;
+  status: WeeklyEntryStatus;
+  rescheduled_from_id: number | null;
+  rescheduled_from_day: number | null;
+  rescheduled_to_entry_id: number | null;
+  feedback_focus: number | null;
+  feedback_fatigue: number | null;
+  feedback_note: string | null;
+  actual_minutes: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface WeeklyTempoDaySummary {
+  dayOfWeek: number;
+  date: string;
+  label: string;
+  shortLabel: string;
+  temposCount: number;
+  breaksCount: number;
+  plannedStudyMinutes: number;
+  plannedBreakMinutes: number;
+  completedStudyMinutes: number;
+  missedStudyMinutes: number;
+  doneTemposCount: number;
+  missedTemposCount: number;
+}
+
+export interface WeeklyTempoSummary {
+  totalStudyMinutes: number;
+  totalBreakMinutes: number;
+  totalCompletedMinutes: number;
+  totalMissedMinutes: number;
+  totalPendingMinutes: number;
+  totalTempos: number;
+  totalBreaks: number;
+  doneTempos: number;
+  partialTempos: number;
+  missedTempos: number;
+  pendingTempos: number;
+  rescheduledTempos: number;
+  adherencePct: number | null;
+  avgDailyStudyMinutes: number;
+  days: WeeklyTempoDaySummary[];
+  bySubject: WeeklyScheduleBreakdownItem[];
+  byBlockType: WeeklyScheduleBreakdownItem[];
+}
+
+export interface WeeklyTempoPayload {
+  weekStart: string;
+  weekEnd: string;
+  todayIso: string;
+  isCurrentWeek: boolean;
+  templates: WeeklyTempoTemplate[];
+  entries: WeeklyTempoEntry[];
+  summary: WeeklyTempoSummary;
+  templateSummary: WeeklyTempoSummary;
+  customBlockTypes: WeeklyCustomBlockType[];
+}
+
 export interface ExamTimerConfig {
   enemDay1Min: number;
   enemDay2Min: number;
@@ -1991,6 +2099,7 @@ export interface UserProfilePublic {
   avatar_url?: string | null;
   bio: string | null;
   needs_setup: boolean;
+  has_seen_onboarding?: boolean;
   last_login_at: number | null;
   created_at: number;
 }
@@ -2057,6 +2166,7 @@ export interface AdminUserRecord {
   access_count?: number;
   desktop_access_count?: number;
   mobile_access_count?: number;
+  total_site_time_sec?: number;
   last_seen_at?: number | null;
   last_device_type?: 'desktop' | 'mobile' | null;
   is_online?: boolean;
@@ -2079,6 +2189,7 @@ export interface AdminOnlineUserItem {
     last_seen_at: number;
   }>;
   last_seen_at: number;
+  total_site_time_sec?: number;
 }
 
 export interface AdminTopVisitorItem {
@@ -2091,6 +2202,7 @@ export interface AdminTopVisitorItem {
   access_count: number;
   desktop_access_count: number;
   mobile_access_count: number;
+  total_site_time_sec?: number;
   last_seen_at: number | null;
   last_device_type: 'desktop' | 'mobile' | null;
   is_online: boolean;
@@ -2217,6 +2329,24 @@ export interface UserRankingEntry {
   exams_avg_pct: number | null;
   tasks_done_count: number;
   tasks_total_count: number;
+
+  // Gamification summary (XP, level, rank, streak multiplier, achievements, pillars)
+  gamification_total_xp: number;
+  gamification_level: number;
+  gamification_rank_title: string;
+  gamification_level_progress_pct: number;
+  gamification_achievements_unlocked: number;
+  gamification_achievements_total: number;
+  gamification_quests_completed: number;
+  gamification_quests_total: number;
+  gamification_streak_multiplier: number;
+  gamification_streak_tier_label: string;
+  gamification_pillars: Array<{
+    category: GamificationCategory;
+    label: string;
+    masteryScore: number;
+    xpEarned: number;
+  }>;
 }
 
 export interface UsersRankingPayload {
@@ -2261,6 +2391,7 @@ export interface UsersRankingPayload {
     essayScoreUserId: number | null;
     totalStudyUserId: number | null;
     streakUserId: number | null;
+    xpUserId: number | null;
   };
   users: UserRankingEntry[];
 }
@@ -2297,6 +2428,54 @@ export interface LiveStudyingPayload {
 
 export type FeedbackCategory = 'melhoria' | 'novo_recurso' | 'bug' | 'outro';
 export type FeedbackStatus = 'novo' | 'em_analise' | 'planejado' | 'implementado' | 'arquivado';
+export type FeedbackCommentAuthorRole = 'admin' | 'user';
+export type FeedbackNotificationEventType =
+  | 'new_feedback'
+  | 'admin_comment'
+  | 'user_comment'
+  | 'status_changed';
+
+export interface FeedbackCommentRecord {
+  id: number;
+  feedback_id: number;
+  author_user_id: number;
+  author_username: string;
+  author_display_name: string;
+  author_avatar_color: string;
+  author_avatar_url?: string | null;
+  author_role: FeedbackCommentAuthorRole;
+  body: string;
+  created_at: number;
+}
+
+export interface FeedbackNotificationRecord {
+  id: number;
+  recipient_user_id: number;
+  feedback_id: number;
+  feedback_title: string;
+  feedback_status: FeedbackStatus;
+  feedback_category: FeedbackCategory;
+  actor_user_id: number | null;
+  actor_username: string | null;
+  actor_display_name: string | null;
+  actor_avatar_color: string | null;
+  actor_avatar_url?: string | null;
+  actor_role: FeedbackCommentAuthorRole | null;
+  event_type: FeedbackNotificationEventType;
+  from_status: FeedbackStatus | null;
+  to_status: FeedbackStatus | null;
+  comment_id: number | null;
+  preview_text: string | null;
+  read_at: number | null;
+  created_at: number;
+}
+
+export interface FeedbackNotificationsPayload {
+  notifications: FeedbackNotificationRecord[];
+  unreadCount: number;
+  unreadAdminCount: number;
+  unreadUserCount: number;
+}
 
 export interface UserFeedbackRecord {
   id: number;
@@ -2313,6 +2492,8 @@ export interface UserFeedbackRecord {
   rating: number | null;
   status: FeedbackStatus;
   admin_reply: string | null;
+  comments: FeedbackCommentRecord[];
+  unread_notifications_count: number;
   created_at: number;
   updated_at: number;
 }
@@ -2326,6 +2507,7 @@ export interface AdminFeedbacksPayload {
     plannedCount: number;
     implementedCount: number;
     archivedCount: number;
+    unreadNotificationsCount?: number;
   };
 }
 
@@ -2651,5 +2833,19 @@ export interface StudyFrontSuggestionGroup {
   board: ExamBoard;
   front_count: number;
   fronts: StudyFrontSuggestionDraft[];
+}
+
+export interface CountdownPresetRecord {
+  id: number;
+  preset_key: string;
+  label: string;
+  title: string;
+  default_date: string | null;
+  color: string;
+  pinned_default: number;
+  position: number;
+  sync_to_users: number;
+  created_at: number;
+  updated_at: number;
 }
 

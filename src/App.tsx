@@ -31,6 +31,7 @@ import { RankingPage } from './pages/RankingPage';
 import { FeedbacksPage } from './pages/FeedbacksPage';
 import { ContentReviewsPage } from './pages/ContentReviewsPage';
 import { FrentesPage } from './pages/FrentesPage';
+import { HowItWorksPage } from './pages/HowItWorksPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
@@ -110,6 +111,7 @@ function renderPageForPath(path: string, role?: string) {
   if (path.startsWith('/metas')) return <GoalsPage />;
   if (path.startsWith('/biblioteca')) return <LibraryPage />;
   if (path.startsWith('/lixeira')) return <TrashPage />;
+  if (path.startsWith('/como-funciona')) return <HowItWorksPage />;
   if (path.startsWith('/ajustes')) return <SettingsPage />;
   return <DashboardPage />;
 }

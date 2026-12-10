@@ -311,6 +311,22 @@ test('backup round-trip exports and restores exact row counts for every table in
     ).run(anyExam.id, now, now);
   }
 
+  const anySubj = db.prepare('SELECT id FROM subjects LIMIT 1').get() as { id: number } | undefined;
+  const tempoTplId = Number(
+    db
+      .prepare(
+        `INSERT INTO weekly_tempo_templates
+         (day_of_week, position, kind, title, duration_min, block_type, subject_id, color, priority, active, created_at, updated_at)
+         VALUES (1, 1, 'tempo', 'Biologia Celular', 90, 'study', ?, '#10B981', 'normal', 1, ?, ?)`
+      )
+      .run(anySubj?.id ?? null, now, now).lastInsertRowid
+  );
+  db.prepare(
+    `INSERT INTO weekly_tempo_entries
+     (week_start, entry_date, template_id, day_of_week, position, kind, title, duration_min, block_type, subject_id, color, priority, status, created_at, updated_at)
+     VALUES ('2026-11-30', '2026-11-30', ?, 1, 1, 'tempo', 'Biologia Celular', 90, 'study', ?, '#10B981', 'normal', 'done', ?, ?)`
+  ).run(tempoTplId, anySubj?.id ?? null, now, now);
+
   const countsBefore: Record<string, number> = {};
   for (const table of BACKUP_TABLES) {
     countsBefore[table] = Number((db.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as { c: number }).c);

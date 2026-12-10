@@ -2037,7 +2037,7 @@ export function DashboardPage() {
                 <div className="sm:col-span-5 h-48">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
-                      <Pie data={filteredSubjects} dataKey="total_sec" nameKey="name" innerRadius={46} outerRadius={72} paddingAngle={2}>
+                      <Pie data={filteredSubjects} dataKey="total_sec" nameKey="name" innerRadius={46} outerRadius={72} paddingAngle={2} isAnimationActive={false}>
                         {filteredSubjects.map((s) => (
                           <Cell key={s.subject_id} fill={s.color} stroke="none" />
                         ))}

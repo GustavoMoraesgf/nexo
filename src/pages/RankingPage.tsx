@@ -3,8 +3,10 @@ import {
   Award,
   BookOpenCheck,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   FileText,
   Flame,
@@ -12,6 +14,7 @@ import {
   Medal,
   RefreshCw,
   Search,
+  Sparkles,
   TrendingDown,
   TrendingUp,
   Trophy,
@@ -40,7 +43,7 @@ import type {
   UsersRankingPayload,
 } from '../shared/types';
 
-type RankingSortMode = 'period_study' | 'essays_count' | 'essay_score' | 'total_study' | 'consistency';
+type RankingSortMode = 'period_study' | 'xp' | 'essays_count' | 'essay_score' | 'total_study' | 'consistency';
 type BoardFilter = 'ALL' | ExamBoard;
 
 const PERIOD_OPTIONS: Array<{ value: RankingPeriod; label: string }> = [
@@ -233,8 +236,9 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<RankingSortMode>('period_study');
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('ALL');
-  const [chartMetric, setChartMetric] = useState<'period_hours' | 'essay_pct'>('period_hours');
+  const [chartMetric, setChartMetric] = useState<'period_hours' | 'essay_pct' | 'gamification'>('period_hours');
   const [search, setSearch] = useState('');
+  const [showAllRankingRows, setShowAllRankingRows] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
   const [profileModalUser, setProfileModalUser] = useState<UserRankingEntry | null>(null);
 
@@ -284,6 +288,15 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
     return [...list].sort((a, b) => {
       if (sortMode === 'period_study') {
         if (b.period_study_sec !== a.period_study_sec) return b.period_study_sec - a.period_study_sec;
+        return b.total_study_sec - a.total_study_sec;
+      }
+      if (sortMode === 'xp') {
+        if ((b.gamification_total_xp ?? 0) !== (a.gamification_total_xp ?? 0)) {
+          return (b.gamification_total_xp ?? 0) - (a.gamification_total_xp ?? 0);
+        }
+        if ((b.gamification_achievements_unlocked ?? 0) !== (a.gamification_achievements_unlocked ?? 0)) {
+          return (b.gamification_achievements_unlocked ?? 0) - (a.gamification_achievements_unlocked ?? 0);
+        }
         return b.total_study_sec - a.total_study_sec;
       }
       if (sortMode === 'essays_count') {
@@ -346,9 +359,14 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
     return payload.users.find((u) => u.id === payload.leaders.streakUserId) || null;
   }, [payload]);
 
+  const xpLeader = useMemo(() => {
+    if (!payload) return null;
+    return payload.users.find((u) => u.id === payload.leaders.xpUserId) || null;
+  }, [payload]);
+
   const comparisonChartData = useMemo(() => {
     if (!payload) return [];
-    return sortedAndFilteredUsers.map((u) => {
+    return sortedAndFilteredUsers.slice(0, 10).map((u) => {
       const bm = getPeriodBoardEssayMetrics(u, boardFilter);
       return {
         name: u.display_name.split(/\s+/)[0] || u.username,
@@ -358,6 +376,9 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
         essayAvgPct: bm.avgPct ?? 0,
         essayBestPct: bm.bestPct ?? 0,
         essaysCount: bm.totalCount,
+        totalXp: u.gamification_total_xp ?? 0,
+        level: u.gamification_level ?? 1,
+        achievementsUnlocked: u.gamification_achievements_unlocked ?? 0,
       };
     });
   }, [payload, sortedAndFilteredUsers, boardFilter]);
@@ -399,6 +420,13 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
     ? Math.max(3600, ...selectedUser.period_series.map((b) => b.sec))
     : 3600;
   const totalGroupPeriodSec = Math.max(1, payload.totals.totalPeriodStudySec);
+  const isFilteringRanking = search.trim().length > 0;
+  const visibleRankingUsers =
+    isFilteringRanking || showAllRankingRows
+      ? sortedAndFilteredUsers
+      : sortedAndFilteredUsers.slice(0, 5);
+  const hasMoreThanTop5 = !isFilteringRanking && sortedAndFilteredUsers.length > 5;
+  const currentUserRankIndex = sortedAndFilteredUsers.findIndex((u) => u.is_current_user);
 
   return (
     <div className="space-y-6">
@@ -506,6 +534,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
               onChange={(v) => setSortMode(v as RankingSortMode)}
               options={[
                 { value: 'period_study', label: 'Mais estudou' },
+                { value: 'xp', label: 'Nível & XP' },
                 { value: 'essays_count', label: 'Mais redações' },
                 { value: 'essay_score', label: 'Notas na redação' },
                 { value: 'total_study', label: 'Acumulado geral' },
@@ -547,7 +576,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
       </section>
 
       {/* Leaders Summary Cards (1-level crisp layout) */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         <div
           className="rounded-[20px] liquid-glass p-4 space-y-2.5 cursor-pointer hover:border-[var(--accent)]/40 transition-colors"
           onClick={() => {
@@ -732,6 +761,50 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
             </div>
           )}
         </div>
+
+        <div
+          className="rounded-[20px] liquid-glass p-4 space-y-2.5 cursor-pointer hover:border-[var(--accent)]/40 transition-colors"
+          onClick={() => {
+            setSortMode('xp');
+            if (xpLeader) setSelectedUserId(xpLeader.id);
+          }}
+        >
+          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span className="font-medium">Maior Nível & XP</span>
+            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+          </div>
+          {xpLeader ? (
+            <>
+              <div className="flex items-center gap-2.5">
+                <UserAvatar
+                  displayName={xpLeader.display_name}
+                  color={xpLeader.avatar_color}
+                  avatarUrl={xpLeader.avatar_url}
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">
+                    {xpLeader.display_name}
+                    {xpLeader.is_current_user && (
+                      <span className="text-[11px] font-medium text-[var(--accent)]"> · Você</span>
+                    )}
+                  </div>
+                  <div className="text-lg font-mono-tabular font-bold leading-tight">
+                    Nv. {xpLeader.gamification_level ?? 1} · {(xpLeader.gamification_total_xp ?? 0).toLocaleString('pt-BR')} XP
+                  </div>
+                </div>
+              </div>
+              <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular truncate">
+                {xpLeader.gamification_rank_title || 'Iniciante'} · {xpLeader.gamification_achievements_unlocked ?? 0}/
+                {xpLeader.gamification_achievements_total ?? 20} conq.
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-[var(--text-tertiary)] py-2">
+              Estude e complete missões para somar XP.
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Main Comparative Leaderboard Table */}
@@ -742,11 +815,18 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
               Classificação Geral — {payload.period_label}
             </h2>
             <p className="text-[11px] text-[var(--text-tertiary)]">
-              Clique em um perfil para inspecionar a distribuição no período e todas as notas de redação obtidas.
+              Exibindo {isFilteringRanking ? 'todos os perfis filtrados' : showAllRankingRows ? 'todos os perfis' : 'o Top 5'} · Clique em um perfil para inspecionar XP, pilares e notas.
             </p>
           </div>
-          <div className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
-            {sortedAndFilteredUsers.length} usuário(s)
+          <div className="flex items-center gap-3 text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+            {currentUserRankIndex >= 5 && !showAllRankingRows && !isFilteringRanking && (
+              <span className="text-[var(--accent)] font-semibold">
+                Sua posição: {currentUserRankIndex + 1}º
+              </span>
+            )}
+            <span>
+              {visibleRankingUsers.length} de {sortedAndFilteredUsers.length} usuário(s)
+            </span>
           </div>
         </div>
 
@@ -755,6 +835,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
             Nenhum usuário encontrado com esse filtro.
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse min-w-[840px]">
               <thead>
@@ -774,7 +855,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]/50 text-xs">
-                {sortedAndFilteredUsers.map((u, idx) => {
+                {visibleRankingUsers.map((u, idx) => {
                   const isSelected = selectedUser?.id === u.id;
                   const bStats = getPeriodBoardEssayMetrics(u, boardFilter);
                   const deltaHrs = (u.period_delta_sec / 3600).toFixed(1);
@@ -823,8 +904,9 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                               )}
                             </div>
                             <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
-                              @{u.username}
-                              {u.bio ? ` · ${u.bio}` : ''}
+                              @{u.username} · Nv. {u.gamification_level ?? 1} ({u.gamification_rank_title || 'Iniciante'}) ·{' '}
+                              {(u.gamification_total_xp ?? 0).toLocaleString('pt-BR')} XP ·{' '}
+                              {u.gamification_achievements_unlocked ?? 0}/{u.gamification_achievements_total ?? 20} conq.
                             </div>
                           </div>
                         </div>
@@ -913,20 +995,49 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
               </tbody>
             </table>
           </div>
+          {hasMoreThanTop5 && (
+            <div className="px-5 py-3 border-t border-[var(--border-hairline)]/60 flex items-center justify-between gap-2 bg-[var(--surface-2)]/25">
+              <span className="text-[11px] text-[var(--text-tertiary)]">
+                {showAllRankingRows
+                  ? `Mostrando todos os ${sortedAndFilteredUsers.length} perfis`
+                  : `Mostrando Top 5 de ${sortedAndFilteredUsers.length} perfis`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAllRankingRows((v) => !v)}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                {showAllRankingRows ? (
+                  <>
+                    <ChevronUp className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Recolher para Top 5</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Ver todos ({sortedAndFilteredUsers.length})</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+          </>
         )}
       </section>
 
-      {/* Bottom Analytical Grid: Comparative Chart + Selected User Deep Breakdown & Essay Scores */}
+      {/* Bottom Analytical Grid: Full-width Top 10 Comparative Chart + Selected User Deep Breakdown */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Comparative Visual Chart */}
-        <div className="lg:col-span-5 rounded-[22px] liquid-glass p-5 space-y-4">
+        {/* Comparative Visual Chart (Top 10 full width for clean spacing) */}
+        <div className="lg:col-span-12 rounded-[22px] liquid-glass p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-display font-bold">Comparativo Visual</h2>
+              <h2 className="text-sm font-display font-bold">Comparativo Visual (Top 10 perfis)</h2>
               <p className="text-[11px] text-[var(--text-tertiary)]">
                 {chartMetric === 'period_hours'
-                  ? pMeta.chartSubtitleHours
-                  : `Média e melhor nota em redações (${payload.period_label})`}
+                  ? `${pMeta.chartSubtitleHours} (até 10 perfis)`
+                  : chartMetric === 'essay_pct'
+                    ? `Média e melhor nota em redações (${payload.period_label} · até 10 perfis)`
+                    : 'Nível, XP acumulado e conquistas desbloqueadas (até 10 perfis)'}
               </p>
             </div>
             <SegmentedPills
@@ -934,10 +1045,11 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
               variant="soft"
               tone="soft"
               value={chartMetric}
-              onChange={(v) => setChartMetric(v as 'period_hours' | 'essay_pct')}
+              onChange={(v) => setChartMetric(v as 'period_hours' | 'essay_pct' | 'gamification')}
               options={[
                 { value: 'period_hours', label: 'Horas' },
                 { value: 'essay_pct', label: 'Notas %' },
+                { value: 'gamification', label: 'Nível & XP' },
               ]}
             />
           </div>
@@ -950,10 +1062,11 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 {chartMetric === 'period_hours' ? (
-                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 8, left: -16, bottom: 4 }}>
+                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" opacity={0.45} />
                     <XAxis
                       dataKey="name"
+                      interval={0}
                       tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                       axisLine={false}
                       tickLine={false}
@@ -974,7 +1087,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                       ]}
                       labelFormatter={(_label, items) => items?.[0]?.payload?.fullName || ''}
                     />
-                    <Bar dataKey="periodHours" name="periodHours" fill="var(--accent)" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="periodHours" name="periodHours" fill="var(--accent)" radius={[6, 6, 0, 0]} maxBarSize={44} />
                     {activePeriod !== 'all' && (
                       <Bar
                         dataKey="prevPeriodHours"
@@ -982,14 +1095,16 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                         fill="var(--text-tertiary)"
                         fillOpacity={0.35}
                         radius={[6, 6, 0, 0]}
+                        maxBarSize={44}
                       />
                     )}
                   </BarChart>
-                ) : (
-                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 8, left: -16, bottom: 4 }}>
+                ) : chartMetric === 'essay_pct' ? (
+                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 12, left: -12, bottom: 4 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" opacity={0.45} />
                     <XAxis
                       dataKey="name"
+                      interval={0}
                       tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
                       axisLine={false}
                       tickLine={false}
@@ -1009,14 +1124,41 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                       ]}
                       labelFormatter={(_label, items) => items?.[0]?.payload?.fullName || ''}
                     />
-                    <Bar dataKey="essayAvgPct" name="essayAvgPct" fill="var(--accent)" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="essayAvgPct" name="essayAvgPct" fill="var(--accent)" radius={[6, 6, 0, 0]} maxBarSize={44} />
                     <Bar
                       dataKey="essayBestPct"
                       name="essayBestPct"
                       fill="#10B981"
                       fillOpacity={0.75}
                       radius={[6, 6, 0, 0]}
+                      maxBarSize={44}
                     />
+                  </BarChart>
+                ) : (
+                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hairline)" opacity={0.45} />
+                    <XAxis
+                      dataKey="name"
+                      interval={0}
+                      tick={{ fontSize: 11, fill: 'var(--text-secondary)' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11, fill: 'var(--text-tertiary)' }}
+                      axisLine={false}
+                      tickLine={false}
+                      tickFormatter={(val) => `${Number(val || 0).toLocaleString('pt-BR')}`}
+                    />
+                    <Tooltip
+                      contentStyle={TOOLTIP_STYLE}
+                      formatter={(_val: unknown, _name: unknown, item: { payload?: { totalXp?: number; level?: number; achievementsUnlocked?: number } }) => [
+                        `${Number(item?.payload?.totalXp || 0).toLocaleString('pt-BR')} XP · Nv. ${item?.payload?.level || 1} · ${item?.payload?.achievementsUnlocked || 0} conq.`,
+                        'Gamificação',
+                      ]}
+                      labelFormatter={(_label, items) => items?.[0]?.payload?.fullName || ''}
+                    />
+                    <Bar dataKey="totalXp" name="totalXp" fill="var(--accent)" radius={[6, 6, 0, 0]} maxBarSize={48} />
                   </BarChart>
                 )}
               </ResponsiveContainer>
@@ -1046,7 +1188,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
         </div>
 
         {/* Selected User Detailed Stats & Essay Scores History */}
-        <div className="lg:col-span-7 rounded-[22px] liquid-glass p-5 space-y-5">
+        <div className="lg:col-span-12 rounded-[22px] liquid-glass p-5 space-y-5">
           {selectedUser && selectedUserBoardStats ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]/60">
@@ -1130,6 +1272,56 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                     {selectedUser.period_tasks_total_count} tarefas
                   </div>
                 </div>
+              </div>
+
+              {/* Gamification & 6 Pillars for Selected User */}
+              <div className="rounded-2xl bg-[var(--surface-2)]/45 border border-[var(--border-hairline)]/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                    <span>
+                      Gamificação · Nível {selectedUser.gamification_level ?? 1} ({selectedUser.gamification_rank_title || 'Iniciante'})
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                    {(selectedUser.gamification_total_xp ?? 0).toLocaleString('pt-BR')} XP ·{' '}
+                    {selectedUser.gamification_achievements_unlocked ?? 0}/{selectedUser.gamification_achievements_total ?? 20} conquistas ·{' '}
+                    {selectedUser.gamification_quests_completed ?? 0}/{selectedUser.gamification_quests_total ?? 0} missões ·{' '}
+                    {(selectedUser.gamification_streak_multiplier ?? 1).toFixed(2)}x ({selectedUser.gamification_streak_tier_label || 'Base'})
+                  </div>
+                </div>
+
+                <div className="w-full h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min(100, Math.max(0, selectedUser.gamification_level_progress_pct ?? 0))}%`,
+                      backgroundColor: selectedUser.avatar_color || 'var(--accent)',
+                    }}
+                  />
+                </div>
+
+                {Array.isArray(selectedUser.gamification_pillars) && selectedUser.gamification_pillars.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1">
+                    {selectedUser.gamification_pillars.map((pillar) => (
+                      <div key={pillar.category} className="rounded-xl bg-[var(--surface-1)]/60 border border-[var(--border-hairline)]/60 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="font-semibold truncate">{pillar.label}</span>
+                          <span className="font-mono-tabular text-[var(--accent)] font-bold">{pillar.masteryScore}%</span>
+                        </div>
+                        <div className="w-full h-1 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${Math.min(100, Math.max(0, pillar.masteryScore))}%` }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-mono-tabular text-[var(--text-tertiary)]">
+                          {pillar.xpEarned.toLocaleString('pt-BR')} XP
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Dynamic Period Breakdown Mini Bar Chart */}
@@ -1321,7 +1513,7 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
         open={Boolean(profileModalUser)}
         onClose={() => setProfileModalUser(null)}
         ariaLabel="Resumo do perfil no ranking"
-        panelClassName="w-full max-w-lg rounded-[26px] liquid-modal p-5 sm:p-6 space-y-5"
+        panelClassName="w-full max-w-xl rounded-[26px] liquid-modal p-5 sm:p-6 space-y-5 max-h-[90vh] overflow-y-auto"
       >
         {profileModalUser && (
           <>
@@ -1445,6 +1637,41 @@ export function RankingSection({ embedded = false }: { embedded?: boolean }) {
                 </div>
               </div>
             )}
+
+            <div className="rounded-2xl bg-[var(--surface-2)]/55 border border-[var(--border-hairline)] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Nível {profileModalUser.gamification_level ?? 1} · {profileModalUser.gamification_rank_title || 'Iniciante'}
+                </span>
+                <span className="font-mono-tabular text-[var(--accent)] font-bold">
+                  {(profileModalUser.gamification_total_xp ?? 0).toLocaleString('pt-BR')} XP
+                </span>
+              </div>
+              <div className="text-[11px] font-mono-tabular text-[var(--text-tertiary)]">
+                {profileModalUser.gamification_achievements_unlocked ?? 0}/{profileModalUser.gamification_achievements_total ?? 20} conquistas ·{' '}
+                {profileModalUser.gamification_quests_completed ?? 0}/{profileModalUser.gamification_quests_total ?? 0} missões ·{' '}
+                {(profileModalUser.gamification_streak_multiplier ?? 1).toFixed(2)}x ({profileModalUser.gamification_streak_tier_label || 'Base'})
+              </div>
+              {Array.isArray(profileModalUser.gamification_pillars) && profileModalUser.gamification_pillars.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                  {profileModalUser.gamification_pillars.map((pillar) => (
+                    <div key={pillar.category} className="rounded-xl bg-[var(--surface-1)]/60 border border-[var(--border-hairline)]/60 px-2.5 py-2 space-y-1">
+                      <div className="flex items-center justify-between text-[10.5px]">
+                        <span className="font-medium truncate">{pillar.label}</span>
+                        <span className="font-mono-tabular font-bold text-[var(--accent)]">{pillar.masteryScore}%</span>
+                      </div>
+                      <div className="w-full h-1 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[var(--accent)]"
+                          style={{ width: `${Math.min(100, Math.max(0, pillar.masteryScore))}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="flex justify-end pt-1">
               <button

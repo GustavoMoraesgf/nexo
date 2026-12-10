@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 20;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -976,6 +976,85 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_discursive_exam ON exam_discursive_items(exam_id);
+    `,
+  },
+  {
+    version: 19,
+    sql: `
+      CREATE TABLE IF NOT EXISTS weekly_tempo_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        day_of_week INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'tempo',
+        title TEXT NOT NULL,
+        duration_min INTEGER NOT NULL DEFAULT 60,
+        block_type TEXT NOT NULL DEFAULT 'study',
+        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+        front_id INTEGER REFERENCES study_fronts(id) ON DELETE SET NULL,
+        syllabus_key TEXT,
+        color TEXT NOT NULL DEFAULT '#3B82F6',
+        notes TEXT,
+        priority TEXT NOT NULL DEFAULT 'normal',
+        active INTEGER NOT NULL DEFAULT 1,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_weekly_tempo_templates_day_pos
+        ON weekly_tempo_templates(day_of_week, position);
+
+      CREATE TABLE IF NOT EXISTS weekly_tempo_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        week_start TEXT NOT NULL,
+        entry_date TEXT NOT NULL,
+        template_id INTEGER REFERENCES weekly_tempo_templates(id) ON DELETE SET NULL,
+        day_of_week INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT 'tempo',
+        title TEXT NOT NULL,
+        duration_min INTEGER NOT NULL DEFAULT 60,
+        block_type TEXT NOT NULL DEFAULT 'study',
+        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+        front_id INTEGER REFERENCES study_fronts(id) ON DELETE SET NULL,
+        syllabus_key TEXT,
+        color TEXT NOT NULL DEFAULT '#3B82F6',
+        notes TEXT,
+        priority TEXT NOT NULL DEFAULT 'normal',
+        status TEXT NOT NULL DEFAULT 'pending',
+        rescheduled_from_id INTEGER,
+        rescheduled_from_day INTEGER,
+        rescheduled_to_entry_id INTEGER,
+        feedback_focus INTEGER,
+        feedback_fatigue INTEGER,
+        feedback_note TEXT,
+        actual_minutes INTEGER,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_weekly_tempo_entries_week_day_pos
+        ON weekly_tempo_entries(week_start, day_of_week, position);
+      CREATE INDEX IF NOT EXISTS idx_weekly_tempo_entries_date
+        ON weekly_tempo_entries(entry_date);
+    `,
+  },
+  {
+    version: 20,
+    sql: `
+      ALTER TABLE ddays ADD COLUMN preset_key TEXT;
+      CREATE INDEX IF NOT EXISTS idx_ddays_preset_key ON ddays(preset_key);
+
+      UPDATE ddays
+      SET preset_key = 'enem-dia-1'
+      WHERE preset_key IS NULL
+        AND deleted_at IS NULL
+        AND (LOWER(title) LIKE '%enem%1º dia%' OR LOWER(title) LIKE '%enem%1o dia%' OR LOWER(title) LIKE '%enem — 1%');
+
+      UPDATE ddays
+      SET preset_key = 'enem-dia-2'
+      WHERE preset_key IS NULL
+        AND deleted_at IS NULL
+        AND (LOWER(title) LIKE '%enem%2º dia%' OR LOWER(title) LIKE '%enem%2o dia%' OR LOWER(title) LIKE '%enem — 2%');
     `,
   },
 ];

@@ -31,7 +31,13 @@ import type {
   AppUpdateDisplayMode,
   AppUpdateRecord,
   AppUpdatesPayload,
+  CountdownPresetRecord,
   FeedbackCategory,
+  FeedbackCommentAuthorRole,
+  FeedbackCommentRecord,
+  FeedbackNotificationEventType,
+  FeedbackNotificationRecord,
+  FeedbackNotificationsPayload,
   FeedbackStatus,
   SurveyQuestionType,
   UserFeedbackRecord,
@@ -57,6 +63,7 @@ export interface AuthRouteRuntime {
   ): Promise<void> | void;
   onSessionCleared(req: AppRequest, res: AppResponse): Promise<void> | void;
   getWorkspaceDbIfExists(dbKey: string): Promise<DbLike | null> | DbLike | null;
+  flushWorkspaceIfExists?(dbKey: string): Promise<void> | void;
   syncWorkspaceProfile?(user: AuthUserRow): Promise<void> | void;
   onUsersOrTimersChanged?(): void;
 }
@@ -101,6 +108,212 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       return null;
     }
     return resolved;
+  };
+
+  type RawCountdownPresetRow = {
+    id: number;
+    preset_key: string;
+    label: string;
+    title: string;
+    default_date: string | null;
+    color: string;
+    pinned_default: number;
+    position: number;
+    sync_to_users: number;
+    deleted_at: number | null;
+    created_at: number;
+    updated_at: number;
+  };
+
+  const mapCountdownPresetRow = (row: RawCountdownPresetRow): CountdownPresetRecord => ({
+    id: Number(row.id),
+    preset_key: row.preset_key,
+    label: row.label,
+    title: row.title,
+    default_date: row.default_date ?? null,
+    color: row.color || '#FF7A1F',
+    pinned_default: Number(row.pinned_default ?? 1),
+    position: Number(row.position ?? 0),
+    sync_to_users: Number(row.sync_to_users ?? 0),
+    created_at: Number(row.created_at),
+    updated_at: Number(row.updated_at),
+  });
+
+  const listActiveCountdownPresets = (): CountdownPresetRecord[] => {
+    const rows = authDb
+      .prepare(
+        `SELECT * FROM countdown_presets
+         WHERE deleted_at IS NULL
+         ORDER BY position ASC, id ASC`
+      )
+      .all() as RawCountdownPresetRow[];
+    return rows.map(mapCountdownPresetRow);
+  };
+
+  const ensureDdaysPresetKeyColumn = (wsDb: DbLike): void => {
+    const cols = wsDb.prepare('PRAGMA table_info(ddays)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'preset_key')) {
+      wsDb.exec('ALTER TABLE ddays ADD COLUMN preset_key TEXT');
+      wsDb.exec('CREATE INDEX IF NOT EXISTS idx_ddays_preset_key ON ddays(preset_key)');
+    }
+  };
+
+  const findMatchingWorkspaceDdays = (
+    wsDb: DbLike,
+    presetKey: string,
+    matchTitles: string[]
+  ): Array<{ id: number; title: string; date: string; color: string; pinned: number; preset_key: string | null }> => {
+    ensureDdaysPresetKeyColumn(wsDb);
+    const normalizedTitles = Array.from(
+      new Set(matchTitles.map((t) => t.trim().toLowerCase()).filter((t) => t.length > 0))
+    );
+    const clauses: string[] = ['preset_key = ?'];
+    const params: unknown[] = [presetKey];
+
+    if (normalizedTitles.length > 0) {
+      clauses.push(`LOWER(TRIM(title)) IN (${normalizedTitles.map(() => '?').join(',')})`);
+      params.push(...normalizedTitles);
+    }
+
+    if (presetKey === 'enem-dia-1') {
+      clauses.push("(LOWER(title) LIKE '%enem%1º dia%' OR LOWER(title) LIKE '%enem%1o dia%' OR LOWER(title) LIKE '%enem — 1%')");
+    } else if (presetKey === 'enem-dia-2') {
+      clauses.push("(LOWER(title) LIKE '%enem%2º dia%' OR LOWER(title) LIKE '%enem%2o dia%' OR LOWER(title) LIKE '%enem — 2%')");
+    }
+
+    return wsDb
+      .prepare(
+        `SELECT id, title, date, color, pinned, preset_key
+         FROM ddays
+         WHERE deleted_at IS NULL AND (${clauses.join(' OR ')})`
+      )
+      .all(...params) as Array<{
+      id: number;
+      title: string;
+      date: string;
+      color: string;
+      pinned: number;
+      preset_key: string | null;
+    }>;
+  };
+
+  const syncPresetToSingleWorkspace = (
+    wsDb: DbLike,
+    opts: {
+      presetKey: string;
+      title: string;
+      defaultDate: string | null;
+      color: string;
+      pinnedDefault: number;
+      matchTitles: string[];
+      mode: 'upsert' | 'update_only' | 'delete';
+      updatePinned?: boolean;
+    },
+    now: number
+  ): boolean => {
+    const matched = findMatchingWorkspaceDdays(wsDb, opts.presetKey, opts.matchTitles);
+
+    if (opts.mode === 'delete') {
+      if (matched.length === 0) return false;
+      const stmt = wsDb.prepare('UPDATE ddays SET deleted_at = ?, updated_at = ? WHERE id = ?');
+      for (const row of matched) {
+        stmt.run(now, now, row.id);
+      }
+      return true;
+    }
+
+    let changed = false;
+    if (matched.length > 0) {
+      const updateStmt = wsDb.prepare(
+        'UPDATE ddays SET title = ?, date = ?, color = ?, pinned = ?, archived = 0, preset_key = ?, updated_at = ? WHERE id = ?'
+      );
+      for (const row of matched) {
+        const nextDate = opts.defaultDate ?? row.date;
+        const nextPinned = opts.updatePinned ? (opts.pinnedDefault ? 1 : 0) : Number(row.pinned);
+        updateStmt.run(opts.title, nextDate, opts.color, nextPinned, opts.presetKey, now, row.id);
+        changed = true;
+      }
+    } else if (opts.mode === 'upsert' && opts.defaultDate) {
+      wsDb
+        .prepare(
+          'INSERT INTO ddays (title, date, color, pinned, archived, preset_key, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
+        )
+        .run(opts.title, opts.defaultDate, opts.color, opts.pinnedDefault ? 1 : 0, opts.presetKey, now, now);
+      changed = true;
+    }
+
+    if (opts.defaultDate) {
+      if (opts.presetKey === 'enem-dia-1') {
+        wsDb
+          .prepare('UPDATE cycles SET enem_day1 = ?, updated_at = ? WHERE deleted_at IS NULL AND active = 1')
+          .run(opts.defaultDate, now);
+      } else if (opts.presetKey === 'enem-dia-2') {
+        wsDb
+          .prepare('UPDATE cycles SET enem_day2 = ?, updated_at = ? WHERE deleted_at IS NULL AND active = 1')
+          .run(opts.defaultDate, now);
+      }
+    }
+
+    return changed;
+  };
+
+  const syncAllSyncedPresetsToWorkspace = async (dbKey: string): Promise<void> => {
+    const wsDb = await runtime.getWorkspaceDbIfExists(dbKey);
+    if (!wsDb) return;
+    const now = Date.now();
+    const rows = authDb
+      .prepare('SELECT * FROM countdown_presets WHERE sync_to_users = 1 ORDER BY position ASC, id ASC')
+      .all() as RawCountdownPresetRow[];
+
+    let changed = false;
+    for (const row of rows) {
+      const didChange = syncPresetToSingleWorkspace(
+        wsDb,
+        {
+          presetKey: row.preset_key,
+          title: row.title,
+          defaultDate: row.default_date ?? null,
+          color: row.color || '#FF7A1F',
+          pinnedDefault: Number(row.pinned_default ?? 1),
+          matchTitles: [row.title, row.label],
+          mode: row.deleted_at !== null ? 'delete' : 'upsert',
+        },
+        now
+      );
+      if (didChange) changed = true;
+    }
+    if (changed && runtime.flushWorkspaceIfExists) {
+      await runtime.flushWorkspaceIfExists(dbKey);
+    }
+  };
+
+  const propagatePresetAcrossAllWorkspaces = async (opts: {
+    presetKey: string;
+    title: string;
+    defaultDate: string | null;
+    color: string;
+    pinnedDefault: number;
+    matchTitles: string[];
+    mode: 'upsert' | 'update_only' | 'delete';
+    updatePinned?: boolean;
+  }): Promise<number> => {
+    const userRows = authDb
+      .prepare('SELECT id, db_key FROM users WHERE deleted_at IS NULL')
+      .all() as Array<{ id: number; db_key: string }>;
+    const now = Date.now();
+    let updatedWorkspaces = 0;
+    for (const u of userRows) {
+      const wsDb = await runtime.getWorkspaceDbIfExists(u.db_key);
+      if (!wsDb) continue;
+      const didChange = syncPresetToSingleWorkspace(wsDb, opts, now);
+      if (didChange) {
+        updatedWorkspaces += 1;
+        if (runtime.flushWorkspaceIfExists) {
+          await runtime.flushWorkspaceIfExists(u.db_key);
+        }
+      }
+    }
+    return updatedWorkspaces;
   };
 
   // Public auth status snapshot (never exposes registered profiles or usernames)
@@ -217,6 +430,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     if (runtime.syncWorkspaceProfile) {
       await runtime.syncWorkspaceProfile(updatedAdmin);
     }
+    await syncAllSyncedPresetsToWorkspace(updatedAdmin.db_key);
 
     const refreshedUser = authDb.prepare('SELECT * FROM users WHERE id = ?').get(updatedAdmin.id) as AuthUserRow;
     res.status(201).json({
@@ -391,6 +605,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     if (runtime.syncWorkspaceProfile) {
       await runtime.syncWorkspaceProfile(user);
     }
+    await syncAllSyncedPresetsToWorkspace(user.db_key);
 
     const refreshedUser = authDb.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as AuthUserRow;
     res.status(201).json({
@@ -480,6 +695,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const cleanDevice = (meta.deviceLabel || resolved.session.device_label || 'Navegador').slice(0, 120);
     const deviceType = parseDeviceType(meta.userAgent ?? resolved.session.user_agent);
 
+    const prevSessionSeenAt = Number(resolved.session.last_seen_at || 0);
     authDb
       .prepare('UPDATE auth_sessions SET last_seen_at = ?, ip_address = ?, device_label = ?, device_type = ? WHERE id = ?')
       .run(now, cleanIp, cleanDevice, deviceType, resolved.session.id);
@@ -504,12 +720,36 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
           resolved.user.id
         );
     } else {
+      const deltaMs = prevSessionSeenAt > 0 ? now - prevSessionSeenAt : 0;
+      const addSec = deltaMs > 0 && deltaMs <= 120_000 ? Math.round(deltaMs / 1000) : 0;
       authDb
-        .prepare('UPDATE users SET last_seen_at = ?, last_ip = ?, last_device = ?, last_device_type = ? WHERE id = ?')
-        .run(now, cleanIp, cleanDevice, deviceType, resolved.user.id);
+        .prepare(
+          `UPDATE users
+           SET last_seen_at = ?, last_ip = ?, last_device = ?, last_device_type = ?,
+               total_site_time_sec = COALESCE(total_site_time_sec, 0) + ?
+           WHERE id = ?`
+        )
+        .run(now, cleanIp, cleanDevice, deviceType, addSec, resolved.user.id);
     }
 
     res.json({ ok: true, deviceType, lastSeenAt: now });
+  });
+
+  // Mark one-time onboarding welcome guide as seen for the current user
+  router.post('/auth/onboarding/seen', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const now = Date.now();
+    authDb
+      .prepare('UPDATE users SET onboarding_seen_at = COALESCE(onboarding_seen_at, ?), updated_at = ? WHERE id = ?')
+      .run(now, now, resolved.user.id);
+
+    const updated = authDb.prepare('SELECT * FROM users WHERE id = ?').get(resolved.user.id) as AuthUserRow;
+    res.json({
+      ok: true,
+      user: toAuthenticatedUser(updated, Boolean(getValidatedAdminPasscode(runtime))),
+    });
   });
 
   // Change own password
@@ -683,6 +923,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       const accessCount = Math.max(0, Number(u.access_count ?? 0));
       const desktopAccessCount = Math.max(0, Number(u.desktop_access_count ?? 0));
       const mobileAccessCount = Math.max(0, Number(u.mobile_access_count ?? 0));
+      const totalSiteTimeSec = Math.max(0, Number(u.total_site_time_sec ?? 0));
       const lastDeviceType: 'desktop' | 'mobile' | null =
         u.last_device_type === 'mobile' || u.last_device_type === 'desktop'
           ? u.last_device_type
@@ -712,6 +953,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
                   },
                 ],
           last_seen_at: effectiveLastSeen || now,
+          total_site_time_sec: totalSiteTimeSec,
         });
       }
 
@@ -725,6 +967,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         access_count: accessCount,
         desktop_access_count: desktopAccessCount,
         mobile_access_count: mobileAccessCount,
+        total_site_time_sec: totalSiteTimeSec,
         last_seen_at: effectiveLastSeen,
         last_device_type: lastDeviceType,
         is_online: isOnline,
@@ -749,6 +992,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         access_count: accessCount,
         desktop_access_count: desktopAccessCount,
         mobile_access_count: mobileAccessCount,
+        total_site_time_sec: totalSiteTimeSec,
         last_seen_at: effectiveLastSeen,
         last_device_type: lastDeviceType,
         is_online: isOnline,
@@ -762,6 +1006,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     topVisitors.sort(
       (a, b) =>
         b.access_count - a.access_count ||
+        Number(b.total_site_time_sec ?? 0) - Number(a.total_site_time_sec ?? 0) ||
         Number(b.is_online) - Number(a.is_online) ||
         (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0)
     );
@@ -834,6 +1079,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     if (runtime.syncWorkspaceProfile) {
       await runtime.syncWorkspaceProfile(created);
     }
+    await syncAllSyncedPresetsToWorkspace(created.db_key);
 
     res.status(201).json({
       id: created.id,
@@ -1089,9 +1335,9 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     res.json({ ok: true, revokedCurrent });
   });
 
-  // ==================== USER FEEDBACK SUBMISSION + ADMIN-ONLY INBOX ====================
+  // ==================== USER FEEDBACK SUBMISSION + THREADS + NOTIFICATIONS ====================
 
-  const mapFeedbackRow = (row: {
+  type FeedbackBaseRow = {
     id: number;
     user_id: number;
     username: string;
@@ -1108,24 +1354,282 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     admin_reply: string | null;
     created_at: number;
     updated_at: number;
-  }): UserFeedbackRecord => ({
-    id: Number(row.id),
-    user_id: Number(row.user_id),
-    username: row.username,
-    display_name: row.display_name,
-    avatar_color: row.avatar_color,
-    avatar_url: row.avatar_url ?? null,
-    user_role: row.user_role,
-    category: (row.category || 'melhoria') as FeedbackCategory,
-    title: row.title,
-    message: row.message,
-    page_context: row.page_context ?? null,
-    rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : null,
-    status: (row.status || 'novo') as FeedbackStatus,
-    admin_reply: row.admin_reply ?? null,
-    created_at: Number(row.created_at),
-    updated_at: Number(row.updated_at),
-  });
+  };
+
+  const getCommentsByFeedbackIds = (feedbackIds: number[]): Map<number, FeedbackCommentRecord[]> => {
+    const map = new Map<number, FeedbackCommentRecord[]>();
+    if (feedbackIds.length === 0) return map;
+    const placeholders = feedbackIds.map(() => '?').join(',');
+    const rows = authDb
+      .prepare(
+        `SELECT c.id, c.feedback_id, c.author_user_id, c.author_role, c.body, c.created_at,
+                u.username as author_username, u.display_name as author_display_name,
+                u.avatar_color as author_avatar_color, u.avatar_url as author_avatar_url
+         FROM feedback_comments c
+         JOIN users u ON u.id = c.author_user_id
+         WHERE c.feedback_id IN (${placeholders})
+         ORDER BY c.created_at ASC, c.id ASC`
+      )
+      .all(...feedbackIds) as Array<{
+      id: number;
+      feedback_id: number;
+      author_user_id: number;
+      author_role: string;
+      body: string;
+      created_at: number;
+      author_username: string;
+      author_display_name: string;
+      author_avatar_color: string;
+      author_avatar_url?: string | null;
+    }>;
+
+    for (const row of rows) {
+      const fid = Number(row.feedback_id);
+      const list = map.get(fid) ?? [];
+      list.push({
+        id: Number(row.id),
+        feedback_id: fid,
+        author_user_id: Number(row.author_user_id),
+        author_username: row.author_username,
+        author_display_name: row.author_display_name,
+        author_avatar_color: row.author_avatar_color,
+        author_avatar_url: row.author_avatar_url ?? null,
+        author_role: (row.author_role === 'admin' ? 'admin' : 'user') as FeedbackCommentAuthorRole,
+        body: row.body,
+        created_at: Number(row.created_at),
+      });
+      map.set(fid, list);
+    }
+    return map;
+  };
+
+  const getUnreadCountsByFeedback = (recipientUserId: number, feedbackIds: number[]): Map<number, number> => {
+    const map = new Map<number, number>();
+    if (feedbackIds.length === 0) return map;
+    const placeholders = feedbackIds.map(() => '?').join(',');
+    const rows = authDb
+      .prepare(
+        `SELECT feedback_id, COUNT(*) as cnt
+         FROM feedback_notifications
+         WHERE recipient_user_id = ?
+           AND read_at IS NULL
+           AND feedback_id IN (${placeholders})
+         GROUP BY feedback_id`
+      )
+      .all(recipientUserId, ...feedbackIds) as Array<{ feedback_id: number; cnt: number }>;
+
+    for (const row of rows) {
+      map.set(Number(row.feedback_id), Number(row.cnt));
+    }
+    return map;
+  };
+
+  const attachFeedbackDetails = (rows: FeedbackBaseRow[], recipientUserId: number): UserFeedbackRecord[] => {
+    const ids = rows.map((r) => Number(r.id));
+    const commentsMap = getCommentsByFeedbackIds(ids);
+    const unreadMap = getUnreadCountsByFeedback(recipientUserId, ids);
+    return rows.map((row) => {
+      const id = Number(row.id);
+      return {
+        id,
+        user_id: Number(row.user_id),
+        username: row.username,
+        display_name: row.display_name,
+        avatar_color: row.avatar_color,
+        avatar_url: row.avatar_url ?? null,
+        user_role: row.user_role,
+        category: (row.category || 'melhoria') as FeedbackCategory,
+        title: row.title,
+        message: row.message,
+        page_context: row.page_context ?? null,
+        rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : null,
+        status: (row.status || 'novo') as FeedbackStatus,
+        admin_reply: row.admin_reply ?? null,
+        comments: commentsMap.get(id) ?? [],
+        unread_notifications_count: unreadMap.get(id) ?? 0,
+        created_at: Number(row.created_at),
+        updated_at: Number(row.updated_at),
+      };
+    });
+  };
+
+  const getFeedbackWithDetails = (feedbackId: number, recipientUserId: number): UserFeedbackRecord | null => {
+    const row = authDb
+      .prepare(
+        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
+         FROM user_feedbacks f
+         JOIN users u ON u.id = f.user_id
+         WHERE f.id = ?`
+      )
+      .get(feedbackId) as FeedbackBaseRow | undefined;
+    if (!row) return null;
+    return attachFeedbackDetails([row], recipientUserId)[0] ?? null;
+  };
+
+  const notifyAdminsOnFeedbackEvent = (opts: {
+    feedbackId: number;
+    actorUserId: number;
+    eventType: 'new_feedback' | 'user_comment';
+    commentId?: number | null;
+    previewText?: string | null;
+    now: number;
+  }) => {
+    const admins = authDb
+      .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL")
+      .all() as Array<{ id: number }>;
+    const insertNotif = authDb.prepare(
+      `INSERT INTO feedback_notifications
+        (recipient_user_id, feedback_id, actor_user_id, event_type, from_status, to_status, comment_id, preview_text, read_at, created_at)
+       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?)`
+    );
+    for (const admin of admins) {
+      if (Number(admin.id) === opts.actorUserId) continue;
+      insertNotif.run(
+        Number(admin.id),
+        opts.feedbackId,
+        opts.actorUserId,
+        opts.eventType,
+        opts.commentId ?? null,
+        opts.previewText ? opts.previewText.slice(0, 220) : null,
+        opts.now
+      );
+    }
+  };
+
+  const notifyFeedbackOwner = (opts: {
+    feedbackId: number;
+    recipientUserId: number;
+    actorUserId: number;
+    eventType: 'admin_comment' | 'status_changed';
+    fromStatus?: FeedbackStatus | null;
+    toStatus?: FeedbackStatus | null;
+    commentId?: number | null;
+    previewText?: string | null;
+    now: number;
+  }) => {
+    if (opts.recipientUserId === opts.actorUserId) return;
+    const recipient = authDb
+      .prepare('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL')
+      .get(opts.recipientUserId) as { id: number } | undefined;
+    if (!recipient) return;
+
+    authDb
+      .prepare(
+        `INSERT INTO feedback_notifications
+          (recipient_user_id, feedback_id, actor_user_id, event_type, from_status, to_status, comment_id, preview_text, read_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+      )
+      .run(
+        opts.recipientUserId,
+        opts.feedbackId,
+        opts.actorUserId,
+        opts.eventType,
+        opts.fromStatus ?? null,
+        opts.toStatus ?? null,
+        opts.commentId ?? null,
+        opts.previewText ? opts.previewText.slice(0, 220) : null,
+        opts.now
+      );
+  };
+
+  const syncLegacyAdminReply = (feedbackId: number, now: number): string | null => {
+    const latestAdminComment = authDb
+      .prepare(
+        `SELECT body
+         FROM feedback_comments
+         WHERE feedback_id = ? AND author_role = 'admin'
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1`
+      )
+      .get(feedbackId) as { body: string } | undefined;
+    const nextReply = latestAdminComment?.body ?? null;
+    authDb
+      .prepare('UPDATE user_feedbacks SET admin_reply = ?, updated_at = ? WHERE id = ?')
+      .run(nextReply, now, feedbackId);
+    return nextReply;
+  };
+
+  const buildFeedbackNotificationsPayload = (userId: number): FeedbackNotificationsPayload => {
+    const rows = authDb
+      .prepare(
+        `SELECT n.id, n.recipient_user_id, n.feedback_id, n.actor_user_id, n.event_type,
+                n.from_status, n.to_status, n.comment_id, n.preview_text, n.read_at, n.created_at,
+                f.title as feedback_title, f.status as feedback_status, f.category as feedback_category,
+                u.username as actor_username, u.display_name as actor_display_name,
+                u.avatar_color as actor_avatar_color, u.avatar_url as actor_avatar_url,
+                u.role as actor_role
+         FROM feedback_notifications n
+         JOIN user_feedbacks f ON f.id = n.feedback_id
+         LEFT JOIN users u ON u.id = n.actor_user_id
+         WHERE n.recipient_user_id = ?
+         ORDER BY CASE WHEN n.read_at IS NULL THEN 0 ELSE 1 END, n.created_at DESC, n.id DESC
+         LIMIT 50`
+      )
+      .all(userId) as Array<{
+      id: number;
+      recipient_user_id: number;
+      feedback_id: number;
+      actor_user_id: number | null;
+      event_type: string;
+      from_status: string | null;
+      to_status: string | null;
+      comment_id: number | null;
+      preview_text: string | null;
+      read_at: number | null;
+      created_at: number;
+      feedback_title: string;
+      feedback_status: string;
+      feedback_category: string;
+      actor_username: string | null;
+      actor_display_name: string | null;
+      actor_avatar_color: string | null;
+      actor_avatar_url?: string | null;
+      actor_role: string | null;
+    }>;
+
+    const counts = authDb
+      .prepare(
+        `SELECT
+           COUNT(*) as unread_total,
+           SUM(CASE WHEN event_type IN ('new_feedback', 'user_comment') THEN 1 ELSE 0 END) as unread_admin,
+           SUM(CASE WHEN event_type IN ('admin_comment', 'status_changed') THEN 1 ELSE 0 END) as unread_user
+         FROM feedback_notifications
+         WHERE recipient_user_id = ? AND read_at IS NULL`
+      )
+      .get(userId) as
+      | { unread_total: number; unread_admin: number | null; unread_user: number | null }
+      | undefined;
+
+    const notifications: FeedbackNotificationRecord[] = rows.map((row) => ({
+      id: Number(row.id),
+      recipient_user_id: Number(row.recipient_user_id),
+      feedback_id: Number(row.feedback_id),
+      feedback_title: row.feedback_title,
+      feedback_status: (row.feedback_status || 'novo') as FeedbackStatus,
+      feedback_category: (row.feedback_category || 'melhoria') as FeedbackCategory,
+      actor_user_id: row.actor_user_id !== null && row.actor_user_id !== undefined ? Number(row.actor_user_id) : null,
+      actor_username: row.actor_username ?? null,
+      actor_display_name: row.actor_display_name ?? null,
+      actor_avatar_color: row.actor_avatar_color ?? null,
+      actor_avatar_url: row.actor_avatar_url ?? null,
+      actor_role:
+        row.actor_role === 'admin' ? 'admin' : row.actor_role === 'user' ? 'user' : null,
+      event_type: row.event_type as FeedbackNotificationEventType,
+      from_status: (row.from_status ?? null) as FeedbackStatus | null,
+      to_status: (row.to_status ?? null) as FeedbackStatus | null,
+      comment_id: row.comment_id !== null && row.comment_id !== undefined ? Number(row.comment_id) : null,
+      preview_text: row.preview_text ?? null,
+      read_at: row.read_at !== null && row.read_at !== undefined ? Number(row.read_at) : null,
+      created_at: Number(row.created_at),
+    }));
+
+    return {
+      notifications,
+      unreadCount: Number(counts?.unread_total ?? 0),
+      unreadAdminCount: Number(counts?.unread_admin ?? 0),
+      unreadUserCount: Number(counts?.unread_user ?? 0),
+    };
+  };
 
   // Any signed-in user can submit feedback to the administrator
   router.post('/auth/feedbacks', (req, res) => {
@@ -1175,17 +1679,17 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         now
       );
 
-    const inserted = authDb
-      .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
-         FROM user_feedbacks f
-         JOIN users u ON u.id = f.user_id
-         WHERE f.id = ?`
-      )
-      .get(Number(info.lastInsertRowid)) as Parameters<typeof mapFeedbackRow>[0] | undefined;
+    const feedbackId = Number(info.lastInsertRowid);
+    notifyAdminsOnFeedbackEvent({
+      feedbackId,
+      actorUserId: resolved.user.id,
+      eventType: 'new_feedback',
+      previewText: d.title,
+      now,
+    });
 
     res.status(201).json({
-      feedback: inserted ? mapFeedbackRow(inserted) : null,
+      feedback: getFeedbackWithDetails(feedbackId, resolved.user.id),
     });
   });
 
@@ -1200,12 +1704,191 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
          FROM user_feedbacks f
          JOIN users u ON u.id = f.user_id
          WHERE f.user_id = ?
-         ORDER BY f.created_at DESC, f.id DESC`
+         ORDER BY f.updated_at DESC, f.created_at DESC, f.id DESC`
       )
-      .all(resolved.user.id) as Array<Parameters<typeof mapFeedbackRow>[0]>;
+      .all(resolved.user.id) as FeedbackBaseRow[];
 
     res.json({
-      feedbacks: rows.map(mapFeedbackRow),
+      feedbacks: attachFeedbackDetails(rows, resolved.user.id),
+    });
+  });
+
+  // Feedback bar notifications for the signed-in user (admin sees inbox events; users see replies & status changes)
+  router.get('/auth/feedbacks/notifications', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    res.json(buildFeedbackNotificationsPayload(resolved.user.id));
+  });
+
+  // Mark feedback notifications as read (by notificationIds, feedbackId, scope, or all)
+  router.post('/auth/feedbacks/notifications/read', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      notificationIds: z.array(z.number().int().positive()).max(200).optional(),
+      feedbackId: z.number().int().positive().optional(),
+      scope: z.enum(['all', 'admin', 'user']).optional(),
+      all: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const d = parsed.data;
+    if (d.notificationIds && d.notificationIds.length > 0) {
+      const placeholders = d.notificationIds.map(() => '?').join(',');
+      authDb
+        .prepare(
+          `UPDATE feedback_notifications
+           SET read_at = ?
+           WHERE recipient_user_id = ? AND read_at IS NULL AND id IN (${placeholders})`
+        )
+        .run(now, resolved.user.id, ...d.notificationIds);
+    } else if (d.feedbackId) {
+      if (d.scope === 'admin') {
+        authDb
+          .prepare(
+            `UPDATE feedback_notifications
+             SET read_at = ?
+             WHERE recipient_user_id = ? AND feedback_id = ? AND read_at IS NULL
+               AND event_type IN ('new_feedback', 'user_comment')`
+          )
+          .run(now, resolved.user.id, d.feedbackId);
+      } else if (d.scope === 'user') {
+        authDb
+          .prepare(
+            `UPDATE feedback_notifications
+             SET read_at = ?
+             WHERE recipient_user_id = ? AND feedback_id = ? AND read_at IS NULL
+               AND event_type IN ('admin_comment', 'status_changed')`
+          )
+          .run(now, resolved.user.id, d.feedbackId);
+      } else {
+        authDb
+          .prepare(
+            `UPDATE feedback_notifications
+             SET read_at = ?
+             WHERE recipient_user_id = ? AND feedback_id = ? AND read_at IS NULL`
+          )
+          .run(now, resolved.user.id, d.feedbackId);
+      }
+    } else if (d.scope === 'admin') {
+      authDb
+        .prepare(
+          `UPDATE feedback_notifications
+           SET read_at = ?
+           WHERE recipient_user_id = ? AND read_at IS NULL
+             AND event_type IN ('new_feedback', 'user_comment')`
+        )
+        .run(now, resolved.user.id);
+    } else if (d.scope === 'user') {
+      authDb
+        .prepare(
+          `UPDATE feedback_notifications
+           SET read_at = ?
+           WHERE recipient_user_id = ? AND read_at IS NULL
+             AND event_type IN ('admin_comment', 'status_changed')`
+        )
+        .run(now, resolved.user.id);
+    } else if (d.all || d.scope === 'all') {
+      authDb
+        .prepare(
+          `UPDATE feedback_notifications
+           SET read_at = ?
+           WHERE recipient_user_id = ? AND read_at IS NULL`
+        )
+        .run(now, resolved.user.id);
+    }
+
+    res.json(buildFeedbackNotificationsPayload(resolved.user.id));
+  });
+
+  // Feedback owner (or admin) can post follow-up comments inside the feedback thread
+  router.post('/auth/feedbacks/:id/comments', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    const feedbackId = Number(req.params.id);
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const feedback = authDb
+      .prepare('SELECT id, user_id, title FROM user_feedbacks WHERE id = ?')
+      .get(feedbackId) as { id: number; user_id: number; title: string } | undefined;
+    if (!feedback) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Feedback não encontrado.' } });
+      return;
+    }
+
+    if (Number(feedback.user_id) !== resolved.user.id && resolved.user.role !== 'admin') {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Você só pode comentar nos seus próprios feedbacks.' },
+      });
+      return;
+    }
+
+    const schema = z.object({
+      body: z
+        .string()
+        .trim()
+        .min(1, 'Escreva um comentário antes de enviar.')
+        .max(1500, 'Comentário muito longo (máx. 1500 caracteres)'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const authorRole: FeedbackCommentAuthorRole = resolved.user.role === 'admin' ? 'admin' : 'user';
+    const info = authDb
+      .prepare(
+        `INSERT INTO feedback_comments (feedback_id, author_user_id, author_role, body, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(feedbackId, resolved.user.id, authorRole, parsed.data.body, now);
+
+    const commentId = Number(info.lastInsertRowid);
+    if (authorRole === 'admin') {
+      syncLegacyAdminReply(feedbackId, now);
+      notifyFeedbackOwner({
+        feedbackId,
+        recipientUserId: Number(feedback.user_id),
+        actorUserId: resolved.user.id,
+        eventType: 'admin_comment',
+        commentId,
+        previewText: parsed.data.body,
+        now,
+      });
+    } else {
+      authDb.prepare('UPDATE user_feedbacks SET updated_at = ? WHERE id = ?').run(now, feedbackId);
+      notifyAdminsOnFeedbackEvent({
+        feedbackId,
+        actorUserId: resolved.user.id,
+        eventType: 'user_comment',
+        commentId,
+        previewText: parsed.data.body,
+        now,
+      });
+    }
+
+    const updatedFeedback = getFeedbackWithDetails(feedbackId, resolved.user.id);
+    const createdComment = updatedFeedback?.comments.find((c) => c.id === commentId) ?? null;
+    res.status(201).json({
+      comment: createdComment,
+      feedback: updatedFeedback,
     });
   });
 
@@ -1228,12 +1911,17 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
              WHEN f.status = 'implementado' THEN 3
              ELSE 4
            END,
+           f.updated_at DESC,
            f.created_at DESC,
            f.id DESC`
       )
-      .all() as Array<Parameters<typeof mapFeedbackRow>[0]>;
+      .all() as FeedbackBaseRow[];
 
-    const feedbacks = rows.map(mapFeedbackRow);
+    const feedbacks = attachFeedbackDetails(rows, resolved.user.id);
+    const unreadNotificationsCount = feedbacks.reduce(
+      (sum, f) => sum + (f.unread_notifications_count || 0),
+      0
+    );
     const payload: AdminFeedbacksPayload = {
       feedbacks,
       summary: {
@@ -1243,12 +1931,121 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         plannedCount: feedbacks.filter((f) => f.status === 'planejado').length,
         implementedCount: feedbacks.filter((f) => f.status === 'implementado').length,
         archivedCount: feedbacks.filter((f) => f.status === 'arquivado').length,
+        unreadNotificationsCount,
       },
     };
     res.json(payload);
   });
 
-  // Strictly ADMIN-ONLY: update feedback triage status and/or reply
+  // Strictly ADMIN-ONLY: add a new comment to a feedback thread (and optionally update status)
+  router.post('/admin/feedbacks/:id/comments', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const feedbackId = Number(req.params.id);
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const existing = authDb
+      .prepare('SELECT id, user_id, status, title FROM user_feedbacks WHERE id = ?')
+      .get(feedbackId) as { id: number; user_id: number; status: string; title: string } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Feedback não encontrado.' } });
+      return;
+    }
+
+    const schema = z.object({
+      body: z
+        .string()
+        .trim()
+        .min(1, 'Escreva um comentário antes de enviar.')
+        .max(1500, 'Comentário muito longo (máx. 1500 caracteres)'),
+      status: z.enum(['novo', 'em_analise', 'planejado', 'implementado', 'arquivado']).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const info = authDb
+      .prepare(
+        `INSERT INTO feedback_comments (feedback_id, author_user_id, author_role, body, created_at)
+         VALUES (?, ?, 'admin', ?, ?)`
+      )
+      .run(feedbackId, resolved.user.id, parsed.data.body, now);
+
+    const commentId = Number(info.lastInsertRowid);
+    if (parsed.data.status && parsed.data.status !== existing.status) {
+      authDb.prepare('UPDATE user_feedbacks SET status = ?, updated_at = ? WHERE id = ?').run(
+        parsed.data.status,
+        now,
+        feedbackId
+      );
+      notifyFeedbackOwner({
+        feedbackId,
+        recipientUserId: Number(existing.user_id),
+        actorUserId: resolved.user.id,
+        eventType: 'status_changed',
+        fromStatus: existing.status as FeedbackStatus,
+        toStatus: parsed.data.status,
+        previewText: existing.title,
+        now,
+      });
+    }
+
+    syncLegacyAdminReply(feedbackId, now);
+    notifyFeedbackOwner({
+      feedbackId,
+      recipientUserId: Number(existing.user_id),
+      actorUserId: resolved.user.id,
+      eventType: 'admin_comment',
+      commentId,
+      previewText: parsed.data.body,
+      now,
+    });
+
+    const updatedFeedback = getFeedbackWithDetails(feedbackId, resolved.user.id);
+    const createdComment = updatedFeedback?.comments.find((c) => c.id === commentId) ?? null;
+    res.status(201).json({
+      comment: createdComment,
+      feedback: updatedFeedback,
+    });
+  });
+
+  // Strictly ADMIN-ONLY: delete a single comment from a feedback thread and re-sync latest admin_reply
+  router.delete('/admin/feedbacks/:id/comments/:commentId', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const feedbackId = Number(req.params.id);
+    const commentId = Number(req.params.commentId);
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0 || !Number.isInteger(commentId) || commentId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const info = authDb
+      .prepare('DELETE FROM feedback_comments WHERE id = ? AND feedback_id = ?')
+      .run(commentId, feedbackId);
+    if (info.changes === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Comentário não encontrado.' } });
+      return;
+    }
+
+    syncLegacyAdminReply(feedbackId, Date.now());
+    res.json({
+      ok: true,
+      feedback: getFeedbackWithDetails(feedbackId, resolved.user.id),
+    });
+  });
+
+  // Strictly ADMIN-ONLY: update feedback triage status and/or append reply
   router.patch('/admin/feedbacks/:id', (req, res) => {
     const resolved = requireAdmin(req, res);
     if (!resolved) return;
@@ -1260,8 +2057,10 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     const existing = authDb
-      .prepare('SELECT id, status, admin_reply FROM user_feedbacks WHERE id = ?')
-      .get(feedbackId) as { id: number; status: string; admin_reply: string | null } | undefined;
+      .prepare('SELECT id, user_id, title, status, admin_reply FROM user_feedbacks WHERE id = ?')
+      .get(feedbackId) as
+      | { id: number; user_id: number; title: string; status: string; admin_reply: string | null }
+      | undefined;
 
     if (!existing) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Feedback não encontrado.' } });
@@ -1281,28 +2080,53 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     const nextStatus = parsed.data.status ?? existing.status;
-    const nextReply =
-      parsed.data.adminReply !== undefined
-        ? parsed.data.adminReply && parsed.data.adminReply.length > 0
-          ? parsed.data.adminReply
-          : null
-        : existing.admin_reply;
+    const statusChanged = nextStatus !== existing.status;
     const now = Date.now();
+
+    let nextReply = existing.admin_reply;
+    if (parsed.data.adminReply !== undefined) {
+      const normalized = parsed.data.adminReply ? parsed.data.adminReply.trim() : '';
+      if (normalized.length > 0 && normalized !== (existing.admin_reply ?? '').trim()) {
+        const cInfo = authDb
+          .prepare(
+            `INSERT INTO feedback_comments (feedback_id, author_user_id, author_role, body, created_at)
+             VALUES (?, ?, 'admin', ?, ?)`
+          )
+          .run(feedbackId, resolved.user.id, normalized, now);
+        const commentId = Number(cInfo.lastInsertRowid);
+        notifyFeedbackOwner({
+          feedbackId,
+          recipientUserId: Number(existing.user_id),
+          actorUserId: resolved.user.id,
+          eventType: 'admin_comment',
+          commentId,
+          previewText: normalized,
+          now,
+        });
+        nextReply = normalized;
+      } else if (normalized.length === 0) {
+        nextReply = null;
+      }
+    }
 
     authDb
       .prepare('UPDATE user_feedbacks SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?')
       .run(nextStatus, nextReply, now, feedbackId);
 
-    const updated = authDb
-      .prepare(
-        `SELECT f.*, u.username, u.display_name, u.avatar_color, u.avatar_url, u.role as user_role
-         FROM user_feedbacks f
-         JOIN users u ON u.id = f.user_id
-         WHERE f.id = ?`
-      )
-      .get(feedbackId) as Parameters<typeof mapFeedbackRow>[0] | undefined;
+    if (statusChanged) {
+      notifyFeedbackOwner({
+        feedbackId,
+        recipientUserId: Number(existing.user_id),
+        actorUserId: resolved.user.id,
+        eventType: 'status_changed',
+        fromStatus: existing.status as FeedbackStatus,
+        toStatus: nextStatus as FeedbackStatus,
+        previewText: existing.title,
+        now,
+      });
+    }
 
-    res.json({ feedback: updated ? mapFeedbackRow(updated) : null });
+    res.json({ feedback: getFeedbackWithDetails(feedbackId, resolved.user.id) });
   });
 
   // Strictly ADMIN-ONLY: delete a feedback item
@@ -1920,4 +2744,233 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     res.json({ ok: true, payload: buildUpdatesPayloadForUser(resolved.user.id, true) });
   });
+
+  // ==================== GLOBAL COUNTDOWN PRESETS ("PREFIXOS") ====================
+
+  router.get('/auth/countdown-presets', (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+    res.json({ presets: listActiveCountdownPresets() });
+  });
+
+  router.post('/admin/countdown-presets', async (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      label: z.string().trim().min(1, 'Informe o nome do prefixo').max(60),
+      title: z.string().trim().min(1, 'Informe o título do evento').max(80),
+      defaultDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data no formato AAAA-MM-DD')
+        .nullable()
+        .optional(),
+      color: z.string().regex(colorRegex).default('#FF7A1F'),
+      pinnedDefault: z.boolean().default(true),
+      applyToAllUsers: z.boolean().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados do modelo inválidos.' },
+      });
+      return;
+    }
+
+    const d = parsed.data;
+    const baseSlug = normalizeUsername(d.label).replace(/\./g, '-') || 'modelo';
+    let presetKey = baseSlug.slice(0, 40);
+    const dup = authDb.prepare('SELECT id FROM countdown_presets WHERE preset_key = ?').get(presetKey);
+    if (dup) {
+      presetKey = `${baseSlug.slice(0, 28)}-${Date.now().toString(36).slice(-4)}`;
+    }
+
+    const maxPosRow = authDb
+      .prepare('SELECT COALESCE(MAX(position), -1) as maxPos FROM countdown_presets WHERE deleted_at IS NULL')
+      .get() as { maxPos: number };
+    const nextPos = Number(maxPosRow.maxPos ?? -1) + 1;
+    const now = Date.now();
+    const defaultDate = d.defaultDate ?? null;
+
+    const info = authDb
+      .prepare(
+        `INSERT INTO countdown_presets
+          (preset_key, label, title, default_date, color, pinned_default, position, sync_to_users, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      )
+      .run(
+        presetKey,
+        d.label,
+        d.title,
+        defaultDate,
+        d.color,
+        d.pinnedDefault ? 1 : 0,
+        nextPos,
+        d.applyToAllUsers ? 1 : 0,
+        now,
+        now
+      );
+
+    authDb
+      .prepare('INSERT OR IGNORE INTO countdown_preset_seed_history (preset_key, applied_at) VALUES (?, ?)')
+      .run(presetKey, now);
+
+    let updatedWorkspaces = 0;
+    if (d.applyToAllUsers && defaultDate) {
+      updatedWorkspaces = await propagatePresetAcrossAllWorkspaces({
+        presetKey,
+        title: d.title,
+        defaultDate,
+        color: d.color,
+        pinnedDefault: d.pinnedDefault ? 1 : 0,
+        matchTitles: [d.title, d.label],
+        mode: 'upsert',
+        updatePinned: true,
+      });
+    }
+
+    const createdRow = authDb
+      .prepare('SELECT * FROM countdown_presets WHERE id = ?')
+      .get(Number(info.lastInsertRowid)) as RawCountdownPresetRow;
+
+    res.status(201).json({
+      preset: mapCountdownPresetRow(createdRow),
+      presets: listActiveCountdownPresets(),
+      updatedWorkspaces,
+    });
+  });
+
+  router.patch('/admin/countdown-presets/:id', async (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const existing = authDb
+      .prepare('SELECT * FROM countdown_presets WHERE id = ? AND deleted_at IS NULL')
+      .get(id) as RawCountdownPresetRow | undefined;
+    if (!existing) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Modelo de contagem não encontrado.' } });
+      return;
+    }
+
+    const schema = z.object({
+      label: z.string().trim().min(1, 'Informe o nome do prefixo').max(60).optional(),
+      title: z.string().trim().min(1, 'Informe o título do evento').max(80).optional(),
+      defaultDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Informe a data no formato AAAA-MM-DD')
+        .nullable()
+        .optional(),
+      color: z.string().regex(colorRegex).optional(),
+      pinnedDefault: z.boolean().optional(),
+      applyToAllUsers: z.boolean().default(true),
+      addIfMissing: z.boolean().default(true),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message || 'Dados inválidos.' },
+      });
+      return;
+    }
+
+    const d = parsed.data;
+    const nextLabel = d.label ?? existing.label;
+    const nextTitle = d.title ?? existing.title;
+    const nextDefaultDate = d.defaultDate !== undefined ? d.defaultDate : existing.default_date;
+    const nextColor = d.color ?? existing.color;
+    const nextPinnedDefault =
+      d.pinnedDefault !== undefined ? (d.pinnedDefault ? 1 : 0) : Number(existing.pinned_default ?? 1);
+    const nextSyncToUsers = d.applyToAllUsers ? 1 : Number(existing.sync_to_users ?? 0);
+    const now = Date.now();
+
+    authDb
+      .prepare(
+        `UPDATE countdown_presets
+         SET label = ?, title = ?, default_date = ?, color = ?, pinned_default = ?, sync_to_users = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(nextLabel, nextTitle, nextDefaultDate, nextColor, nextPinnedDefault, nextSyncToUsers, now, id);
+
+    let updatedWorkspaces = 0;
+    if (d.applyToAllUsers) {
+      updatedWorkspaces = await propagatePresetAcrossAllWorkspaces({
+        presetKey: existing.preset_key,
+        title: nextTitle,
+        defaultDate: nextDefaultDate ?? null,
+        color: nextColor,
+        pinnedDefault: nextPinnedDefault,
+        matchTitles: [existing.title, existing.label, nextTitle, nextLabel],
+        mode: d.addIfMissing && nextDefaultDate ? 'upsert' : 'update_only',
+        updatePinned: d.pinnedDefault !== undefined,
+      });
+    }
+
+    const updatedRow = authDb
+      .prepare('SELECT * FROM countdown_presets WHERE id = ?')
+      .get(id) as RawCountdownPresetRow;
+
+    res.json({
+      preset: mapCountdownPresetRow(updatedRow),
+      presets: listActiveCountdownPresets(),
+      updatedWorkspaces,
+    });
+  });
+
+  router.delete('/admin/countdown-presets/:id', async (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Identificador inválido.' } });
+      return;
+    }
+
+    const existing = authDb
+      .prepare('SELECT * FROM countdown_presets WHERE id = ? AND deleted_at IS NULL')
+      .get(id) as RawCountdownPresetRow | undefined;
+    if (!existing) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Modelo de contagem não encontrado.' } });
+      return;
+    }
+
+    const syncDeleteParam = req.query.syncDelete;
+    const applyToAllUsers =
+      syncDeleteParam !== undefined
+        ? syncDeleteParam !== 'false' && syncDeleteParam !== '0'
+        : req.body?.applyToAllUsers !== false;
+
+    const now = Date.now();
+    authDb
+      .prepare(
+        'UPDATE countdown_presets SET deleted_at = ?, sync_to_users = ?, updated_at = ? WHERE id = ?'
+      )
+      .run(now, applyToAllUsers ? 1 : Number(existing.sync_to_users ?? 0), now, id);
+
+    let updatedWorkspaces = 0;
+    if (applyToAllUsers) {
+      updatedWorkspaces = await propagatePresetAcrossAllWorkspaces({
+        presetKey: existing.preset_key,
+        title: existing.title,
+        defaultDate: existing.default_date ?? null,
+        color: existing.color,
+        pinnedDefault: Number(existing.pinned_default ?? 1),
+        matchTitles: [existing.title, existing.label],
+        mode: 'delete',
+      });
+    }
+
+    res.json({
+      ok: true,
+      presets: listActiveCountdownPresets(),
+      updatedWorkspaces,
+    });
+  });
 }
+

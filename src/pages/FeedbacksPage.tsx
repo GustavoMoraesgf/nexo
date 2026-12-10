@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bug,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Lightbulb,
@@ -15,7 +16,7 @@ import {
 import { api, ApiError } from '../lib/api';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { useAppStore } from '../stores/useAppStore';
-import type { FeedbackCategory, FeedbackStatus, UserFeedbackRecord } from '../shared/types';
+import type { FeedbackCategory, FeedbackCommentRecord, FeedbackStatus, UserFeedbackRecord } from '../shared/types';
 
 const CATEGORY_OPTIONS: Array<{
   value: FeedbackCategory;
@@ -99,7 +100,8 @@ function formatDateTimeBR(ts: number): string {
 }
 
 export function FeedbacksPage() {
-  const { currentUser, navigate, pushToast } = useAppStore();
+  const { currentUser, navigate, pushToast, route, feedbacksVersion, markFeedbackNotificationsRead } =
+    useAppStore();
 
   const [category, setCategory] = useState<FeedbackCategory>('melhoria');
   const [title, setTitle] = useState('');
@@ -110,25 +112,84 @@ export function FeedbacksPage() {
 
   const [myFeedbacks, setMyFeedbacks] = useState<UserFeedbackRecord[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [sendingReplyId, setSendingReplyId] = useState<number | null>(null);
+  const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  const loadMine = useCallback(async () => {
-    setLoadingList(true);
+  const focusedFeedbackId = useMemo(() => {
+    const query = route.split('?')[1] || '';
+    const raw = Number(new URLSearchParams(query).get('feedback') || 0);
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  }, [route]);
+
+  const totalUnreadCount = useMemo(
+    () => myFeedbacks.reduce((sum, fb) => sum + (fb.unread_notifications_count || 0), 0),
+    [myFeedbacks]
+  );
+
+  const loadMine = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingList(true);
+      try {
+        const res = await api.get<{ feedbacks: UserFeedbackRecord[] }>('/auth/feedbacks/mine');
+        setMyFeedbacks(res.feedbacks || []);
+      } catch (err) {
+        if (!silent) {
+          pushToast({
+            message: err instanceof ApiError ? err.message : 'Não foi possível carregar seus feedbacks.',
+            tone: 'error',
+          });
+        }
+      } finally {
+        if (!silent) setLoadingList(false);
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    void loadMine(false);
+  }, [loadMine]);
+
+  useEffect(() => {
+    if (feedbacksVersion === 0) return;
+    void loadMine(true);
+  }, [feedbacksVersion, loadMine]);
+
+  useEffect(() => {
+    if (!focusedFeedbackId || loadingList) return;
+    const el = cardRefs.current[focusedFeedbackId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [focusedFeedbackId, loadingList, myFeedbacks.length]);
+
+  const handleSendFollowUp = async (feedbackId: number) => {
+    const draft = (replyDrafts[feedbackId] || '').trim();
+    if (!draft) return;
+    setSendingReplyId(feedbackId);
     try {
-      const res = await api.get<{ feedbacks: UserFeedbackRecord[] }>('/auth/feedbacks/mine');
-      setMyFeedbacks(res.feedbacks || []);
+      const res = await api.post<{ comment: FeedbackCommentRecord | null; feedback: UserFeedbackRecord | null }>(
+        `/auth/feedbacks/${feedbackId}/comments`,
+        { body: draft }
+      );
+      setReplyDrafts((prev) => ({ ...prev, [feedbackId]: '' }));
+      if (res.feedback) {
+        setMyFeedbacks((prev) => prev.map((item) => (item.id === feedbackId ? res.feedback! : item)));
+      } else {
+        await loadMine(true);
+      }
+      void markFeedbackNotificationsRead({ feedbackId, scope: 'user' });
+      pushToast({ message: 'Comentário enviado ao administrador.', tone: 'success' });
     } catch (err) {
       pushToast({
-        message: err instanceof ApiError ? err.message : 'Não foi possível carregar seus feedbacks.',
+        message: err instanceof ApiError ? err.message : 'Não foi possível enviar o comentário.',
         tone: 'error',
       });
     } finally {
-      setLoadingList(false);
+      setSendingReplyId(null);
     }
-  }, [pushToast]);
-
-  useEffect(() => {
-    void loadMine();
-  }, [loadMine]);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -352,16 +413,28 @@ export function FeedbacksPage() {
 
         {/* User's Own History */}
         <div className="lg:col-span-6 rounded-[24px] liquid-glass p-5 sm:p-6 space-y-4 border border-[var(--border-hairline)]">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-display font-bold">Meus feedbacks enviados</h2>
               <p className="text-xs text-[var(--text-tertiary)]">
                 Somente você e o administrador visualizam seus envios.
               </p>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold">
-              {myFeedbacks.length}
-            </span>
+            <div className="flex items-center gap-2">
+              {totalUnreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void markFeedbackNotificationsRead({ scope: 'user' })}
+                  className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold inline-flex items-center gap-1 hover:opacity-90"
+                >
+                  <CheckCheck className="w-3 h-3" />
+                  <span>Marcar lidas ({totalUnreadCount})</span>
+                </button>
+              )}
+              <span className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold">
+                {myFeedbacks.length}
+              </span>
+            </div>
           </div>
 
           {loadingList ? (
@@ -377,16 +450,45 @@ export function FeedbacksPage() {
               </p>
             </div>
           ) : (
-            <div className="space-y-3 max-h-[620px] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-[680px] overflow-y-auto pr-1">
               {myFeedbacks.map((fb) => {
                 const catMeta = CATEGORY_OPTIONS.find((c) => c.value === fb.category) || CATEGORY_OPTIONS[0];
                 const CatIcon = catMeta.icon;
                 const statusInfo = STATUS_META[fb.status] || STATUS_META.novo;
+                const isFocused = focusedFeedbackId === fb.id;
+                const hasUnread = (fb.unread_notifications_count ?? 0) > 0;
+                const threadComments: FeedbackCommentRecord[] =
+                  fb.comments && fb.comments.length > 0
+                    ? fb.comments
+                    : fb.admin_reply
+                      ? [
+                          {
+                            id: -fb.id,
+                            feedback_id: fb.id,
+                            author_user_id: 0,
+                            author_username: 'admin',
+                            author_display_name: 'Administrador',
+                            author_avatar_color: '#FF7A1F',
+                            author_role: 'admin',
+                            body: fb.admin_reply,
+                            created_at: fb.updated_at,
+                          },
+                        ]
+                      : [];
+                const followUpDraft = replyDrafts[fb.id] ?? '';
+                const sendingThis = sendingReplyId === fb.id;
 
                 return (
                   <div
                     key={fb.id}
-                    className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-4 space-y-2.5"
+                    ref={(el) => {
+                      cardRefs.current[fb.id] = el;
+                    }}
+                    className={`rounded-2xl bg-[var(--surface-2)]/70 border p-4 space-y-3 transition-colors ${
+                      isFocused || hasUnread
+                        ? 'border-[var(--accent)]/60 ring-1 ring-[var(--accent)]/20'
+                        : 'border-[var(--border-hairline)]'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
@@ -395,17 +497,31 @@ export function FeedbacksPage() {
                         {fb.page_context && (
                           <span className="text-[var(--text-tertiary)] font-normal">· {fb.page_context}</span>
                         )}
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${statusInfo.toneClass}`}
-                      >
-                        {fb.status === 'implementado' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : (
-                          <Clock className="w-3 h-3" />
+                        {hasUnread && (
+                          <span className="text-[var(--accent)] font-semibold">· Nova atualização</span>
                         )}
-                        {statusInfo.label}
                       </span>
+                      <div className="flex items-center gap-2">
+                        {hasUnread && (
+                          <button
+                            type="button"
+                            onClick={() => void markFeedbackNotificationsRead({ feedbackId: fb.id, scope: 'user' })}
+                            className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                          >
+                            Marcar lida
+                          </button>
+                        )}
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${statusInfo.toneClass}`}
+                        >
+                          {fb.status === 'implementado' ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <Clock className="w-3 h-3" />
+                          )}
+                          {statusInfo.label}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="space-y-1">
@@ -423,17 +539,83 @@ export function FeedbacksPage() {
                       </p>
                     </div>
 
-                    {fb.admin_reply && (
-                      <div className="rounded-xl bg-[var(--accent-soft)]/70 border border-[var(--accent)]/30 p-3 space-y-1">
-                        <div className="text-[11px] font-semibold text-[var(--accent)] flex items-center gap-1">
-                          <ShieldCheck className="w-3.5 h-3.5" /> Resposta do administrador
+                    {threadComments.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)]/70 space-y-2">
+                        <div className="text-[11px] font-semibold text-[var(--text-tertiary)] flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" />
+                          <span>
+                            Acompanhamento ({threadComments.length} comentário{threadComments.length > 1 ? 's' : ''})
+                          </span>
                         </div>
-                        <p className="text-xs text-[var(--text-primary)] whitespace-pre-wrap">{fb.admin_reply}</p>
+                        <div className="space-y-2">
+                          {threadComments.map((comment) => {
+                            const isAdminAuthor = comment.author_role === 'admin';
+                            return (
+                              <div
+                                key={comment.id}
+                                className={`pl-3 border-l-2 space-y-0.5 ${
+                                  isAdminAuthor ? 'border-[var(--accent)]/75' : 'border-[var(--border-hairline)]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span
+                                    className={`font-semibold ${
+                                      isAdminAuthor ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
+                                    }`}
+                                  >
+                                    {isAdminAuthor ? 'Administrador' : 'Você'}
+                                  </span>
+                                  <span className="text-[10.5px] font-mono-tabular text-[var(--text-tertiary)]">
+                                    {formatDateTimeBR(comment.created_at)}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                                  {comment.body}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
-                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center justify-between pt-1">
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        maxLength={1500}
+                        value={followUpDraft}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({
+                            ...prev,
+                            [fb.id]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSendFollowUp(fb.id);
+                          }
+                        }}
+                        placeholder="Adicionar comentário neste feedback..."
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-[var(--surface-1)]/70 border border-[var(--border-hairline)] focus:border-[var(--accent)] focus:outline-none text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={sendingThis || followUpDraft.trim().length === 0}
+                        onClick={() => void handleSendFollowUp(fb.id)}
+                        aria-label="Enviar comentário"
+                        className="px-3 py-1.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 shrink-0"
+                      >
+                        <Send className="w-3 h-3 text-[var(--accent)]" />
+                        <span>{sendingThis ? 'Enviando...' : 'Responder'}</span>
+                      </button>
+                    </div>
+
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center justify-between pt-0.5">
                       <span>Enviado em {formatDateTimeBR(fb.created_at)}</span>
+                      {fb.updated_at > fb.created_at && (
+                        <span>Atualizado em {formatDateTimeBR(fb.updated_at)}</span>
+                      )}
                     </div>
                   </div>
                 );

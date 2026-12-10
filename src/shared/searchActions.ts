@@ -57,6 +57,7 @@ export type ActionIconName =
   | 'Smartphone'
   | 'Upload'
   | 'ShieldAlert'
+  | 'HelpCircle'
   | 'Download';
 
 export type ActionParamKey = 'title' | 'date' | 'time' | 'endTime' | 'duration' | 'subject' | 'number' | 'range';
@@ -1334,6 +1335,18 @@ export const ACTIONS: ActionDefinition[] = [
     verbs: ['open'],
     nouns: NOUN_SYNONYMS.lixeira,
     run: (deps) => deps.navigate('/lixeira'),
+  },
+  {
+    id: 'open-how-it-works',
+    label: 'Abrir Como Funciona',
+    subtitle: 'Guia completo dos módulos, algoritmos e cronogramas',
+    group: 'Abrir',
+    icon: 'HelpCircle',
+    verbs: ['open'],
+    nouns: ['como funciona', 'guia do sistema', 'manual', 'ajuda', 'tutorial', 'explicacao', 'onboarding'],
+    extraKeywords: ['como funciona cada parte', 'cronograma por tempo', 'guia nexo'],
+    primaryRankBoost: 9,
+    run: (deps) => deps.navigate('/como-funciona'),
   },
 
   // ============ GAMIFICAÇÃO ============

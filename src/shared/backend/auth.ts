@@ -47,6 +47,8 @@ export interface AuthUserRow {
   access_count?: number;
   desktop_access_count?: number;
   mobile_access_count?: number;
+  total_site_time_sec?: number;
+  onboarding_seen_at?: number | null;
   last_seen_at?: number | null;
   last_device_type?: 'desktop' | 'mobile' | null;
   deleted_at: number | null;
@@ -196,6 +198,32 @@ export function initAuthSchema(authDb: DbLike): void {
     CREATE INDEX IF NOT EXISTS idx_user_feedbacks_user ON user_feedbacks(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_user_feedbacks_status ON user_feedbacks(status, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS feedback_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      feedback_id INTEGER NOT NULL REFERENCES user_feedbacks(id) ON DELETE CASCADE,
+      author_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      author_role TEXT NOT NULL DEFAULT 'admin',
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_comments_feedback ON feedback_comments(feedback_id, created_at ASC, id ASC);
+
+    CREATE TABLE IF NOT EXISTS feedback_notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recipient_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      feedback_id INTEGER NOT NULL REFERENCES user_feedbacks(id) ON DELETE CASCADE,
+      actor_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      event_type TEXT NOT NULL,
+      from_status TEXT,
+      to_status TEXT,
+      comment_id INTEGER REFERENCES feedback_comments(id) ON DELETE CASCADE,
+      preview_text TEXT,
+      read_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_feedback_notifications_recipient ON feedback_notifications(recipient_user_id, read_at, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_feedback_notifications_feedback ON feedback_notifications(feedback_id);
+
     CREATE TABLE IF NOT EXISTS app_updates (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT NOT NULL UNIQUE,
@@ -248,6 +276,27 @@ export function initAuthSchema(authDb: DbLike): void {
     );
     CREATE INDEX IF NOT EXISTS idx_app_survey_responses_survey ON app_survey_responses(survey_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_app_survey_responses_user ON app_survey_responses(user_id);
+
+    CREATE TABLE IF NOT EXISTS countdown_presets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      preset_key TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      title TEXT NOT NULL,
+      default_date TEXT,
+      color TEXT NOT NULL DEFAULT '#FF7A1F',
+      pinned_default INTEGER NOT NULL DEFAULT 1,
+      position INTEGER NOT NULL DEFAULT 0,
+      sync_to_users INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_countdown_presets_order ON countdown_presets(deleted_at, position ASC, id ASC);
+
+    CREATE TABLE IF NOT EXISTS countdown_preset_seed_history (
+      preset_key TEXT PRIMARY KEY,
+      applied_at INTEGER NOT NULL
+    );
   `);
 
   const usersCols = authDb.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
@@ -270,6 +319,13 @@ export function initAuthSchema(authDb: DbLike): void {
   if (!userColSet.has('last_device_type')) {
     authDb.exec('ALTER TABLE users ADD COLUMN last_device_type TEXT');
   }
+  if (!userColSet.has('total_site_time_sec')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN total_site_time_sec INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('onboarding_seen_at')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN onboarding_seen_at INTEGER');
+    authDb.exec('UPDATE users SET onboarding_seen_at = last_login_at WHERE onboarding_seen_at IS NULL AND last_login_at IS NOT NULL');
+  }
 
   const sessionCols = authDb.prepare('PRAGMA table_info(auth_sessions)').all() as Array<{ name: string }>;
   if (!sessionCols.some((c) => c.name === 'device_type')) {
@@ -283,6 +339,40 @@ export function initAuthSchema(authDb: DbLike): void {
 
   ensureAuthSeed(authDb);
   ensureUpdatesSeed(authDb);
+  ensureCountdownPresetsSeed(authDb);
+
+  // Idempotent backfill: preserve legacy user_feedbacks.admin_reply inside feedback_comments
+  const legacyReplies = authDb
+    .prepare(
+      `SELECT f.id, f.user_id, f.admin_reply, f.updated_at, f.created_at
+       FROM user_feedbacks f
+       WHERE f.admin_reply IS NOT NULL
+         AND TRIM(f.admin_reply) != ''
+         AND NOT EXISTS (
+           SELECT 1 FROM feedback_comments fc WHERE fc.feedback_id = f.id
+         )`
+    )
+    .all() as Array<{
+    id: number;
+    user_id: number;
+    admin_reply: string;
+    updated_at: number | null;
+    created_at: number;
+  }>;
+
+  if (legacyReplies.length > 0) {
+    const primaryAdmin = authDb
+      .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL ORDER BY id ASC LIMIT 1")
+      .get() as { id: number } | undefined;
+    const insertBackfill = authDb.prepare(
+      `INSERT INTO feedback_comments (feedback_id, author_user_id, author_role, body, created_at)
+       VALUES (?, ?, 'admin', ?, ?)`
+    );
+    for (const row of legacyReplies) {
+      const authorId = primaryAdmin?.id ?? row.user_id;
+      insertBackfill.run(row.id, authorId, row.admin_reply.trim(), row.updated_at ?? row.created_at);
+    }
+  }
 }
 
 export function ensureUpdatesSeed(authDb: DbLike): void {
@@ -295,6 +385,21 @@ export function ensureUpdatesSeed(authDb: DbLike): void {
 
   const baseNow = Date.now();
   const seeds = [
+    {
+      slug: '2026-12-fuvest-tempo-ranking-guia',
+      version_label: 'Novidade · Grande Atualização',
+      title: 'FUVEST Completa, Cronograma por Tempo, Ranking com Gamificação e Guia do Sistema',
+      summary:
+        'O Nexo agora oferece suporte completo à FUVEST (1ª e 2ª fases + redação), um novo Cronograma por Tempo sem horários fixos, Ranking integrado com XP/Nível/Conquistas e a central Como Funciona.',
+      highlights: [
+        'Banca FUVEST (USP): suporte em Provas Anteriores, Simulados, Edital e Redação com critérios ponderados oficiais e cálculo de nota final.',
+        'Cronograma por Tempo: organize seu dia por blocos de 1º Tempo, 2º Tempo, Intervalo e duração flexível (1h, 2h, 3h...) sem depender de relógio fixo.',
+        'Ranking Renovado: Classificação Geral focada no Top 5 (expansível para todos), Comparativo Visual ampliado para Top 10 e integração completa com Nível, XP e Conquistas.',
+        'Nova página Como Funciona: guia interativo explicando todos os módulos, algoritmos de revisão espaçada e fluxo completo da plataforma.',
+      ],
+      category: 'recurso',
+      published_at: baseNow + 3_000,
+    },
     {
       slug: '2026-12-frentes-edital-cronograma',
       version_label: 'Novidade · Frentes',
@@ -397,6 +502,159 @@ export function ensureUpdatesSeed(authDb: DbLike): void {
   }
 }
 
+export function ensureCountdownPresetsSeed(authDb: DbLike): void {
+  const now = Date.now();
+  const defaults: Array<{
+    preset_key: string;
+    label: string;
+    title: string;
+    default_date: string | null;
+    color: string;
+    pinned_default: number;
+    position: number;
+    sync_to_users: number;
+  }> = [
+    {
+      preset_key: 'enem-dia-1',
+      label: 'ENEM — 1º dia',
+      title: 'ENEM — 1º dia',
+      default_date: '2027-11-07',
+      color: '#8BC34A',
+      pinned_default: 1,
+      position: 0,
+      sync_to_users: 1,
+    },
+    {
+      preset_key: 'enem-dia-2',
+      label: 'ENEM — 2º dia',
+      title: 'ENEM — 2º dia',
+      default_date: '2027-11-14',
+      color: '#4DA3FF',
+      pinned_default: 1,
+      position: 1,
+      sync_to_users: 1,
+    },
+    {
+      preset_key: 'unirv-medicina',
+      label: 'UNIRV Medicina',
+      title: 'Prova UNIRV Medicina',
+      default_date: null,
+      color: '#FF7A1F',
+      pinned_default: 1,
+      position: 2,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'ufg-vestibular',
+      label: 'UFG Vestibular',
+      title: 'Vestibular UFG',
+      default_date: null,
+      color: '#EC407A',
+      pinned_default: 1,
+      position: 3,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'fuvest-2027-f1',
+      label: 'FUVEST 2027 — 1ª Fase',
+      title: 'FUVEST 2027 — 1ª Fase',
+      default_date: '2026-11-01',
+      color: '#F59E0B',
+      pinned_default: 1,
+      position: 4,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'fuvest-2027-f2d1',
+      label: 'FUVEST 2027 — 2ª Fase D1',
+      title: 'FUVEST 2027 — 2ª Fase Dia 1',
+      default_date: '2026-12-06',
+      color: '#F59E0B',
+      pinned_default: 1,
+      position: 5,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'fuvest-2027-f2d2',
+      label: 'FUVEST 2027 — 2ª Fase D2',
+      title: 'FUVEST 2027 — 2ª Fase Dia 2',
+      default_date: '2026-12-07',
+      color: '#F59E0B',
+      pinned_default: 1,
+      position: 6,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'fuvest-2027-chamada1',
+      label: 'FUVEST 2027 — 1ª Chamada',
+      title: 'FUVEST 2027 — 1ª Chamada de Matrícula',
+      default_date: '2027-01-26',
+      color: '#F59E0B',
+      pinned_default: 1,
+      position: 7,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'fuvest-2028-manual',
+      label: 'FUVEST 2028 (data manual)',
+      title: 'FUVEST 2028',
+      default_date: null,
+      color: '#F59E0B',
+      pinned_default: 1,
+      position: 8,
+      sync_to_users: 0,
+    },
+    {
+      preset_key: 'simulado-geral',
+      label: 'Simulado Geral',
+      title: 'Simulado Geral',
+      default_date: null,
+      color: '#A855F7',
+      pinned_default: 1,
+      position: 9,
+      sync_to_users: 0,
+    },
+  ];
+
+  const existingPresets = authDb.prepare('SELECT preset_key FROM countdown_presets').all() as Array<{
+    preset_key: string;
+  }>;
+  const markSeeded = authDb.prepare(
+    'INSERT OR IGNORE INTO countdown_preset_seed_history (preset_key, applied_at) VALUES (?, ?)'
+  );
+  for (const row of existingPresets) {
+    markSeeded.run(row.preset_key, now);
+  }
+
+  const seededRows = authDb.prepare('SELECT preset_key FROM countdown_preset_seed_history').all() as Array<{
+    preset_key: string;
+  }>;
+  const seededSet = new Set(seededRows.map((r) => r.preset_key));
+
+  const insertPreset = authDb.prepare(
+    `INSERT OR IGNORE INTO countdown_presets
+      (preset_key, label, title, default_date, color, pinned_default, position, sync_to_users, deleted_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+  );
+
+  for (const d of defaults) {
+    if (seededSet.has(d.preset_key)) continue;
+    insertPreset.run(
+      d.preset_key,
+      d.label,
+      d.title,
+      d.default_date,
+      d.color,
+      d.pinned_default,
+      d.position,
+      d.sync_to_users,
+      now,
+      now
+    );
+    markSeeded.run(d.preset_key, now);
+  }
+}
+
 export function ensureAuthSeed(authDb: DbLike): void {
   const existingAdmin = authDb
     .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL LIMIT 1")
@@ -445,6 +703,7 @@ export function buildUniqueDbKey(authDb: DbLike, username: string): string {
 
 export function toUserProfilePublic(row: AuthUserRow, hasAdminEnvPasscode = false): UserProfilePublic {
   const needsSetup = !row.password_hash && !(row.role === 'admin' && hasAdminEnvPasscode);
+  const hasSeenOnboarding = row.onboarding_seen_at !== null && row.onboarding_seen_at !== undefined;
   return {
     id: row.id,
     username: row.username,
@@ -454,6 +713,7 @@ export function toUserProfilePublic(row: AuthUserRow, hasAdminEnvPasscode = fals
     avatar_url: row.avatar_url ?? null,
     bio: row.bio,
     needs_setup: needsSetup,
+    has_seen_onboarding: hasSeenOnboarding,
     last_login_at: row.last_login_at,
     created_at: row.created_at,
   };
@@ -561,6 +821,7 @@ export function resolveSessionByToken(
       `SELECT s.*, u.id as u_id, u.username, u.display_name, u.role, u.avatar_color, u.avatar_url, u.bio,
               u.db_key, u.password_hash, u.encrypted_secret, u.last_login_at, u.last_ip, u.last_device,
               u.access_count, u.desktop_access_count, u.mobile_access_count,
+              u.total_site_time_sec, u.onboarding_seen_at,
               u.last_seen_at as u_last_seen_at, u.last_device_type as u_last_device_type,
               u.deleted_at, u.created_at as u_created_at, u.updated_at as u_updated_at
        FROM auth_sessions s
@@ -585,6 +846,8 @@ export function resolveSessionByToken(
       access_count: number;
       desktop_access_count: number;
       mobile_access_count: number;
+      total_site_time_sec: number;
+      onboarding_seen_at: number | null;
       u_last_seen_at: number | null;
       u_last_device_type: 'desktop' | 'mobile' | null;
       deleted_at: number | null;
@@ -642,6 +905,8 @@ export function resolveSessionByToken(
       access_count: Number(row.access_count ?? 0),
       desktop_access_count: Number(row.desktop_access_count ?? 0),
       mobile_access_count: Number(row.mobile_access_count ?? 0),
+      total_site_time_sec: Number(row.total_site_time_sec ?? 0),
+      onboarding_seen_at: row.onboarding_seen_at ?? null,
       last_seen_at: shouldTouch ? now : row.u_last_seen_at ?? lastSeenAt,
       last_device_type: shouldTouch ? nextDeviceType : row.u_last_device_type ?? nextDeviceType,
       deleted_at: row.deleted_at,

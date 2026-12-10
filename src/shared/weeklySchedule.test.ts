@@ -8,15 +8,18 @@ import {
   generateTimeSlotsRange,
   getMondayOfWeekISO,
   normalizeAndSortTimeSlots,
+  numberTempoItems,
   resolveBlockTypeMeta,
   summarizeWeeklySchedule,
+  summarizeWeeklyTempo,
+  tempoTemplatesToComparableEntries,
 } from './weeklySchedule.ts';
 import {
   computeProjectedEndClock,
   formatClockHM,
   resolveExamTargetSeconds,
 } from './examTimers.ts';
-import type { Exam, WeeklyCustomBlockType, WeeklyScheduleEntry } from './types.ts';
+import type { Exam, WeeklyCustomBlockType, WeeklyScheduleEntry, WeeklyTempoTemplate } from './types.ts';
 
 function makeEntry(overrides: Partial<WeeklyScheduleEntry>): WeeklyScheduleEntry {
   return {
@@ -273,3 +276,113 @@ test('resolveExamTargetSeconds honors exam override, custom session setting, and
   assert.equal(formatClockHM(startMs), '11:10');
   assert.equal(computeProjectedEndClock(startMs, 4 * 3600), '15:10');
 });
+
+test('numberTempoItems, tempoTemplatesToComparableEntries, and summarizeWeeklyTempo track numbered tempos and breaks accurately', () => {
+  const templates: WeeklyTempoTemplate[] = [
+    {
+      id: 101,
+      day_of_week: 1,
+      position: 1,
+      kind: 'tempo',
+      title: 'Biologia',
+      duration_min: 60,
+      block_type: 'study',
+      subject_id: 2,
+      subject_name: 'Biologia',
+      subject_color: '#10B981',
+      syllabus_key: null,
+      color: '#10B981',
+      notes: null,
+      priority: 'normal',
+      active: 1,
+      deleted_at: null,
+      created_at: 1000,
+      updated_at: 1000,
+    },
+    {
+      id: 102,
+      day_of_week: 1,
+      position: 2,
+      kind: 'intervalo',
+      title: 'Intervalo',
+      duration_min: 15,
+      block_type: 'study',
+      subject_id: null,
+      subject_name: null,
+      subject_color: null,
+      syllabus_key: null,
+      color: '#64748B',
+      notes: null,
+      priority: 'normal',
+      active: 1,
+      deleted_at: null,
+      created_at: 1000,
+      updated_at: 1000,
+    },
+    {
+      id: 103,
+      day_of_week: 1,
+      position: 3,
+      kind: 'tempo',
+      title: 'Matemática',
+      duration_min: 90,
+      block_type: 'practice',
+      subject_id: 1,
+      subject_name: 'Matemática',
+      subject_color: '#EA6A12',
+      syllabus_key: null,
+      color: '#EA6A12',
+      notes: null,
+      priority: 'high',
+      active: 1,
+      deleted_at: null,
+      created_at: 1000,
+      updated_at: 1000,
+    },
+    {
+      id: 104,
+      day_of_week: 2,
+      position: 1,
+      kind: 'tempo',
+      title: 'Redação',
+      duration_min: 60,
+      block_type: 'essay',
+      subject_id: null,
+      subject_name: null,
+      subject_color: null,
+      syllabus_key: null,
+      color: '#6366F1',
+      notes: null,
+      priority: 'normal',
+      active: 0,
+      deleted_at: null,
+      created_at: 1000,
+      updated_at: 1000,
+    },
+  ];
+
+  const comparable = tempoTemplatesToComparableEntries(templates, '2026-11-30');
+  assert.equal(comparable.length, 3); // active=0 filtered out
+  assert.equal(comparable[0].entry_date, '2026-11-30');
+
+  const numbered = numberTempoItems(comparable);
+  assert.equal(numbered.get(101)?.ordinal, 1);
+  assert.equal(numbered.get(101)?.label, '1º Tempo');
+  assert.equal(numbered.get(102)?.ordinal, 0);
+  assert.equal(numbered.get(102)?.label, 'Intervalo');
+  assert.equal(numbered.get(103)?.ordinal, 2);
+  assert.equal(numbered.get(103)?.label, '2º Tempo');
+
+  comparable[2].status = 'missed';
+  const summary = summarizeWeeklyTempo(comparable, '2026-11-30');
+  assert.equal(summary.totalTempos, 2);
+  assert.equal(summary.totalBreaks, 1);
+  assert.equal(summary.totalStudyMinutes, 150);
+  assert.equal(summary.totalBreakMinutes, 15);
+  assert.equal(summary.totalCompletedMinutes, 60);
+  assert.equal(summary.totalMissedMinutes, 90);
+  assert.equal(summary.doneTempos, 1);
+  assert.equal(summary.missedTempos, 1);
+  assert.equal(summary.adherencePct, 40);
+});
+

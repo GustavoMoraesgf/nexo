@@ -1436,6 +1436,7 @@ export function ErrorsPage() {
                             innerRadius={44}
                             outerRadius={78}
                             paddingAngle={3}
+                            isAnimationActive={false}
                             onClick={(entry) => {
                               const item = entry as unknown as {
                                 reason?: ErrorNote['reason'];

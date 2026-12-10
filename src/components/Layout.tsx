@@ -30,9 +30,10 @@ import {
   Trophy,
   MessageSquarePlus,
   Info,
+  CheckCheck,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { Subject } from '../shared/types';
+import type { FeedbackNotificationRecord, FeedbackStatus, Subject } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
 import { UserAvatar } from './UserAvatar';
 import {
@@ -49,6 +50,7 @@ import { GlobalSearchModal } from './GlobalSearchModal';
 import { PracticeLogModal } from './PracticeLogModal';
 import { BackupReminderModal } from './BackupReminderModal';
 import { UpdatesModal } from './UpdatesModal';
+import { OnboardingGuideModal } from './OnboardingGuideModal';
 import { DOCK_ICON_MAP, DockCustomizerModal } from './DockCustomizerModal';
 import { OfflineIndicator, PWAInstallButton, PWAInstallModal } from './PWAInstallUI';
 import { StudiconDisplay } from './StudiconDisplay';
@@ -107,11 +109,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
     logout,
     updatesPayload,
     setUpdatesModalOpen,
+    feedbackNotificationsPayload,
+    markFeedbackNotificationsRead,
   } = useAppStore();
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [newMenuPos, setNewMenuPos] = useState<PopoverPositionResult | null>(null);
   const newBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [feedbackMenuOpen, setFeedbackMenuOpen] = useState(false);
+  const [feedbackMenuPos, setFeedbackMenuPos] = useState<PopoverPositionResult | null>(null);
+  const feedbackBtnRef = useRef<HTMLButtonElement | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [accountMenuPos, setAccountMenuPos] = useState<PopoverPositionResult | null>(null);
   const accountBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -119,6 +126,55 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [pwaModalOpen, setPwaModalOpen] = useState(false);
   const [focusPureMode, setFocusPureMode] = useState(false);
   const [focusSubjects, setFocusSubjects] = useState<Subject[]>([]);
+
+  const feedbackUnreadCount = feedbackNotificationsPayload?.unreadCount ?? 0;
+  const feedbackUnreadAdminCount = feedbackNotificationsPayload?.unreadAdminCount ?? 0;
+  const feedbackUnreadUserCount = feedbackNotificationsPayload?.unreadUserCount ?? 0;
+  const feedbackNotifications = feedbackNotificationsPayload?.notifications ?? [];
+
+  const FEEDBACK_STATUS_LABEL_SHORT: Record<FeedbackStatus, string> = {
+    novo: 'Novo',
+    em_analise: 'Em análise',
+    planejado: 'Planejado',
+    implementado: 'Implementado',
+    arquivado: 'Arquivado',
+  };
+
+  const formatFeedbackNotifTime = (ts: number): string => {
+    const diffMin = Math.floor((Date.now() - ts) / 60_000);
+    if (diffMin < 1) return 'agora';
+    if (diffMin < 60) return `${diffMin}m`;
+    const diffHours = Math.floor(diffMin / 60);
+    if (diffHours < 24) return `${diffHours}h`;
+    try {
+      return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(new Date(ts));
+    } catch {
+      return '';
+    }
+  };
+
+  const describeFeedbackNotification = (n: FeedbackNotificationRecord): { label: string; route: string } => {
+    const isAdminInbox = n.event_type === 'new_feedback' || n.event_type === 'user_comment';
+    const targetRoute = isAdminInbox
+      ? `/admin?tab=feedbacks&feedback=${n.feedback_id}`
+      : `/feedbacks?feedback=${n.feedback_id}`;
+
+    if (n.event_type === 'new_feedback') {
+      return { label: `Novo feedback · ${n.actor_display_name || 'Usuário'}`, route: targetRoute };
+    }
+    if (n.event_type === 'user_comment') {
+      return { label: `Comentário · ${n.actor_display_name || 'Usuário'}`, route: targetRoute };
+    }
+    if (n.event_type === 'admin_comment') {
+      return { label: 'Resposta do administrador', route: targetRoute };
+    }
+    const fromLabel = n.from_status ? FEEDBACK_STATUS_LABEL_SHORT[n.from_status] : null;
+    const toLabel = FEEDBACK_STATUS_LABEL_SHORT[n.to_status || n.feedback_status];
+    return {
+      label: fromLabel ? `Status: ${fromLabel} → ${toLabel}` : `Status: ${toLabel}`,
+      route: targetRoute,
+    };
+  };
 
   React.useEffect(() => {
     if (!focusModeOpen || runningTimer) return;
@@ -129,6 +185,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   }, [focusModeOpen, runningTimer]);
 
   const toggleNewMenu = () => {
+    setFeedbackMenuOpen(false);
+    setAccountMenuOpen(false);
     setNewMenuOpen((prev) => {
       const next = !prev;
       if (next && newBtnRef.current) {
@@ -181,8 +239,62 @@ export function Layout({ children }: { children: React.ReactNode }) {
     };
   }, [newMenuOpen]);
 
+  const handleFeedbackBarClick = () => {
+    if (feedbackUnreadCount === 0 && feedbackNotifications.length === 0) {
+      navigate('/feedbacks');
+      return;
+    }
+    setNewMenuOpen(false);
+    setAccountMenuOpen(false);
+    setFeedbackMenuOpen((prev) => {
+      const next = !prev;
+      if (next && feedbackBtnRef.current) {
+        setFeedbackMenuPos(
+          computePopoverPosition(
+            feedbackBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            340,
+            340,
+            'right'
+          )
+        );
+      }
+      return next;
+    });
+  };
+
+  React.useEffect(() => {
+    if (!feedbackMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFeedbackMenuOpen(false);
+      }
+    };
+    const onReposition = () => {
+      if (feedbackBtnRef.current) {
+        setFeedbackMenuPos(
+          computePopoverPosition(
+            feedbackBtnRef.current.getBoundingClientRect(),
+            { width: window.innerWidth, height: window.innerHeight },
+            340,
+            340,
+            'right'
+          )
+        );
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onReposition);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onReposition);
+    };
+  }, [feedbackMenuOpen]);
+
   const toggleAccountMenu = () => {
     setNewMenuOpen(false);
+    setFeedbackMenuOpen(false);
     setAccountMenuOpen((prev) => {
       const next = !prev;
       if (next && accountBtnRef.current) {
@@ -191,7 +303,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             accountBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
             260,
-            245,
+            280,
             'right'
           )
         );
@@ -215,7 +327,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             accountBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
             260,
-            245,
+            280,
             'right'
           )
         );
@@ -778,22 +890,189 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   )}
                 </motion.button>
 
-                <motion.button
-                  type="button"
-                  aria-label="Feedbacks e sugestões"
-                  title="Enviar feedback"
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={IOS_ICON_SPRING}
-                  onClick={() => navigate('/feedbacks')}
-                  className={`flex p-1.5 sm:p-2 rounded-full transition-colors shrink-0 ${
-                    isActive('/feedbacks')
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60'
-                  }`}
-                >
-                  <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </motion.button>
+                <div className="relative shrink-0">
+                  <motion.button
+                    ref={feedbackBtnRef}
+                    type="button"
+                    aria-label="Feedbacks e sugestões"
+                    aria-expanded={feedbackMenuOpen}
+                    aria-haspopup={feedbackNotifications.length > 0 ? 'menu' : undefined}
+                    title={
+                      feedbackUnreadCount > 0
+                        ? `Feedbacks (${feedbackUnreadCount} notificaç${feedbackUnreadCount > 1 ? 'ões' : 'ão'})`
+                        : 'Feedbacks e sugestões'
+                    }
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.9 }}
+                    transition={IOS_ICON_SPRING}
+                    onClick={handleFeedbackBarClick}
+                    className={`relative flex p-1.5 sm:p-2 rounded-full transition-colors shrink-0 ${
+                      isActive('/feedbacks') || feedbackMenuOpen
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60'
+                    }`}
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                    {feedbackUnreadCount > 0 && (
+                      <span
+                        aria-label={`${feedbackUnreadCount} não lidas`}
+                        className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] ring-2 ring-[var(--surface-1)] text-[9.5px] leading-none font-mono-tabular font-bold flex items-center justify-center"
+                      >
+                        {feedbackUnreadCount > 9 ? '9+' : feedbackUnreadCount}
+                      </span>
+                    )}
+                  </motion.button>
+
+                  {typeof document !== 'undefined' &&
+                    createPortal(
+                      <AnimatePresence>
+                        {feedbackMenuOpen && feedbackMenuPos && (
+                          <div
+                            key="feedback-menu-dismiss"
+                            className="fixed inset-0 z-[89]"
+                            onClick={() => setFeedbackMenuOpen(false)}
+                          />
+                        )}
+                        {feedbackMenuOpen && feedbackMenuPos && (
+                          <motion.div
+                            key="feedback-menu-popover"
+                            role="menu"
+                            aria-label="Notificações de feedbacks"
+                            initial={{ opacity: 0, scale: 0.93, y: -6 }}
+                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                            exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                            transition={IOS_SHEET_SPRING}
+                            style={{
+                              position: 'fixed',
+                              top: feedbackMenuPos.top,
+                              left: feedbackMenuPos.left,
+                              width: feedbackMenuPos.minWidth,
+                              transformOrigin: 'top right',
+                              zIndex: 90,
+                            }}
+                            className="rounded-2xl liquid-popover p-2.5 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 pb-1.5 border-b border-[var(--border-hairline)]/60">
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold truncate">Barra de feedbacks</div>
+                                <div className="text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular">
+                                  {feedbackUnreadCount > 0
+                                    ? `${feedbackUnreadCount} não lida${feedbackUnreadCount > 1 ? 's' : ''}`
+                                    : 'Tudo lido'}
+                                </div>
+                              </div>
+                              {feedbackUnreadCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => void markFeedbackNotificationsRead({ all: true })}
+                                  className="px-2 py-1 rounded-full text-[10.5px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <CheckCheck className="w-3 h-3" />
+                                  <span>Marcar lidas</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {feedbackNotifications.length === 0 ? (
+                              <div className="px-2 py-4 text-center text-[11px] text-[var(--text-tertiary)]">
+                                Nenhuma notificação recente.
+                              </div>
+                            ) : (
+                              <div className="space-y-1 max-h-64 overflow-y-auto pr-0.5">
+                                {feedbackNotifications.slice(0, 8).map((n) => {
+                                  const meta = describeFeedbackNotification(n);
+                                  const isUnread = n.read_at === null;
+                                  return (
+                                    <button
+                                      key={n.id}
+                                      type="button"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setFeedbackMenuOpen(false);
+                                        if (isUnread) {
+                                          void markFeedbackNotificationsRead({ notificationIds: [n.id] });
+                                        }
+                                        navigate(meta.route);
+                                      }}
+                                      className={`w-full text-left px-2.5 py-2 rounded-xl transition-colors flex items-start gap-2 ${
+                                        isUnread
+                                          ? 'bg-[var(--accent-soft)]/55 hover:bg-[var(--accent-soft)]'
+                                          : 'hover:bg-[var(--surface-2)]/70'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          isUnread ? 'bg-[var(--accent)]' : 'bg-transparent'
+                                        }`}
+                                      />
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                                          <span
+                                            className={`truncate font-semibold ${
+                                              isUnread ? 'text-[var(--accent)]' : 'text-[var(--text-secondary)]'
+                                            }`}
+                                          >
+                                            {meta.label}
+                                          </span>
+                                          <span className="font-mono-tabular text-[var(--text-tertiary)] shrink-0">
+                                            {formatFeedbackNotifTime(n.created_at)}
+                                          </span>
+                                        </div>
+                                        <div className="text-xs font-medium text-[var(--text-primary)] truncate">
+                                          {n.feedback_title}
+                                        </div>
+                                        {n.preview_text && n.event_type !== 'status_changed' && n.event_type !== 'new_feedback' && (
+                                          <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">
+                                            “{n.preview_text}”
+                                          </div>
+                                        )}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            <div className="pt-1.5 border-t border-[var(--border-hairline)]/60 flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeedbackMenuOpen(false);
+                                  navigate('/feedbacks');
+                                }}
+                                className="flex-1 px-2.5 py-1.5 rounded-xl bg-[var(--surface-2)]/80 hover:bg-[var(--surface-2)] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                              >
+                                <span>Meus feedbacks</span>
+                                {feedbackUnreadUserCount > 0 && (
+                                  <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular">
+                                    {feedbackUnreadUserCount}
+                                  </span>
+                                )}
+                              </button>
+                              {currentUser?.role === 'admin' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFeedbackMenuOpen(false);
+                                    navigate('/admin?tab=feedbacks');
+                                  }}
+                                  className="flex-1 px-2.5 py-1.5 rounded-xl bg-[var(--accent-soft)] hover:opacity-90 text-[11px] font-semibold text-[var(--accent)] flex items-center justify-center gap-1.5 transition-opacity"
+                                >
+                                  <span>Caixa Admin</span>
+                                  {feedbackUnreadAdminCount > 0 && (
+                                    <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular">
+                                      {feedbackUnreadAdminCount}
+                                    </span>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>,
+                      document.body
+                    )}
+                </div>
 
                 <motion.button
                   type="button"
@@ -902,10 +1181,30 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                   setAccountMenuOpen(false);
                                   navigate('/feedbacks');
                                 }}
+                                className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center justify-between gap-2"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                  <span className="truncate">Enviar feedback</span>
+                                </span>
+                                {feedbackUnreadUserCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular font-bold shrink-0">
+                                    {feedbackUnreadUserCount}
+                                  </span>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAccountMenuOpen(false);
+                                  navigate('/como-funciona');
+                                }}
                                 className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
                               >
-                                <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                                <span>Enviar feedback</span>
+                                <HelpCircle className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                                <span>Como funciona o sistema</span>
                               </button>
 
                               <button
@@ -942,10 +1241,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                       setAccountMenuOpen(false);
                                       navigate('/admin?tab=feedbacks');
                                     }}
-                                    className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2 font-medium text-[var(--accent)]"
+                                    className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center justify-between gap-2 font-medium text-[var(--accent)]"
                                   >
-                                    <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Feedbacks recebidos (Admin)</span>
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">Feedbacks recebidos (Admin)</span>
+                                    </span>
+                                    {feedbackUnreadAdminCount > 0 && (
+                                      <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular font-bold shrink-0">
+                                        {feedbackUnreadAdminCount}
+                                      </span>
+                                    )}
                                   </button>
                                 </>
                               )}
@@ -1683,14 +1989,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         setMoreSheetOpen(false);
                         navigate('/feedbacks');
                       }}
-                      className={`flex items-center gap-2.5 p-3 rounded-2xl border text-xs font-semibold text-left ${
+                      className={`flex items-center justify-between gap-2 p-3 rounded-2xl border text-xs font-semibold text-left ${
                         isActive('/feedbacks')
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
                           : 'bg-[var(--surface-2)]/75 border-[var(--border-hairline)] hover:bg-[var(--surface-3)] text-[var(--text-primary)]'
                       }`}
                     >
-                      <MessageSquarePlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
-                      <span className="truncate">Feedbacks</span>
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <MessageSquarePlus className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span className="truncate">Feedbacks</span>
+                      </span>
+                      {feedbackUnreadUserCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular font-bold shrink-0">
+                          {feedbackUnreadUserCount}
+                        </span>
+                      )}
                     </motion.button>
 
                     <motion.button
@@ -1716,12 +2029,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         transition={IOS_ICON_SPRING}
                         onClick={() => {
                           setMoreSheetOpen(false);
-                          navigate('/admin');
+                          navigate(feedbackUnreadAdminCount > 0 ? '/admin?tab=feedbacks' : '/admin');
                         }}
-                        className="flex items-center gap-2.5 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
+                        className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] text-xs font-semibold text-left"
                       >
-                        <ShieldCheck className="w-4 h-4 shrink-0" />
-                        <span className="truncate">Gerenciar usuários</span>
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <ShieldCheck className="w-4 h-4 shrink-0" />
+                          <span className="truncate">
+                            {feedbackUnreadAdminCount > 0 ? 'Feedbacks Admin' : 'Gerenciar usuários'}
+                          </span>
+                        </span>
+                        {feedbackUnreadAdminCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular font-bold shrink-0">
+                            {feedbackUnreadAdminCount}
+                          </span>
+                        )}
                       </motion.button>
                     )}
 
@@ -1802,6 +2124,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <GlobalSearchModal />
           <PracticeLogModal />
           <BackupReminderModal />
+          <OnboardingGuideModal />
           <UpdatesModal />
           <PWAInstallModal open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
           <OfflineIndicator />

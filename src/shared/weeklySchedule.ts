@@ -10,6 +10,11 @@ import type {
   WeeklyScheduleEntry,
   WeeklyScheduleSummary,
   WeeklyScheduleTemplate,
+  WeeklyTempoDaySummary,
+  WeeklyTempoEntry,
+  WeeklyTempoKind,
+  WeeklyTempoSummary,
+  WeeklyTempoTemplate,
   WeeklyTimeSlotRow,
 } from './types.ts';
 
@@ -790,3 +795,214 @@ export function buildScheduleTableGrid<
 
   return gridRows;
 }
+
+export const TEMPO_DURATION_PRESETS_MIN = [15, 25, 30, 45, 60, 90, 120, 150, 180] as const;
+export const INTERVALO_DURATION_PRESETS_MIN = [10, 15, 20, 30, 45, 60] as const;
+
+export function sortTempoItems<T extends { day_of_week: number; position: number; id: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => {
+    if (a.day_of_week !== b.day_of_week) return a.day_of_week - b.day_of_week;
+    if (a.position !== b.position) return a.position - b.position;
+    return a.id - b.id;
+  });
+}
+
+export function numberTempoItems<
+  T extends { day_of_week: number; position: number; kind: WeeklyTempoKind; id: number }
+>(items: T[]): Map<number, { ordinal: number; label: string }> {
+  const sorted = sortTempoItems(items);
+  const map = new Map<number, { ordinal: number; label: string }>();
+  const counterByDay = new Map<number, number>();
+
+  for (const item of sorted) {
+    if (item.kind === 'intervalo') {
+      map.set(item.id, { ordinal: 0, label: 'Intervalo' });
+    } else {
+      const nextOrd = (counterByDay.get(item.day_of_week) ?? 0) + 1;
+      counterByDay.set(item.day_of_week, nextOrd);
+      map.set(item.id, { ordinal: nextOrd, label: `${nextOrd}º Tempo` });
+    }
+  }
+  return map;
+}
+
+export function tempoTemplatesToComparableEntries(
+  templates: WeeklyTempoTemplate[],
+  weekStart: string
+): WeeklyTempoEntry[] {
+  return sortTempoItems(templates)
+    .filter((t) => Number(t.active) === 1 && !t.deleted_at)
+    .map((t) => ({
+      id: t.id,
+      week_start: weekStart,
+      entry_date: addDaysISO(weekStart, t.day_of_week - 1),
+      template_id: t.id,
+      day_of_week: t.day_of_week,
+      position: t.position,
+      kind: t.kind,
+      title: t.title,
+      duration_min: t.duration_min,
+      block_type: t.block_type,
+      subject_id: t.subject_id,
+      subject_name: t.subject_name,
+      subject_color: t.subject_color,
+      front_id: t.front_id ?? null,
+      front_code: t.front_code ?? null,
+      front_name: t.front_name ?? null,
+      syllabus_key: t.syllabus_key,
+      color: t.color,
+      notes: t.notes,
+      priority: t.priority,
+      status: 'pending',
+      rescheduled_from_id: null,
+      rescheduled_from_day: null,
+      rescheduled_to_entry_id: null,
+      feedback_focus: null,
+      feedback_fatigue: null,
+      feedback_note: null,
+      actual_minutes: null,
+      deleted_at: null,
+      created_at: t.created_at,
+      updated_at: t.updated_at,
+    }));
+}
+
+export function summarizeWeeklyTempo(
+  entries: WeeklyTempoEntry[],
+  weekStart: string,
+  customTypes: WeeklyCustomBlockType[] = []
+): WeeklyTempoSummary {
+  const days: WeeklyTempoDaySummary[] = WEEKLY_DAYS_META.map((d) => ({
+    dayOfWeek: d.dayOfWeek,
+    date: addDaysISO(weekStart, d.dayOfWeek - 1),
+    label: d.label,
+    shortLabel: d.shortLabel,
+    temposCount: 0,
+    breaksCount: 0,
+    plannedStudyMinutes: 0,
+    plannedBreakMinutes: 0,
+    completedStudyMinutes: 0,
+    missedStudyMinutes: 0,
+    doneTemposCount: 0,
+    missedTemposCount: 0,
+  }));
+
+  const dayMap = new Map(days.map((d) => [d.dayOfWeek, d]));
+  const typeMap = new Map<string, WeeklyScheduleBreakdownItem>();
+  const subjectMap = new Map<string, WeeklyScheduleBreakdownItem>();
+
+  let totalStudyMinutes = 0;
+  let totalBreakMinutes = 0;
+  let totalCompletedMinutes = 0;
+  let totalMissedMinutes = 0;
+  let totalPendingMinutes = 0;
+  let totalTempos = 0;
+  let totalBreaks = 0;
+  let doneTempos = 0;
+  let partialTempos = 0;
+  let missedTempos = 0;
+  let pendingTempos = 0;
+  let rescheduledTempos = 0;
+
+  for (const e of entries) {
+    const dur = Math.max(5, Math.round(Number(e.duration_min || 60)));
+    const day = dayMap.get(e.day_of_week);
+
+    if (e.kind === 'intervalo') {
+      totalBreakMinutes += dur;
+      totalBreaks += 1;
+      if (day) {
+        day.breaksCount += 1;
+        day.plannedBreakMinutes += dur;
+      }
+      continue;
+    }
+
+    totalStudyMinutes += dur;
+    totalTempos += 1;
+    if (e.rescheduled_from_id) rescheduledTempos += 1;
+
+    let completedMin = dur;
+    let missedMin = 0;
+    if (e.status === 'missed') {
+      completedMin = 0;
+      missedMin = dur;
+      missedTempos += 1;
+      totalMissedMinutes += dur;
+    } else if (e.status === 'partial') {
+      completedMin = Math.min(dur, Math.max(5, Number(e.actual_minutes ?? Math.round(dur * 0.5))));
+      missedMin = Math.max(0, dur - completedMin);
+      partialTempos += 1;
+      totalCompletedMinutes += completedMin;
+      totalMissedMinutes += missedMin;
+    } else {
+      doneTempos += 1;
+      if (e.status === 'pending') pendingTempos += 1;
+      completedMin = Math.max(0, Number(e.actual_minutes ?? dur));
+      totalCompletedMinutes += completedMin;
+    }
+
+    if (day) {
+      day.temposCount += 1;
+      day.plannedStudyMinutes += dur;
+      day.completedStudyMinutes += completedMin;
+      day.missedStudyMinutes += missedMin;
+      if (e.status === 'done' || e.status === 'pending') day.doneTemposCount += 1;
+      if (e.status === 'missed') day.missedTemposCount += 1;
+    }
+
+    const typeMeta = resolveBlockTypeMeta(e.block_type, customTypes);
+    const tKey = e.block_type || 'study';
+    const prevType = typeMap.get(tKey) ?? {
+      key: tKey,
+      label: typeMeta.label,
+      color: typeMeta.defaultColor,
+      plannedMinutes: 0,
+      completedMinutes: 0,
+      blocksCount: 0,
+    };
+    prevType.plannedMinutes += dur;
+    prevType.completedMinutes += completedMin;
+    prevType.blocksCount += 1;
+    typeMap.set(tKey, prevType);
+
+    const subjKey = e.subject_id ? String(e.subject_id) : 'none';
+    const subjLabel = e.subject_name || (e.subject_id ? 'Matéria' : 'Sem matéria vinculada');
+    const prevSubj = subjectMap.get(subjKey) ?? {
+      key: subjKey,
+      label: subjLabel,
+      color: e.subject_color || e.color || '#64748B',
+      plannedMinutes: 0,
+      completedMinutes: 0,
+      blocksCount: 0,
+    };
+    prevSubj.plannedMinutes += dur;
+    prevSubj.completedMinutes += completedMin;
+    prevSubj.blocksCount += 1;
+    subjectMap.set(subjKey, prevSubj);
+  }
+
+  const adherencePct =
+    totalStudyMinutes > 0 ? Math.min(100, Math.round((totalCompletedMinutes / totalStudyMinutes) * 100)) : null;
+
+  return {
+    totalStudyMinutes,
+    totalBreakMinutes,
+    totalCompletedMinutes,
+    totalMissedMinutes,
+    totalPendingMinutes,
+    totalTempos,
+    totalBreaks,
+    doneTempos,
+    partialTempos,
+    missedTempos,
+    pendingTempos,
+    rescheduledTempos,
+    adherencePct,
+    avgDailyStudyMinutes: Math.round(totalStudyMinutes / 7),
+    days,
+    byBlockType: Array.from(typeMap.values()).sort((a, b) => b.plannedMinutes - a.plannedMinutes),
+    bySubject: Array.from(subjectMap.values()).sort((a, b) => b.plannedMinutes - a.plannedMinutes),
+  };
+}
+

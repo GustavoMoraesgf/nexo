@@ -17,8 +17,11 @@ import type {
   AuthSessionInfo,
   BackupStatus,
   ContinuousGraceState,
+  CountdownPresetRecord,
   Cycle,
   DDay,
+  FeedbackNotificationsPayload,
+  FeedbackStatus,
   GamificationAchievement,
   GamificationSummary,
   MilestoneStatus,
@@ -137,6 +140,8 @@ interface AppContextValue {
   settings: Record<string, unknown>;
   activeCycle: Cycle | null;
   ddays: DDay[];
+  countdownPresets: CountdownPresetRecord[];
+  refreshCountdownPresets: () => Promise<void>;
   milestoneSummary: MilestoneSummaryPayload | null;
   gamificationSummary: GamificationSummary | null;
   studyStreak: StudyStreakSummary | null;
@@ -148,6 +153,9 @@ interface AppContextValue {
   updatesPayload: AppUpdatesPayload | null;
   updatesModalOpen: boolean;
   setUpdatesModalOpen: (v: boolean) => void;
+  onboardingModalOpen: boolean;
+  setOnboardingModalOpen: (v: boolean) => void;
+  markOnboardingSeen: () => Promise<void>;
   refreshUpdates: () => Promise<void>;
   markUpdatesSeen: (opts?: { updateId?: number; dismissPendingSurveys?: boolean }) => Promise<void>;
   respondToSurvey: (
@@ -155,6 +163,16 @@ interface AppContextValue {
     body: { selectedOptions: string[]; textAnswer?: string | null }
   ) => Promise<AppUpdatesPayload>;
   dismissSurvey: (surveyId: number) => Promise<void>;
+  feedbackNotificationsPayload: FeedbackNotificationsPayload | null;
+  feedbacksVersion: number;
+  bumpFeedbacks: () => void;
+  refreshFeedbackNotifications: () => Promise<void>;
+  markFeedbackNotificationsRead: (opts?: {
+    notificationIds?: number[];
+    feedbackId?: number;
+    scope?: 'all' | 'admin' | 'user';
+    all?: boolean;
+  }) => Promise<void>;
 }
 
 const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
@@ -183,6 +201,7 @@ const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
   ['/ajustes', 'Ajustes'],
   ['/ranking', 'Ranking dos Usuários'],
   ['/feedbacks', 'Feedbacks e Sugestões'],
+  ['/como-funciona', 'Como Funciona'],
   ['/admin', 'Administração de Perfis'],
 ];
 
@@ -235,6 +254,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Record<string, unknown>>(DEFAULT_SETTINGS_SNAPSHOT);
   const [activeCycle, setActiveCycle] = useState<Cycle | null>(null);
   const [ddays, setDdays] = useState<DDay[]>([]);
+  const [countdownPresets, setCountdownPresets] = useState<CountdownPresetRecord[]>([]);
   const [milestoneSummary, setMilestoneSummary] = useState<MilestoneSummaryPayload | null>(null);
   const [gamificationSummary, setGamificationSummary] = useState<GamificationSummary | null>(null);
   const [studyStreak, setStudyStreak] = useState<StudyStreakSummary | null>(null);
@@ -242,11 +262,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [dataVersion, setDataVersion] = useState(0);
   const [updatesPayload, setUpdatesPayload] = useState<AppUpdatesPayload | null>(null);
   const [updatesModalOpen, setUpdatesModalOpen] = useState(false);
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
+  const [feedbackNotificationsPayload, setFeedbackNotificationsPayload] = useState<FeedbackNotificationsPayload | null>(
+    null
+  );
+  const [feedbacksVersion, setFeedbacksVersion] = useState(0);
 
   const lastStudiconLevelRef = useRef<number | null>(null);
   const autoOpenedSignatureRef = useRef<string | null>(null);
+  const autoOpenedOnboardingUserIdRef = useRef<number | null>(null);
+  const feedbackNotifHydratedUserIdRef = useRef<number | null>(null);
+  const seenFeedbackNotifIdsRef = useRef<Set<number>>(new Set());
 
   const bumpData = useCallback(() => setDataVersion((v) => v + 1), []);
+  const bumpFeedbacks = useCallback(() => setFeedbacksVersion((v) => v + 1), []);
 
   const resetWorkspaceClientState = useCallback(() => {
     setRunningTimer(null);
@@ -263,14 +292,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setThemeState('dark');
     setActiveCycle(null);
     setDdays([]);
+    setCountdownPresets([]);
     setMilestoneSummary(null);
     setGamificationSummary(null);
     setStudyStreak(null);
     setMetaLoaded(false);
     setUpdatesPayload(null);
     setUpdatesModalOpen(false);
+    setOnboardingModalOpen(false);
+    setFeedbackNotificationsPayload(null);
+    setFeedbacksVersion(0);
     autoOpenedSignatureRef.current = null;
+    autoOpenedOnboardingUserIdRef.current = null;
     lastStudiconLevelRef.current = null;
+    feedbackNotifHydratedUserIdRef.current = null;
+    seenFeedbackNotifIdsRef.current = new Set();
   }, []);
 
   const playSound = useCallback(
@@ -565,6 +601,143 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const markFeedbackNotificationsRead = useCallback(
+    async (opts?: {
+      notificationIds?: number[];
+      feedbackId?: number;
+      scope?: 'all' | 'admin' | 'user';
+      all?: boolean;
+    }) => {
+      try {
+        const payload = await api.post<FeedbackNotificationsPayload>('/auth/feedbacks/notifications/read', opts ?? { all: true });
+        setFeedbackNotificationsPayload(payload);
+        for (const n of payload.notifications) {
+          seenFeedbackNotifIdsRef.current.add(n.id);
+        }
+        bumpFeedbacks();
+      } catch {
+        // ignore
+      }
+    },
+    [bumpFeedbacks]
+  );
+
+  const refreshFeedbackNotifications = useCallback(async () => {
+    const activeUserId = currentUser?.id;
+    if (!activeUserId) return;
+    try {
+      const payload = await api.get<FeedbackNotificationsPayload>('/auth/feedbacks/notifications');
+      setFeedbackNotificationsPayload(payload);
+
+      const unreadItems = payload.notifications.filter((n) => n.read_at === null);
+      const statusLabelMap: Record<FeedbackStatus, string> = {
+        novo: 'Novo',
+        em_analise: 'Em análise',
+        planejado: 'Planejado',
+        implementado: 'Implementado',
+        arquivado: 'Arquivado',
+      };
+
+      if (feedbackNotifHydratedUserIdRef.current !== activeUserId) {
+        feedbackNotifHydratedUserIdRef.current = activeUserId;
+        seenFeedbackNotifIdsRef.current = new Set(payload.notifications.map((n) => n.id));
+        if (payload.unreadCount > 0 && !focusModeOpenRef.current) {
+          if (currentUser?.role === 'admin' && payload.unreadAdminCount > 0) {
+            pushToast({
+              message:
+                payload.unreadAdminCount === 1
+                  ? '1 nova atividade na barra de feedbacks'
+                  : `${payload.unreadAdminCount} novas atividades na barra de feedbacks`,
+              tone: 'info',
+              durationMs: 6500,
+              actionLabel: 'Abrir',
+              onAction: () => navigate('/admin?tab=feedbacks'),
+            });
+          } else if (payload.unreadUserCount > 0) {
+            pushToast({
+              message:
+                payload.unreadUserCount === 1
+                  ? '1 atualização no seu feedback'
+                  : `${payload.unreadUserCount} atualizações nos seus feedbacks`,
+              tone: 'info',
+              durationMs: 6500,
+              actionLabel: 'Ver',
+              onAction: () => navigate('/feedbacks'),
+            });
+          }
+        }
+        return;
+      }
+
+      const freshUnread = unreadItems.filter((n) => !seenFeedbackNotifIdsRef.current.has(n.id));
+      for (const n of payload.notifications) {
+        seenFeedbackNotifIdsRef.current.add(n.id);
+      }
+
+      if (freshUnread.length === 0) return;
+      bumpFeedbacks();
+
+      if (freshUnread.length >= 3) {
+        const hasAdminInbox = freshUnread.some(
+          (n) => n.event_type === 'new_feedback' || n.event_type === 'user_comment'
+        );
+        pushToast({
+          message: `${freshUnread.length} novas atualizações na barra de feedbacks`,
+          tone: 'info',
+          durationMs: 6000,
+          actionLabel: 'Abrir',
+          onAction: () => navigate(hasAdminInbox ? '/admin?tab=feedbacks' : '/feedbacks'),
+        });
+        return;
+      }
+
+      for (const item of freshUnread.slice(0, 2)) {
+        const isAdminInboxEvent = item.event_type === 'new_feedback' || item.event_type === 'user_comment';
+        const targetRoute = isAdminInboxEvent
+          ? `/admin?tab=feedbacks&feedback=${item.feedback_id}`
+          : `/feedbacks?feedback=${item.feedback_id}`;
+
+        let msg = `Atualização em "${item.feedback_title}"`;
+        if (item.event_type === 'new_feedback') {
+          msg = `Novo feedback de ${item.actor_display_name || 'usuário'}: "${item.feedback_title}"`;
+        } else if (item.event_type === 'user_comment') {
+          msg = `Novo comentário de ${item.actor_display_name || 'usuário'} em "${item.feedback_title}"`;
+        } else if (item.event_type === 'admin_comment') {
+          msg = `Resposta em "${item.feedback_title}"`;
+        } else if (item.event_type === 'status_changed') {
+          const nextLabel = statusLabelMap[item.to_status || item.feedback_status] || 'Atualizado';
+          msg = `"${item.feedback_title}" → ${nextLabel}`;
+        }
+
+        pushToast({
+          message: msg,
+          tone: item.to_status === 'implementado' ? 'success' : 'info',
+          durationMs: 6000,
+          actionLabel: 'Abrir',
+          onAction: () => {
+            void markFeedbackNotificationsRead({ notificationIds: [item.id] });
+            navigate(targetRoute);
+          },
+        });
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, [bumpFeedbacks, currentUser?.id, currentUser?.role, markFeedbackNotificationsRead, navigate, pushToast]);
+
+  const markOnboardingSeen = useCallback(async () => {
+    setOnboardingModalOpen(false);
+    setCurrentUser((prev) => (prev ? { ...prev, has_seen_onboarding: true } : prev));
+    try {
+      const res = await api.post<{ ok?: boolean; user?: AuthAuthenticatedUser }>('/auth/onboarding/seen', {});
+      if (res?.user) {
+        setCurrentUser(res.user);
+      }
+    } catch {
+      // ignore network error; local flag prevents showing again during this session
+    }
+  }, []);
+
   const refreshMilestones = useCallback(async () => {
     try {
       const ms = await api.get<
@@ -578,11 +751,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshCountdownPresets = useCallback(async () => {
+    try {
+      const res = await api.get<{ presets: CountdownPresetRecord[] }>('/auth/countdown-presets');
+      setCountdownPresets(Array.isArray(res?.presets) ? res.presets : []);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const refreshMeta = useCallback(async () => {
     try {
-      const [cfg, ddayList, ms] = await Promise.all([
+      const [cfg, ddayList, presetsRes, ms] = await Promise.all([
         api.get<{ settings: Record<string, unknown>; cycles: Cycle[] }>('/settings'),
         api.get<DDay[]>('/ddays'),
+        api.get<{ presets: CountdownPresetRecord[] }>('/auth/countdown-presets').catch(() => null),
         api
           .get<MilestoneSummaryPayload & { gamification?: GamificationSummary; studyStreak?: StudyStreakSummary }>(
             '/milestones'
@@ -594,6 +777,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setThemeState(tMode);
       setActiveCycle(cfg.cycles.find((c) => c.active === 1) ?? cfg.cycles[0] ?? null);
       setDdays(ddayList);
+      if (presetsRes && Array.isArray(presetsRes.presets)) {
+        setCountdownPresets(presetsRes.presets);
+      }
       if (ms) {
         setMilestoneSummary(ms);
         if (ms.gamification) setGamificationSummary(ms.gamification);
@@ -729,24 +915,67 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [authStatus, currentUser?.id, refreshMeta, refreshTimer, refreshUpdates, refreshBackupStatus]);
 
-  // Auto-open platform updates & surveys modal when there are unseen updates or pending surveys
+  // Auto-open one-time Onboarding modal on first login before showing UpdatesModal
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded) return;
+    if (focusModeOpenRef.current) return;
+    if (currentUser.has_seen_onboarding !== false) return;
+    if (autoOpenedOnboardingUserIdRef.current === currentUser.id) return;
+    autoOpenedOnboardingUserIdRef.current = currentUser.id;
+    setUpdatesModalOpen(false);
+    setOnboardingModalOpen(true);
+  }, [authStatus, currentUser, metaLoaded]);
+
+  // Auto-open platform updates & surveys modal when there are unseen updates or pending surveys (only after onboarding)
   useEffect(() => {
     if (authStatus !== 'authenticated' || !currentUser || !metaLoaded || !updatesPayload) return;
     if (focusModeOpenRef.current || showBackupModal) return;
+    if (currentUser.has_seen_onboarding === false || onboardingModalOpen) return;
     const pendingSurveysCount = updatesPayload.pendingSurveysCount ?? 0;
     if (updatesPayload.unreadCount <= 0 && pendingSurveysCount <= 0) return;
     const sig = `${currentUser.id}:${updatesPayload.latestUnread?.id ?? 0}:${updatesPayload.pendingSurveys?.[0]?.id ?? 0}`;
     if (autoOpenedSignatureRef.current === sig) return;
     autoOpenedSignatureRef.current = sig;
     setUpdatesModalOpen(true);
-  }, [authStatus, currentUser, metaLoaded, updatesPayload, showBackupModal]);
+  }, [authStatus, currentUser, metaLoaded, updatesPayload, showBackupModal, onboardingModalOpen]);
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return;
-    const onFocus = () => refreshTimer();
+    const onFocus = () => {
+      refreshTimer();
+      void refreshMeta();
+      void refreshFeedbackNotifications();
+    };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [authStatus, refreshTimer]);
+  }, [authStatus, refreshTimer, refreshMeta, refreshFeedbackNotifications]);
+
+  // Minimalist real-time & return polling for feedback bar notifications + global countdown sync
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !currentUser?.id) return;
+    void refreshFeedbackNotifications();
+    const intervalId = window.setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void refreshFeedbackNotifications();
+        void refreshMeta();
+      }
+    }, 15_000);
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        void refreshFeedbackNotifications();
+        void refreshMeta();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      window.clearInterval(intervalId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
+  }, [authStatus, currentUser?.id, refreshFeedbackNotifications, refreshMeta]);
 
   // Real-time online presence & device access tracking (Computador / Celular)
   useEffect(() => {
@@ -1075,6 +1304,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         settings,
         activeCycle,
         ddays,
+        countdownPresets,
+        refreshCountdownPresets,
         milestoneSummary,
         gamificationSummary,
         studyStreak,
@@ -1086,10 +1317,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatesPayload,
         updatesModalOpen,
         setUpdatesModalOpen,
+        onboardingModalOpen,
+        setOnboardingModalOpen,
+        markOnboardingSeen,
         refreshUpdates,
         markUpdatesSeen,
         respondToSurvey,
         dismissSurvey,
+        feedbackNotificationsPayload,
+        feedbacksVersion,
+        bumpFeedbacks,
+        refreshFeedbackNotifications,
+        markFeedbackNotificationsRead,
       }}
     >
       {children}

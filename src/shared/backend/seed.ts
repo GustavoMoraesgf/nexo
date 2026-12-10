@@ -50,12 +50,24 @@ export function ensureInitialData(db: DbLike, defaultBackupDir: string) {
       'INSERT INTO cycles (name, start_date, end_date, enem_day1, enem_day2, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)'
     ).run('ENEM 2027', `${Math.min(currentYear, 2027)}-02-01`, enemDay2, enemDay1, enemDay2, now, now);
 
-    db.prepare(
-      'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
-    ).run('ENEM — 1º dia', enemDay1, '#8BC34A', now, now);
-    db.prepare(
-      'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
-    ).run('ENEM — 2º dia', enemDay2, '#4DA3FF', now, now);
+    const ddayCols = (db.prepare('PRAGMA table_info(ddays)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    );
+    if (ddayCols.includes('preset_key')) {
+      db.prepare(
+        'INSERT INTO ddays (title, date, color, pinned, archived, preset_key, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?)'
+      ).run('ENEM — 1º dia', enemDay1, '#8BC34A', 'enem-dia-1', now, now);
+      db.prepare(
+        'INSERT INTO ddays (title, date, color, pinned, archived, preset_key, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?)'
+      ).run('ENEM — 2º dia', enemDay2, '#4DA3FF', 'enem-dia-2', now, now);
+    } else {
+      db.prepare(
+        'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
+      ).run('ENEM — 1º dia', enemDay1, '#8BC34A', now, now);
+      db.prepare(
+        'INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?)'
+      ).run('ENEM — 2º dia', enemDay2, '#4DA3FF', now, now);
+    }
   }
 
   const subjectCount = Number((db.prepare('SELECT COUNT(*) as c FROM subjects').get() as { c: number }).c);

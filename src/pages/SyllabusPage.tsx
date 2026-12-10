@@ -867,6 +867,7 @@ export function SyllabusPage() {
                         innerRadius={52}
                         outerRadius={88}
                         paddingAngle={2}
+                        isAnimationActive={false}
                         onClick={(entry) => {
                           const item = entry as unknown as { title?: string; name?: string; payload?: { title?: string; name?: string } };
                           const clicked = String(item?.title ?? item?.payload?.title ?? item?.name ?? item?.payload?.name ?? '');
@@ -956,6 +957,7 @@ export function SyllabusPage() {
                           innerRadius={42}
                           outerRadius={76}
                           paddingAngle={2}
+                          isAnimationActive={false}
                         >
                           {enemMicroChartData.map((entry) => (
                             <Cell key={entry.key} fill={entry.color} stroke="var(--surface-1)" strokeWidth={1} />
@@ -998,8 +1000,8 @@ export function SyllabusPage() {
                       <XAxis dataKey="name" tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <Tooltip />
-                      <Bar dataKey="Visto" fill="#0284C7" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="Dominado" fill="#16A34A" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Visto" fill="#0284C7" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="Dominado" fill="#16A34A" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1112,6 +1114,7 @@ export function SyllabusPage() {
                           innerRadius={58}
                           outerRadius={104}
                           paddingAngle={2}
+                          isAnimationActive={false}
                           onClick={(entry) => {
                             const clickedKey = String(entry?.key ?? '');
                             setSelectedUniRvKey((prev) => (prev === clickedKey ? null : clickedKey));
@@ -1173,8 +1176,8 @@ export function SyllabusPage() {
                       <XAxis dataKey="name" tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} axisLine={false} tickLine={false} />
                       <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-tertiary)', fontSize: 11 }} axisLine={false} tickLine={false} />
                       <Tooltip />
-                      <Bar dataKey="Incidencia" name="Incidência na prova (%)" fill="#0284C7" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="Dominio" name="Seu nível de domínio (%)" fill="#16A34A" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Incidencia" name="Incidência na prova (%)" fill="#0284C7" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="Dominio" name="Seu nível de domínio (%)" fill="#16A34A" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -1328,6 +1331,7 @@ export function SyllabusPage() {
                         innerRadius={52}
                         outerRadius={88}
                         paddingAngle={2}
+                        isAnimationActive={false}
                         onClick={(entry) => {
                           const item = entry as unknown as { title?: string; name?: string; payload?: { title?: string; name?: string } };
                           const clicked = String(item?.title ?? item?.payload?.title ?? item?.name ?? item?.payload?.name ?? '');
@@ -1458,8 +1462,8 @@ export function SyllabusPage() {
                       <XAxis dataKey="name" tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <YAxis domain={[0, 100]} tick={{ fill: 'var(--text-tertiary)', fontSize: 10 }} axisLine={false} tickLine={false} />
                       <Tooltip />
-                      <Bar dataKey="Visto" fill="#0284C7" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="Dominado" fill="#16A34A" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Visto" fill="#0284C7" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                      <Bar dataKey="Dominado" fill="#16A34A" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

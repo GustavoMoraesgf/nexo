@@ -32,6 +32,7 @@ import type {
   RepeatRule,
 } from '../../types.ts';
 import { buildReadingStatsData } from './readingAndRepertoireRoutes.ts';
+import { computeWorkspaceGamification } from '../gamificationReader.ts';
 
 function ok<T>(data: T) {
   return data;
@@ -109,214 +110,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
   }
 
   function buildGamificationSummary(refTodayIso?: string) {
-    const todayIso = refTodayIso || computeStudyDay(Date.now(), getRollover());
-    const weekStart = addDaysISO(todayIso, -6);
-    const wb = getWeekBounds(todayIso);
-    const weekStartMs = parseDateISO(wb.from).getTime();
-
-    const ms = buildMilestoneSummary(todayIso);
-    const todayStudySec = Number(
-      (
-        db
-          .prepare('SELECT COALESCE(SUM(duration_sec), 0) as s FROM study_sessions WHERE deleted_at IS NULL AND study_day = ?')
-          .get(todayIso) as { s: number } | undefined
-      )?.s ?? 0
-    );
-    const weekStudySec = Number(
-      (
-        db
-          .prepare('SELECT COALESCE(SUM(duration_sec), 0) as s FROM study_sessions WHERE deleted_at IS NULL AND study_day BETWEEN ? AND ?')
-          .get(wb.from, wb.to) as { s: number } | undefined
-      )?.s ?? 0
-    );
-    const weekActiveDays = Number(
-      (
-        db
-          .prepare('SELECT COUNT(DISTINCT study_day) as c FROM study_sessions WHERE deleted_at IS NULL AND study_day BETWEEN ? AND ? AND duration_sec >= 300')
-          .get(wb.from, wb.to) as { c: number } | undefined
-      )?.c ?? 0
-    );
-    const consistency = computeHourlyAndConsistency(wb.from, wb.to, todayIso);
-
-    const readingStats = buildReadingStatsData(db, todayIso, 30);
-    const pagesRow = db
-      .prepare(
-        `SELECT COALESCE(SUM(CASE WHEN bpe.delta_pages > 0 THEN bpe.delta_pages ELSE 0 END), 0) as total_pages
-         FROM book_progress_events bpe
-         JOIN books b ON b.id = bpe.book_id
-         WHERE b.deleted_at IS NULL`
-      )
-      .get() as { total_pages: number } | undefined;
-    const pagesFallbackRow = db
-      .prepare('SELECT COALESCE(SUM(current_page), 0) as s FROM books WHERE deleted_at IS NULL')
-      .get() as { s: number } | undefined;
-    const pagesReadTotal = Math.max(Number(pagesRow?.total_pages ?? 0), Number(pagesFallbackRow?.s ?? 0));
-    const booksDoneCount = Number(
-      (
-        db
-          .prepare("SELECT COUNT(*) as c FROM books WHERE deleted_at IS NULL AND status = 'done'")
-          .get() as { c: number } | undefined
-      )?.c ?? 0
-    );
-    const highlightsCount = Number(
-      (
-        db
-          .prepare(
-            'SELECT COUNT(*) as c FROM book_highlights bh JOIN books b ON b.id = bh.book_id WHERE bh.deleted_at IS NULL AND b.deleted_at IS NULL'
-          )
-          .get() as { c: number } | undefined
-      )?.c ?? 0
-    );
-
-    const essayRows = db
-      .prepare(
-        `SELECT id, exam_board, max_score, total, status, done_date
-         FROM essays WHERE deleted_at IS NULL`
-      )
-      .all() as Array<{
-      id: number;
-      exam_board: string | null;
-      max_score: number | null;
-      total: number | null;
-      status: string;
-      done_date: string;
-    }>;
-    const gradedEssays = essayRows.filter((e) => e.status === 'graded' || e.status === 'zero');
-    const weekEssaysCount = essayRows.filter((e) => e.done_date >= weekStart && e.done_date <= todayIso).length;
-    const bestEssayNormalizedPct = gradedEssays.reduce((max, e) => {
-      const mScore = Math.max(1, Number(e.max_score || 1000));
-      const pct = e.total !== null && e.total !== undefined ? Math.round((Number(e.total) / mScore) * 100) : 0;
-      return Math.max(max, pct);
-    }, 0);
-    const essayBoardsPracticedCount = new Set(essayRows.map((e) => e.exam_board || 'ENEM')).size;
-
-    const essayRepStats = db
-      .prepare(
-        `SELECT COUNT(*) as links_count, COUNT(DISTINCT er.essay_id) as essays_count
-         FROM essay_repertoires er
-         JOIN essays e ON e.id = er.essay_id
-         WHERE e.deleted_at IS NULL`
-      )
-      .get() as { links_count: number; essays_count: number } | undefined;
-
-    const doneExams = db
-      .prepare(
-        `SELECT e.id, e.date,
-                COALESCE(SUM(b.correct), 0) as correct,
-                COALESCE(SUM(MAX(0, b.questions - COALESCE(b.annulled, 0))), 0) as valid_q
-         FROM exams e
-         LEFT JOIN exam_blocks b ON b.exam_id = e.id
-         WHERE e.deleted_at IS NULL AND e.status = 'done'
-         GROUP BY e.id`
-      )
-      .all() as Array<{ id: number; date: string; correct: number; valid_q: number }>;
-
-    const examsDoneCount = doneExams.length;
-    const weekExamsCount = doneExams.filter((ex) => ex.date >= weekStart && ex.date <= todayIso).length;
-    const totalCorrectAnswers = doneExams.reduce((acc, ex) => acc + Number(ex.correct || 0), 0);
-    const examPcts = doneExams
-      .filter((ex) => ex.valid_q > 0)
-      .map((ex) => Math.round((Number(ex.correct) / Number(ex.valid_q)) * 100));
-    const bestExamAccuracyPct = examPcts.length > 0 ? Math.max(...examPcts) : 0;
-    const avgExamAccuracyPct =
-      examPcts.length > 0 ? Math.round(examPcts.reduce((a, b) => a + b, 0) / examPcts.length) : null;
-
-    const repertoiresCount = Number(
-      (db.prepare('SELECT COUNT(*) as c FROM repertoires WHERE deleted_at IS NULL').get() as { c: number } | undefined)
-        ?.c ?? 0
-    );
-    const repertoireReviewsCount = Number(
-      (
-        db
-          .prepare(
-            'SELECT COUNT(*) as c FROM repertoire_reviews rr JOIN repertoires r ON r.id = rr.repertoire_id WHERE r.deleted_at IS NULL'
-          )
-          .get() as { c: number } | undefined
-      )?.c ?? 0
-    );
-    const weekRepReviews = Number(
-      (
-        db
-          .prepare(
-            'SELECT COUNT(*) as c FROM repertoire_reviews rr JOIN repertoires r ON r.id = rr.repertoire_id WHERE r.deleted_at IS NULL AND rr.reviewed_at >= ?'
-          )
-          .get(weekStartMs) as { c: number } | undefined
-      )?.c ?? 0
-    );
-    const errorsReviewedCount = Number(
-      (
-        db
-          .prepare('SELECT COALESCE(SUM(reviewed), 0) as c FROM errors WHERE deleted_at IS NULL')
-          .get() as { c: number } | undefined
-      )?.c ?? 0
-    );
-    const weekErrReviews = Number(
-      (
-        db
-          .prepare('SELECT COUNT(*) as c FROM errors WHERE deleted_at IS NULL AND reviewed > 0 AND updated_at >= ?')
-          .get(weekStartMs) as { c: number } | undefined
-      )?.c ?? 0
-    );
-
-    const tasksDoneCount = Number(
-      (db.prepare('SELECT COUNT(*) as c FROM tasks WHERE deleted_at IS NULL AND done = 1').get() as { c: number } | undefined)
-        ?.c ?? 0
-    );
-    const todayTasksList = getTasksForDate(todayIso);
-    const todayTasksDoneCount = todayTasksList.filter((t) => t.done === 1).length;
-
-    const goalRows = db
-      .prepare('SELECT target_value, current_value FROM goals WHERE deleted_at IS NULL AND active = 1')
-      .all() as Array<{ target_value: number; current_value: number }>;
-    const goalsCompletedCount = goalRows.filter((g) => g.target_value > 0 && g.current_value >= g.target_value).length;
-    const goalsAvgPct =
-      goalRows.length > 0
-        ? Math.round(
-            goalRows.reduce((acc, g) => acc + Math.min(100, (g.current_value / Math.max(1, g.target_value)) * 100), 0) /
-              goalRows.length
-          )
-        : 0;
-
-    const checkinsCount = Number(
-      (db.prepare('SELECT COUNT(*) as c FROM study_checkins').get() as { c: number } | undefined)?.c ?? 0
-    );
-    const todayHasCheckin = Boolean(db.prepare('SELECT 1 FROM study_checkins WHERE date = ?').get(todayIso));
-
-    return computeGamificationSummary({
-      totalStudySec: ms.totalStudySec,
-      todayStudySec,
-      weekStudySec,
-      subjectsTrackedCount: ms.subjectsTrackedCount,
-      streakDays: consistency.consistencyStats.currentStreak,
-      weekActiveDays,
-      pagesReadTotal,
-      todayPagesRead: readingStats.kpis.pagesToday,
-      weekPagesRead: readingStats.kpis.pagesWeek,
-      booksDoneCount,
-      highlightsCount,
-      readingStreakDays: readingStats.kpis.currentStreak,
-      essaysGradedCount: gradedEssays.length,
-      weekEssaysCount,
-      bestEssayNormalizedPct,
-      essayBoardsPracticedCount,
-      essayRepertoireLinksCount: Number(essayRepStats?.links_count ?? 0),
-      essaysWithRepertoireCount: Number(essayRepStats?.essays_count ?? 0),
-      examsDoneCount,
-      weekExamsCount,
-      totalCorrectAnswers,
-      bestExamAccuracyPct,
-      avgExamAccuracyPct,
-      repertoiresCount,
-      repertoireReviewsCount,
-      errorsReviewedCount,
-      weekReviewsCount: weekRepReviews + weekErrReviews,
-      tasksDoneCount,
-      todayTasksDoneCount,
-      goalsCompletedCount,
-      goalsAvgPct,
-      checkinsCount,
-      todayHasCheckin,
-    });
+    return computeWorkspaceGamification(db, refTodayIso);
   }
 
   router.get('/health', (_req, res) => {
@@ -2543,6 +2337,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       date: z.string(),
       color: z.string().default('#FF7A1F'),
       pinned: z.boolean().default(false),
+      preset_key: z.string().trim().max(80).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2552,8 +2347,8 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     const d = parsed.data;
     const now = Date.now();
     const info = db
-      .prepare('INSERT INTO ddays (title, date, color, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
-      .run(d.title, d.date, d.color, d.pinned ? 1 : 0, now, now);
+      .prepare('INSERT INTO ddays (title, date, color, pinned, archived, preset_key, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)')
+      .run(d.title, d.date, d.color, d.pinned ? 1 : 0, d.preset_key ?? null, now, now);
     res.status(201).json(db.prepare('SELECT * FROM ddays WHERE id = ?').get(Number(info.lastInsertRowid)));
   });
 

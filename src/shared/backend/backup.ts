@@ -52,6 +52,8 @@ export const BACKUP_TABLES = [
   'study_plan_blocks',
   'weekly_schedule_templates',
   'weekly_schedule_entries',
+  'weekly_tempo_templates',
+  'weekly_tempo_entries',
   'goals',
   'library_items',
   'activity_log',
@@ -160,6 +162,8 @@ export function buildCounts(db: DbLike): Record<string, number> {
     content_reviews: countTable('content_reviews'),
     weekly_schedule_templates: countTable('weekly_schedule_templates'),
     weekly_schedule_entries: countTable('weekly_schedule_entries'),
+    weekly_tempo_templates: countTable('weekly_tempo_templates'),
+    weekly_tempo_entries: countTable('weekly_tempo_entries'),
     goals: countTable('goals'),
     library_items: countTable('library_items'),
     files:

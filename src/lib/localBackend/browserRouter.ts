@@ -322,6 +322,13 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
       const ws = await getOrOpenWorkspace(dbKey);
       return ws.controller.db;
     },
+    async flushWorkspaceIfExists(dbKey: string) {
+      const cleanKey = /^[a-zA-Z0-9_-]{3,64}$/.test(dbKey) ? dbKey : 'main';
+      const ws = workspaces.get(cleanKey);
+      if (ws) {
+        await ws.controller.flushNow();
+      }
+    },
     async syncWorkspaceProfile(user: AuthUserRow) {
       const ws = await getOrOpenWorkspace(user.db_key, user.display_name);
       if (user.db_key !== 'main') {

@@ -1569,7 +1569,7 @@ export function generateGlassCssVars(transparencyPct: number, isDark: boolean): 
 
 // ---------- BARRA RÁPIDA & WIDGETS DO DASHBOARD ----------
 
-export const MAX_QUICK_DOCK_ITEMS = 25;
+export const MAX_QUICK_DOCK_ITEMS = 26;
 
 export interface AppRouteMeta {
   id: string;
@@ -1604,6 +1604,7 @@ export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'library', path: '/biblioteca', label: 'Biblioteca', iconKey: 'BookMarked', description: 'PDFs, links, resumos e fórmulas' },
   { id: 'backup', path: '/backup', label: 'Backup', iconKey: 'HardDrive', description: 'Cópias de segurança locais e restauração' },
   { id: 'trash', path: '/lixeira', label: 'Lixeira', iconKey: 'Trash2', description: 'Itens excluídos (retenção 30 dias)' },
+  { id: 'how-it-works', path: '/como-funciona', label: 'Como funciona', iconKey: 'HelpCircle', description: 'Guia completo dos módulos, algoritmos, cronograma e conexões do sistema' },
   { id: 'settings', path: '/ajustes', label: 'Ajustes', iconKey: 'Settings', description: 'Tema RGB, transparência, barra e metas' },
 ];
 

@@ -58,8 +58,10 @@ import { useAppStore } from '../stores/useAppStore';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { LiquidTimePicker } from '../components/LiquidTimePicker';
 import { SegmentedPills, SpringModal } from '../components/MotionPrimitives';
+import { WeeklyTempoBoard } from '../components/WeeklyTempoBoard';
 
 type ScheduleViewMode = 'week' | 'template';
+type ScheduleMode = 'horario' | 'tempo';
 type BlockModalScope = 'template' | 'week';
 
 const SCHEDULE_COLOR_SWATCHES = [
@@ -117,6 +119,21 @@ function slugifyCustomTypeKey(label: string): string {
 export function WeeklySchedulePage() {
   const { settings, navigate, pushToast, dataVersion, bumpData } = useAppStore();
 
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>(() => {
+    try {
+      return localStorage.getItem('nexo_schedule_mode') === 'tempo' ? 'tempo' : 'horario';
+    } catch {
+      return 'horario';
+    }
+  });
+  const handleScheduleModeChange = (next: ScheduleMode) => {
+    setScheduleMode(next);
+    try {
+      localStorage.setItem('nexo_schedule_mode', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('week');
   const [selectedWeekStart, setSelectedWeekStart] = useState<string>(() =>
     getMondayOfWeekISO(new Date().toISOString().slice(0, 10))
@@ -1343,120 +1360,141 @@ export function WeeklySchedulePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => openAddSlotModal()}
-              className="px-3.5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap shrink-0 shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Adicionar horário</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTypesModalOpen(true)}
-              className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
-            >
-              <Tag className="w-4 h-4 text-[var(--accent)]" />
-              <span>Tipos de bloco</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setGeneratorModalOpen(true)}
-              className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
-            >
-              <Wand2 className="w-4 h-4 text-[var(--accent)]" />
-              <span>Gerar horários</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
-            >
-              <Printer className="w-4 h-4 text-[var(--accent)]" />
-              <span>Imprimir / PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setClearConfirmText('');
-                setClearTableModalOpen(true);
-              }}
-              className="px-3.5 py-2 rounded-full liquid-glass border border-[var(--semantic-error)]/30 text-[var(--semantic-error)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--semantic-error)]/10 whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-4 h-4" />
-              <span>Limpar tabela</span>
-            </button>
+            <SegmentedPills
+              groupId="cronograma-top-mode"
+              value={scheduleMode}
+              onChange={(v) => handleScheduleModeChange(v)}
+              options={[
+                { value: 'horario', label: 'Por Horário' },
+                { value: 'tempo', label: 'Por Tempo' },
+              ]}
+              className="bg-[var(--surface-2)]/80 p-1 rounded-full"
+            />
+            {scheduleMode === 'horario' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openAddSlotModal()}
+                  className="px-3.5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap shrink-0 shadow-sm"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Adicionar horário</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTypesModalOpen(true)}
+                  className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
+                >
+                  <Tag className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Tipos de bloco</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeneratorModalOpen(true)}
+                  className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
+                >
+                  <Wand2 className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Gerar horários</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3.5 py-2 rounded-full liquid-glass text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--surface-2)] whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-4 h-4 text-[var(--accent)]" />
+                  <span>Imprimir / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClearConfirmText('');
+                    setClearTableModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 rounded-full liquid-glass border border-[var(--semantic-error)]/30 text-[var(--semantic-error)] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--semantic-error)]/10 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Limpar tabela</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Mode & Week Navigation Bar */}
-        <div className="rounded-[20px] liquid-glass p-3 sm:px-4 flex flex-wrap items-center justify-between gap-3">
-          <SegmentedPills
-            groupId="weekly-schedule-mode"
-            value={viewMode}
-            onChange={(v) => setViewMode(v)}
-            options={[
-              { value: 'week', label: 'Execução da Semana' },
-              { value: 'template', label: 'Semana Padrão (Fixa)' },
-            ]}
-            className="bg-[var(--surface-2)]/70 p-1 rounded-full"
-          />
+        {/* Mode & Week Navigation Bar (Por Horário) */}
+        {scheduleMode === 'horario' && (
+          <div className="rounded-[20px] liquid-glass p-3 sm:px-4 flex flex-wrap items-center justify-between gap-3">
+            <SegmentedPills
+              groupId="weekly-schedule-mode"
+              value={viewMode}
+              onChange={(v) => setViewMode(v)}
+              options={[
+                { value: 'week', label: 'Execução da Semana' },
+                { value: 'template', label: 'Semana Padrão (Fixa)' },
+              ]}
+              className="bg-[var(--surface-2)]/70 p-1 rounded-full"
+            />
 
-          {viewMode === 'week' && payload ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-2)]/80 p-1">
-                <button
-                  type="button"
-                  aria-label="Semana anterior"
-                  onClick={() => setSelectedWeekStart(addDaysISO(payload.weekStart, -7))}
-                  className="p-1.5 rounded-full hover:bg-[var(--surface-3)] transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedWeekStart(getMondayOfWeekISO(payload.todayIso))}
-                  className="px-2.5 py-1 rounded-full text-xs font-semibold hover:bg-[var(--surface-3)] transition-colors whitespace-nowrap"
-                >
-                  {payload.isCurrentWeek
-                    ? 'Esta semana'
-                    : `${formatDateShortBR(payload.weekStart)} – ${formatDateShortBR(payload.weekEnd)}`}
-                </button>
-                <button
-                  type="button"
-                  aria-label="Próxima semana"
-                  onClick={() => setSelectedWeekStart(addDaysISO(payload.weekStart, 7))}
-                  className="p-1.5 rounded-full hover:bg-[var(--surface-3)] transition-colors"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
+            {viewMode === 'week' && payload ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-2)]/80 p-1">
+                  <button
+                    type="button"
+                    aria-label="Semana anterior"
+                    onClick={() => setSelectedWeekStart(addDaysISO(payload.weekStart, -7))}
+                    className="p-1.5 rounded-full hover:bg-[var(--surface-3)] transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWeekStart(getMondayOfWeekISO(payload.todayIso))}
+                    className="px-2.5 py-1 rounded-full text-xs font-semibold hover:bg-[var(--surface-3)] transition-colors whitespace-nowrap"
+                  >
+                    {payload.isCurrentWeek
+                      ? 'Esta semana'
+                      : `${formatDateShortBR(payload.weekStart)} – ${formatDateShortBR(payload.weekEnd)}`}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Próxima semana"
+                    onClick={() => setSelectedWeekStart(addDaysISO(payload.weekStart, 7))}
+                    className="p-1.5 rounded-full hover:bg-[var(--surface-3)] transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <span className="text-xs font-mono-tabular text-[var(--text-secondary)] px-1.5">
+                  {formatDateShortBR(payload.weekStart)} – {formatDateShortBR(payload.weekEnd)}
+                </span>
+
+                {hasTemporaryWeekChanges && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetOpen(true)}
+                    className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--accent)]" />
+                    <span>Restaurar padrão</span>
+                  </button>
+                )}
               </div>
-
-              <span className="text-xs font-mono-tabular text-[var(--text-secondary)] px-1.5">
-                {formatDateShortBR(payload.weekStart)} – {formatDateShortBR(payload.weekEnd)}
-              </span>
-
-              {hasTemporaryWeekChanges && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetOpen(true)}
-                  className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-[var(--accent)]" />
-                  <span>Restaurar padrão</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="text-xs text-[var(--text-secondary)] flex items-center gap-2">
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              <span>
-                Esta grade fixa se repete automaticamente toda semana. Alterações pontuais ficam só na semana atual.
-              </span>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>
+                  Esta grade fixa se repete automaticamente toda semana. Alterações pontuais ficam só na semana atual.
+                </span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {scheduleMode === 'tempo' ? (
+        <WeeklyTempoBoard subjects={subjects} fronts={fronts} />
+      ) : (
+        <>
 
       {/* ==================== MINIMALIST WORD/EXCEL-STYLE TIMETABLE (SCREEN) ==================== */}
       <div className="no-print space-y-2.5">
@@ -2265,6 +2303,8 @@ export function WeeklySchedulePage() {
             </div>
           </div>
         </section>
+      )}
+        </>
       )}
 
       {/* ==================== CELL INSPECTOR MODAL (WHEN CLICKING FILLED CELL) ==================== */}

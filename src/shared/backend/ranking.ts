@@ -10,7 +10,9 @@ import {
   parseDateISO,
 } from '../rules.ts';
 import { computeStudyStreakSummary } from '../studyStreak.ts';
+import { computeGamificationSummary } from '../gamification.ts';
 import { getSettingValue } from './backup.ts';
+import { computeWorkspaceGamification } from './gamificationReader.ts';
 import type { AuthUserRow } from './auth.ts';
 import type { DbLike } from './types.ts';
 import type {
@@ -543,6 +545,17 @@ export function readUserRankingEntry(params: {
     exams_avg_pct: null,
     tasks_done_count: 0,
     tasks_total_count: 0,
+    gamification_total_xp: 0,
+    gamification_level: 1,
+    gamification_rank_title: 'Explorador Curioso',
+    gamification_level_progress_pct: 0,
+    gamification_achievements_unlocked: 0,
+    gamification_achievements_total: 20,
+    gamification_quests_completed: 0,
+    gamification_quests_total: 7,
+    gamification_streak_multiplier: 1,
+    gamification_streak_tier_label: 'Base (1x)',
+    gamification_pillars: [],
   };
 
   if (!workspaceDb) return emptyEntry;
@@ -842,6 +855,49 @@ export function readUserRankingEntry(params: {
             .get(w.periodFrom, w.periodTo) as { total: number; done_cnt: number | null } | undefined)
         : taskAggAll;
 
+    const fallbackGamification = computeGamificationSummary({
+      totalStudySec: 0,
+      todayStudySec: 0,
+      weekStudySec: 0,
+      subjectsTrackedCount: 0,
+      streakDays: 0,
+      weekActiveDays: 0,
+      pagesReadTotal: 0,
+      todayPagesRead: 0,
+      weekPagesRead: 0,
+      booksDoneCount: 0,
+      highlightsCount: 0,
+      readingStreakDays: 0,
+      essaysGradedCount: 0,
+      weekEssaysCount: 0,
+      bestEssayNormalizedPct: 0,
+      essayBoardsPracticedCount: 0,
+      essayRepertoireLinksCount: 0,
+      essaysWithRepertoireCount: 0,
+      examsDoneCount: 0,
+      weekExamsCount: 0,
+      totalCorrectAnswers: 0,
+      bestExamAccuracyPct: 0,
+      avgExamAccuracyPct: null,
+      repertoiresCount: 0,
+      repertoireReviewsCount: 0,
+      errorsReviewedCount: 0,
+      weekReviewsCount: 0,
+      tasksDoneCount: 0,
+      todayTasksDoneCount: 0,
+      goalsCompletedCount: 0,
+      goalsAvgPct: 0,
+      checkinsCount: 0,
+      todayHasCheckin: false,
+    });
+
+    let gami = fallbackGamification;
+    try {
+      gami = computeWorkspaceGamification(workspaceDb, w.todayIso);
+    } catch {
+      gami = fallbackGamification;
+    }
+
     return {
       id: user.id,
       username: user.username,
@@ -907,6 +963,22 @@ export function readUserRankingEntry(params: {
       exams_avg_pct: allExamPerf.avgPct,
       tasks_done_count: Number(taskAggAll?.done_cnt ?? 0),
       tasks_total_count: Number(taskAggAll?.total ?? 0),
+      gamification_total_xp: gami.totalXp,
+      gamification_level: gami.level,
+      gamification_rank_title: gami.rankTitle,
+      gamification_level_progress_pct: gami.levelProgressPct,
+      gamification_achievements_unlocked: gami.unlockedAchievementsCount,
+      gamification_achievements_total: gami.totalAchievementsCount,
+      gamification_quests_completed: gami.completedDailyQuestsCount + gami.completedWeeklyQuestsCount,
+      gamification_quests_total: gami.totalDailyQuestsCount + gami.totalWeeklyQuestsCount,
+      gamification_streak_multiplier: gami.streakMultiplier,
+      gamification_streak_tier_label: gami.streakTierLabel,
+      gamification_pillars: gami.pillars.map((p) => ({
+        category: p.category,
+        label: p.label,
+        masteryScore: p.masteryScore,
+        xpEarned: p.xpEarned,
+      })),
     };
   } catch {
     return emptyEntry;
@@ -1051,6 +1123,10 @@ export async function buildUsersRankingPayload(params: {
       streakUserId: pickLeaderId(
         (u) => u.current_streak_days > 0,
         (u) => u.current_streak_days * 1000 + u.best_streak_days
+      ),
+      xpUserId: pickLeaderId(
+        (u) => u.gamification_total_xp > 0,
+        (u) => u.gamification_total_xp
       ),
     },
     users,

@@ -5,8 +5,17 @@ import { applyPendingMigrations, SCHEMA_VERSION } from './schema.ts';
 import { ensureInitialData } from './seed.ts';
 import { commitBackupRestore, createBackupArchive, parseAndVerifyBackupBytes } from './backup.ts';
 import { registerWeeklyScheduleRoutes } from './routes/weeklyScheduleRoutes.ts';
+import { registerWeeklyTempoRoutes } from './routes/weeklyTempoRoutes.ts';
 import { registerExamsEssaysBackupRoutes } from './routes/examsEssaysBackupRoutes.ts';
-import type { Exam, WeeklyScheduleEntry, WeeklySchedulePayload, WeeklyScheduleTemplate } from '../types.ts';
+import type {
+  Exam,
+  WeeklyScheduleEntry,
+  WeeklySchedulePayload,
+  WeeklyScheduleTemplate,
+  WeeklyTempoEntry,
+  WeeklyTempoPayload,
+  WeeklyTempoTemplate,
+} from '../types.ts';
 import type { AppRequest, AppResponse, AppRouterLike, BackendPlatform, DbLike, RouteHandler } from './types.ts';
 
 function compilePattern(pattern: string): { regex: RegExp; paramNames: string[] } {
@@ -76,6 +85,7 @@ function createTestHarness() {
   };
 
   registerWeeklyScheduleRoutes(router, dbLike, platform);
+  registerWeeklyTempoRoutes(router, dbLike, platform);
   registerExamsEssaysBackupRoutes(router, dbLike, platform);
 
   async function call<T = unknown>(
@@ -410,4 +420,108 @@ test('weekly schedule splitBySlots, batch-create, remove-slot across all tables,
   assert.equal(afterClear.data.templates.length, 0);
   assert.equal(afterClear.data.entries.length, 0);
 });
+
+test('Cronograma por Tempo routes handle tempo/intervalo templates, reordering, feedback, reschedule, copy-day, reset, and clear-all', async () => {
+  const { call } = createTestHarness();
+
+  // Create 1º Tempo (Biologia), Intervalo, and 2º Tempo (Matemática) on Monday (day 1)
+  const bioRes = await call<WeeklyTempoTemplate[]>('POST', '/weekly-schedule/tempo/templates', {
+    kind: 'tempo',
+    title: 'Biologia Celular',
+    duration_min: 90,
+    block_type: 'study',
+    day_of_week: 1,
+    color: '#10B981',
+  });
+  assert.equal(bioRes.status, 201);
+  assert.equal(bioRes.data.length, 1);
+
+  const breakRes = await call<WeeklyTempoTemplate[]>('POST', '/weekly-schedule/tempo/templates', {
+    kind: 'intervalo',
+    title: 'Intervalo',
+    duration_min: 15,
+    day_of_week: 1,
+  });
+  assert.equal(breakRes.status, 201);
+
+  const mathRes = await call<WeeklyTempoTemplate[]>('POST', '/weekly-schedule/tempo/templates', {
+    kind: 'tempo',
+    title: 'Matemática Básica',
+    duration_min: 60,
+    block_type: 'practice',
+    day_of_week: 1,
+    color: '#EA6A12',
+  });
+  assert.equal(mathRes.status, 201);
+
+  // Materialize week
+  const week1 = await call<WeeklyTempoPayload>('GET', '/weekly-schedule/tempo?weekStart=2026-11-30');
+  assert.equal(week1.status, 200);
+  assert.equal(week1.data.templates.length, 3);
+  assert.equal(week1.data.entries.length, 3);
+  assert.equal(week1.data.summary.totalTempos, 2);
+  assert.equal(week1.data.summary.totalBreaks, 1);
+  assert.equal(week1.data.summary.totalStudyMinutes, 150);
+  assert.equal(week1.data.summary.totalBreakMinutes, 15);
+
+  const monEntries = week1.data.entries.filter((e) => e.day_of_week === 1).sort((a, b) => a.position - b.position);
+  assert.equal(monEntries[0].title, 'Biologia Celular');
+  assert.equal(monEntries[2].title, 'Matemática Básica');
+
+  // Reorder Monday week entries (put Matemática first)
+  const reorderRes = await call<{ ok: boolean }>('POST', '/weekly-schedule/tempo/entries/reorder', {
+    weekStart: '2026-11-30',
+    day_of_week: 1,
+    orderedIds: [monEntries[2].id, monEntries[1].id, monEntries[0].id],
+  });
+  assert.equal(reorderRes.status, 200);
+
+  const weekAfterReorder = await call<WeeklyTempoPayload>('GET', '/weekly-schedule/tempo?weekStart=2026-11-30');
+  const monAfterReorder = weekAfterReorder.data.entries
+    .filter((e) => e.day_of_week === 1)
+    .sort((a, b) => a.position - b.position);
+  assert.equal(monAfterReorder[0].title, 'Matemática Básica');
+
+  // Mark Biologia as missed and auto-reschedule to Tuesday (day 2)
+  const bioEntryId = monAfterReorder[2].id;
+  const fbRes = await call<{ entry: WeeklyTempoEntry; rescheduledEntry: WeeklyTempoEntry | null }>(
+    'POST',
+    `/weekly-schedule/tempo/entries/${bioEntryId}/feedback`,
+    { status: 'missed', autoReschedule: true, rescheduleDayOfWeek: 2, actual_minutes: 0 }
+  );
+  assert.equal(fbRes.status, 200);
+  assert.equal(fbRes.data.entry.status, 'missed');
+  assert.ok(fbRes.data.rescheduledEntry);
+  assert.equal(fbRes.data.rescheduledEntry?.day_of_week, 2);
+
+  // Copy Monday templates to Wednesday (day 3)
+  const copyRes = await call<{ ok: boolean; copied: number }>('POST', '/weekly-schedule/tempo/copy-day', {
+    mode: 'template',
+    sourceDay: 1,
+    targetDays: [3],
+  });
+  assert.equal(copyRes.status, 200);
+  assert.equal(copyRes.data.copied, 3);
+
+  // Reset week back to template
+  const resetRes = await call<WeeklyTempoPayload>('POST', '/weekly-schedule/tempo/reset-week', {
+    weekStart: '2026-11-30',
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.entries.length, 6); // 3 Mon + 3 Wed
+
+  // Clear all rejects wrong text and clears on APAGAR DADOS
+  const badClear = await call('POST', '/weekly-schedule/tempo/clear-all', { confirmText: 'nope' });
+  assert.equal(badClear.status, 400);
+
+  const okClear = await call<{ ok: boolean }>('POST', '/weekly-schedule/tempo/clear-all', {
+    confirmText: 'APAGAR DADOS',
+  });
+  assert.equal(okClear.status, 200);
+
+  const afterClear = await call<WeeklyTempoPayload>('GET', '/weekly-schedule/tempo?weekStart=2026-11-30');
+  assert.equal(afterClear.data.templates.length, 0);
+  assert.equal(afterClear.data.entries.length, 0);
+});
+
 

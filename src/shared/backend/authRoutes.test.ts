@@ -219,21 +219,73 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.ok(mariaAdminRow);
     assert.equal(mariaAdminRow.stats.tasksCount, 1);
 
-    // Admin sees ALL feedbacks across users, can triage & reply, and can delete
+    // Admin sees ALL feedbacks across users AND unread new_feedback notifications, can triage, multi-comment, & delete
+    const adminNotifsBefore = (await backend.dispatch('GET', '/auth/feedbacks/notifications')).data as {
+      unreadCount: number;
+      unreadAdminCount: number;
+      notifications: Array<{ id: number; feedback_id: number; event_type: string; read_at: number | null }>;
+    };
+    assert.equal(adminNotifsBefore.unreadCount, 2);
+    assert.equal(adminNotifsBefore.unreadAdminCount, 2);
+    assert.ok(adminNotifsBefore.notifications.some((n) => n.feedback_id === mariaFbId && n.event_type === 'new_feedback'));
+    assert.ok(adminNotifsBefore.notifications.some((n) => n.feedback_id === joaoFbId && n.event_type === 'new_feedback'));
+
     const adminFbRes = await backend.dispatch('GET', '/admin/feedbacks');
     assert.equal(adminFbRes.status, 200);
     const adminFbData = adminFbRes.data as {
-      feedbacks: Array<{ id: number; username: string; status: string; admin_reply: string | null }>;
-      summary: { total: number; newCount: number };
+      feedbacks: Array<{
+        id: number;
+        username: string;
+        status: string;
+        admin_reply: string | null;
+        unread_notifications_count: number;
+      }>;
+      summary: { total: number; newCount: number; unreadNotificationsCount?: number };
     };
     assert.equal(adminFbData.summary.total, 2);
     assert.equal(adminFbData.summary.newCount, 2);
+    assert.equal(adminFbData.summary.unreadNotificationsCount, 2);
     assert.ok(adminFbData.feedbacks.some((f) => f.id === mariaFbId && f.username === 'maria.clara'));
     assert.ok(adminFbData.feedbacks.some((f) => f.id === joaoFbId && f.username === 'joao.pedro'));
 
+    // Admin marks notifications read for Maria's feedback
+    const adminMarkReadRes = await backend.dispatch('POST', '/auth/feedbacks/notifications/read', {
+      feedbackId: mariaFbId,
+      scope: 'admin',
+    });
+    assert.equal(adminMarkReadRes.status, 200);
+    assert.equal((adminMarkReadRes.data as { unreadAdminCount: number }).unreadAdminCount, 1);
+
+    // Admin changes status (em_analise -> planejado -> implementado) and adds 2 consecutive comments
+    const statusAnalysisRes = await backend.dispatch('PATCH', `/admin/feedbacks/${mariaFbId}`, {
+      status: 'em_analise',
+    });
+    assert.equal(statusAnalysisRes.status, 200);
+
+    const firstCommentRes = await backend.dispatch('POST', `/admin/feedbacks/${mariaFbId}/comments`, {
+      body: 'Não, beleza, vamos adicionar ao site',
+      status: 'planejado',
+    });
+    assert.equal(firstCommentRes.status, 201);
+
+    const secondCommentRes = await backend.dispatch('POST', `/admin/feedbacks/${mariaFbId}/comments`, {
+      body: 'Adicionado ao site',
+      status: 'implementado',
+    });
+    assert.equal(secondCommentRes.status, 201);
+    const secondPayload = secondCommentRes.data as {
+      comment: { id: number; body: string };
+      feedback: { status: string; admin_reply: string | null; comments: Array<{ id: number; body: string; author_role: string }> };
+    };
+    assert.equal(secondPayload.feedback.status, 'implementado');
+    assert.equal(secondPayload.feedback.admin_reply, 'Adicionado ao site');
+    assert.equal(secondPayload.feedback.comments.length, 2);
+    assert.equal(secondPayload.feedback.comments[0].body, 'Não, beleza, vamos adicionar ao site');
+    assert.equal(secondPayload.feedback.comments[1].body, 'Adicionado ao site');
+
+    // Legacy PATCH status transition back to planejado keeps comment thread intact
     const replyRes = await backend.dispatch('PATCH', `/admin/feedbacks/${mariaFbId}`, {
       status: 'planejado',
-      adminReply: 'Boa ideia! Vamos adicionar na próxima atualização.',
     });
     assert.equal(replyRes.status, 200);
 
@@ -261,7 +313,24 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.equal(revealMariaAfter.status, 200);
     assert.equal((revealMariaAfter.data as { password: string }).password, 'NovaSenhaMaria!22');
 
-    // Verify Maria sees admin's status & reply on her own /auth/feedbacks/mine after logging back in
+    // Verify Joao CANNOT comment on Maria's feedback (403)
+    await backend.dispatch('POST', '/auth/logout', {});
+    assert.equal(
+      (
+        await backend.dispatch('POST', '/auth/login', {
+          username: 'joao.pedro',
+          password: 'JoaoPassword!22',
+          rememberDevice: false,
+        })
+      ).status,
+      200
+    );
+    const joaoCrossComment = await backend.dispatch('POST', `/auth/feedbacks/${mariaFbId}/comments`, {
+      body: 'Tentativa indevida',
+    });
+    assert.equal(joaoCrossComment.status, 403);
+
+    // Verify Maria sees multi-comment thread + status_changed & admin_comment notifications when logging back in
     await backend.dispatch('POST', '/auth/logout', {});
     assert.equal(
       (
@@ -273,19 +342,72 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
       ).status,
       200
     );
+    const mariaNotifs = (await backend.dispatch('GET', '/auth/feedbacks/notifications')).data as {
+      unreadCount: number;
+      unreadUserCount: number;
+      notifications: Array<{ event_type: string; from_status: string | null; to_status: string | null; preview_text: string | null }>;
+    };
+    assert.ok(mariaNotifs.unreadUserCount >= 5);
+    assert.ok(mariaNotifs.notifications.some((n) => n.event_type === 'admin_comment' && n.preview_text === 'Adicionado ao site'));
+    assert.ok(mariaNotifs.notifications.some((n) => n.event_type === 'status_changed' && n.to_status === 'em_analise'));
+    assert.ok(mariaNotifs.notifications.some((n) => n.event_type === 'status_changed' && n.to_status === 'implementado'));
+
     const mariaMineAfter = (await backend.dispatch('GET', '/auth/feedbacks/mine')).data as {
-      feedbacks: Array<{ id: number; status: string; admin_reply: string | null }>;
+      feedbacks: Array<{
+        id: number;
+        status: string;
+        admin_reply: string | null;
+        unread_notifications_count: number;
+        comments: Array<{ body: string; author_role: string }>;
+      }>;
     };
     assert.equal(mariaMineAfter.feedbacks.length, 1);
     assert.equal(mariaMineAfter.feedbacks[0].status, 'planejado');
-    assert.equal(mariaMineAfter.feedbacks[0].admin_reply, 'Boa ideia! Vamos adicionar na próxima atualização.');
+    assert.equal(mariaMineAfter.feedbacks[0].admin_reply, 'Adicionado ao site');
+    assert.equal(mariaMineAfter.feedbacks[0].comments.length, 2);
+    assert.ok(mariaMineAfter.feedbacks[0].unread_notifications_count >= 5);
 
-    // Re-login as admin for remaining checks
+    // Maria marks her notifications read & sends a follow-up comment that notifies Admin
+    const mariaMarkRead = await backend.dispatch('POST', '/auth/feedbacks/notifications/read', {
+      scope: 'user',
+    });
+    assert.equal((mariaMarkRead.data as { unreadUserCount: number }).unreadUserCount, 0);
+
+    const mariaFollowUp = await backend.dispatch('POST', `/auth/feedbacks/${mariaFbId}/comments`, {
+      body: 'Muito obrigada, testei aqui e ficou ótimo!',
+    });
+    assert.equal(mariaFollowUp.status, 201);
+
+    // Re-login as admin and verify user_comment notification + deleting second admin comment rolls back admin_reply
     await backend.dispatch('POST', '/auth/login', {
       username: gustavo.username,
       password: 'AdminPass!2026',
       rememberDevice: true,
     });
+    const adminNotifsAfterUserReply = (await backend.dispatch('GET', '/auth/feedbacks/notifications')).data as {
+      unreadAdminCount: number;
+      notifications: Array<{ event_type: string; feedback_id: number; preview_text: string | null }>;
+    };
+    assert.equal(adminNotifsAfterUserReply.unreadAdminCount, 1);
+    assert.ok(
+      adminNotifsAfterUserReply.notifications.some(
+        (n) => n.feedback_id === mariaFbId && n.event_type === 'user_comment'
+      )
+    );
+
+    const delCommentRes = await backend.dispatch(
+      'DELETE',
+      `/admin/feedbacks/${mariaFbId}/comments/${secondPayload.comment.id}`
+    );
+    assert.equal(delCommentRes.status, 200);
+    assert.equal(
+      (delCommentRes.data as { feedback: { admin_reply: string | null; comments: unknown[] } }).feedback.admin_reply,
+      'Não, beleza, vamos adicionar ao site'
+    );
+    assert.equal(
+      (delCommentRes.data as { feedback: { comments: unknown[] } }).feedback.comments.length,
+      2
+    );
 
     // Admin creates and removes a third user
     const createUserRes = await backend.dispatch('POST', '/admin/users', {
@@ -344,7 +466,7 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
       'X-Forwarded-For': '203.0.113.42',
       ...extraHeaders,
     };
-    if (cookieJar) headers.Cookie = cookieJar;
+    if (cookieJar && !headers.Cookie) headers.Cookie = cookieJar;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     const res = await fetch(`${baseUrl}${route}`, {
@@ -497,12 +619,54 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
       { username: 'bia.oliveira', password: 'BiaPassword!88', rememberDevice: true },
       mobileHeaders
     );
-    const mobPing = await callApi('POST', '/auth/presence/ping', { isVisit: true }, mobileHeaders);
+    // Register Bia -> has_seen_onboarding starts false until POST /auth/onboarding/seen
+    const biaMeBefore = await callApi('GET', '/auth/me', undefined, mobileHeaders);
+    assert.equal(
+      (biaMeBefore.data as { user: { has_seen_onboarding?: boolean } }).user.has_seen_onboarding,
+      false
+    );
+    const onboardingSeenRes = await callApi('POST', '/auth/onboarding/seen', {}, mobileHeaders);
+    assert.equal(onboardingSeenRes.status, 200);
+    assert.equal(
+      (onboardingSeenRes.data as { user: { has_seen_onboarding?: boolean } }).user.has_seen_onboarding,
+      true
+    );
+
+    const mobPing = await callApi(
+      'POST',
+      '/auth/presence/ping',
+      { isVisit: true },
+      mobileHeaders
+    );
     assert.equal(mobPing.status, 200);
     assert.equal((mobPing.data as { deviceType: string }).deviceType, 'mobile');
 
+    // Backdate Bia's session last_seen_at by 60s and send a non-visit heartbeat to verify server site-time accumulation
+    authDb
+      .prepare("UPDATE auth_sessions SET last_seen_at = ? WHERE user_id = (SELECT id FROM users WHERE username = 'bia.oliveira')")
+      .run(Date.now() - 60_000);
+    const heartbeatPing = await callApi(
+      'POST',
+      '/auth/presence/ping',
+      { isVisit: false },
+      mobileHeaders
+    );
+    assert.equal(heartbeatPing.status, 200);
+
+    const updatesRes = await callApi('GET', '/auth/updates', undefined, mobileHeaders);
+    assert.equal(updatesRes.status, 200);
+    const updatesList = (updatesRes.data as { updates: Array<{ slug: string; title: string; summary: string }> }).updates;
+    const decUpdate = updatesList.find((u) => u.slug === '2026-12-fuvest-tempo-ranking-guia');
+    assert.ok(decUpdate, 'Expected December 2026 update seed to exist');
+    assert.equal(
+      /admin|painel admin/i.test(`${decUpdate.title} ${decUpdate.summary}`),
+      false,
+      'Public updates must never reveal admin features'
+    );
+
     const forbiddenAdmin = await callApi('GET', '/admin/users', undefined, mobileHeaders);
     assert.equal(forbiddenAdmin.status, 403);
+    const biaMobileHeaders = { ...mobileHeaders, Cookie: cookieJar };
 
     // Log back in as admin Gustavo on a separate desktop session (keeping Bia's mobile session open) and verify ranking avatar_url + admin onlineNow & topVisitors
     cookieJar = '';
@@ -520,14 +684,134 @@ test('Node Express router persists HttpOnly IP/device sessions and isolates SQLi
     const adminUsersRes = await callApi('GET', '/admin/users');
     assert.equal(adminUsersRes.status, 200);
     const adminData = adminUsersRes.data as {
-      onlineNow: Array<{ username: string; device_types: string[] }>;
-      topVisitors: Array<{ username: string; access_count: number; desktop_access_count: number; mobile_access_count: number }>;
+      onlineNow: Array<{ username: string; device_types: string[]; total_site_time_sec: number }>;
+      topVisitors: Array<{
+        username: string;
+        access_count: number;
+        desktop_access_count: number;
+        mobile_access_count: number;
+        total_site_time_sec: number;
+      }>;
     };
     const biaOnline = adminData.onlineNow.find((u) => u.username === 'bia.oliveira');
     assert.ok(biaOnline);
     assert.ok(biaOnline.device_types.includes('mobile'));
+    assert.ok(biaOnline.total_site_time_sec >= 55);
     const biaTop = adminData.topVisitors.find((u) => u.username === 'bia.oliveira');
-    assert.ok(biaTop && biaTop.mobile_access_count >= 1 && biaTop.access_count >= 1);
+    assert.ok(
+      biaTop && biaTop.mobile_access_count >= 1 && biaTop.access_count >= 1 && biaTop.total_site_time_sec >= 55
+    );
+
+    // Global countdown presets: regular user can read presets, cannot mutate
+    const biaPresetsRes = await callApi('GET', '/auth/countdown-presets', undefined, biaMobileHeaders);
+    assert.equal(biaPresetsRes.status, 200);
+    const initialPresets = (biaPresetsRes.data as {
+      presets: Array<{ id: number; preset_key: string; label: string; title: string; default_date: string | null }>;
+    }).presets;
+    assert.ok(initialPresets.some((p) => p.preset_key === 'enem-dia-1'));
+    assert.ok(initialPresets.some((p) => p.preset_key === 'fuvest-2027-f1'));
+
+    const forbiddenPresetCreate = await callApi(
+      'POST',
+      '/admin/countdown-presets',
+      { label: 'Hack', title: 'Hack', defaultDate: '2027-01-01', applyToAllUsers: true },
+      biaMobileHeaders
+    );
+    assert.equal(forbiddenPresetCreate.status, 403);
+
+    // Admin updates ENEM 1º dia date -> propagates immediately to Gustavo & Bia
+    const enem1Preset = initialPresets.find((p) => p.preset_key === 'enem-dia-1');
+    assert.ok(enem1Preset);
+    const patchEnemRes = await callApi('PATCH', `/admin/countdown-presets/${enem1Preset.id}`, {
+      label: 'ENEM — Dia 1 Oficial',
+      title: 'ENEM — 1º dia (Atualizado)',
+      defaultDate: '2027-11-08',
+      color: '#8BC34A',
+      pinnedDefault: true,
+      applyToAllUsers: true,
+      addIfMissing: true,
+    });
+    assert.equal(patchEnemRes.status, 200);
+    assert.ok((patchEnemRes.data as { updatedWorkspaces: number }).updatedWorkspaces >= 2);
+
+    const gustavoDdaysAfterPatch = (await callApi('GET', '/ddays')).data as Array<{
+      title: string;
+      date: string;
+      preset_key?: string | null;
+    }>;
+    assert.equal(
+      gustavoDdaysAfterPatch.find((d) => d.preset_key === 'enem-dia-1')?.date,
+      '2027-11-08'
+    );
+    assert.equal(
+      gustavoDdaysAfterPatch.find((d) => d.preset_key === 'enem-dia-1')?.title,
+      'ENEM — 1º dia (Atualizado)'
+    );
+
+    const biaDdaysAfterPatch = (await callApi('GET', '/ddays', undefined, biaMobileHeaders)).data as Array<{
+      title: string;
+      date: string;
+      preset_key?: string | null;
+    }>;
+    assert.equal(
+      biaDdaysAfterPatch.find((d) => d.preset_key === 'enem-dia-1')?.date,
+      '2027-11-08'
+    );
+
+    // Admin adds a custom simulado preset -> immediately appears in Bia's ddays and for newly created users
+    const createSimRes = await callApi('POST', '/admin/countdown-presets', {
+      label: 'Simulado Poliedro',
+      title: 'Simulado Nacional Poliedro',
+      defaultDate: '2027-08-15',
+      color: '#A855F7',
+      pinnedDefault: true,
+      applyToAllUsers: true,
+    });
+    assert.equal(createSimRes.status, 201);
+
+    const biaDdaysAfterSim = (await callApi('GET', '/ddays', undefined, biaMobileHeaders)).data as Array<{
+      title: string;
+      date: string;
+    }>;
+    assert.ok(
+      biaDdaysAfterSim.some((d) => d.title === 'Simulado Nacional Poliedro' && d.date === '2027-08-15')
+    );
+
+    // Admin deletes FUVEST 2027 1ª Fase preset -> removed from presets list and does not re-seed on re-init
+    const fuvestPreset = initialPresets.find((p) => p.preset_key === 'fuvest-2027-f1');
+    assert.ok(fuvestPreset);
+    const delFuvestRes = await callApi(
+      'DELETE',
+      `/admin/countdown-presets/${fuvestPreset.id}?syncDelete=true`
+    );
+    assert.equal(delFuvestRes.status, 200);
+
+    initAuthDatabase(paths).close();
+    const presetsAfterDelete = ((await callApi('GET', '/auth/countdown-presets')).data as {
+      presets: Array<{ preset_key: string }>;
+    }).presets;
+    assert.equal(presetsAfterDelete.some((p) => p.preset_key === 'fuvest-2027-f1'), false);
+
+    // Newly created user receives updated ENEM date + custom simulado automatically
+    const carlaCreate = await callApi('POST', '/admin/users', {
+      displayName: 'Carla Dias',
+      username: 'carla.dias',
+      password: 'CarlaPassword#1',
+      role: 'user',
+    });
+    assert.equal(carlaCreate.status, 201);
+    await callApi('POST', '/auth/logout', {});
+    await callApi('POST', '/auth/login', {
+      username: 'carla.dias',
+      password: 'CarlaPassword#1',
+    });
+    const carlaDdays = (await callApi('GET', '/ddays')).data as Array<{
+      title: string;
+      date: string;
+      preset_key?: string | null;
+    }>;
+    assert.equal(carlaDdays.find((d) => d.preset_key === 'enem-dia-1')?.date, '2027-11-08');
+    assert.ok(carlaDdays.some((d) => d.title === 'Simulado Nacional Poliedro' && d.date === '2027-08-15'));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     (apiRouter as express.Router & { closeWorkspaces?: () => void }).closeWorkspaces?.();
