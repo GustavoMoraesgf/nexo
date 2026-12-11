@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 20;
+export const SCHEMA_VERSION = 22;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -1055,6 +1055,105 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
       WHERE preset_key IS NULL
         AND deleted_at IS NULL
         AND (LOWER(title) LIKE '%enem%2º dia%' OR LOWER(title) LIKE '%enem%2o dia%' OR LOWER(title) LIKE '%enem — 2%');
+    `,
+  },
+  {
+    version: 21,
+    sql: `
+      -- Sessão de correção guiada de uma prova
+      CREATE TABLE IF NOT EXISTS exam_corrections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        current_step INTEGER NOT NULL DEFAULT 0,
+        checklist_json TEXT,
+        summary_json TEXT,
+        goals_json TEXT,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_corrections_exam
+        ON exam_corrections(exam_id) WHERE deleted_at IS NULL;
+
+      -- Campos novos em errors (opcionais)
+      ALTER TABLE errors ADD COLUMN sub_reason TEXT;
+      ALTER TABLE errors ADD COLUMN redo_result TEXT;
+      ALTER TABLE errors ADD COLUMN correction_id INTEGER;
+      ALTER TABLE errors ADD COLUMN mentor_level INTEGER;
+      ALTER TABLE errors ADD COLUMN why_wrong TEXT;
+      ALTER TABLE errors ADD COLUMN key_insight TEXT;
+
+      -- Acertos frágeis (acertou chutando ou com dúvida)
+      CREATE TABLE IF NOT EXISTS mentor_fragile_hits (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER REFERENCES exams(id) ON DELETE CASCADE,
+        correction_id INTEGER,
+        area TEXT NOT NULL,
+        question_number INTEGER,
+        item_label TEXT,
+        confidence TEXT NOT NULL,
+        topic TEXT,
+        syllabus_key TEXT,
+        note TEXT,
+        reviewed INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      -- Retestes espaçados da mesma questão
+      CREATE TABLE IF NOT EXISTS mentor_retests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        error_id INTEGER NOT NULL REFERENCES errors(id) ON DELETE CASCADE,
+        step INTEGER NOT NULL,
+        due_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        result TEXT,
+        time_sec INTEGER,
+        note TEXT,
+        done_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mentor_retests_due ON mentor_retests(status, due_date);
+
+      -- Regras pessoais de prova ("anti-erro")
+      CREATE TABLE IF NOT EXISTS mentor_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        text TEXT NOT NULL,
+        reason TEXT,
+        sub_reason TEXT,
+        area TEXT,
+        source_error_id INTEGER,
+        active INTEGER NOT NULL DEFAULT 1,
+        times_reinforced INTEGER NOT NULL DEFAULT 1,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 22,
+    sql: `
+      CREATE TABLE IF NOT EXISTS question_streak_goals (
+        month TEXT PRIMARY KEY,
+        daily_goal INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS question_streak_days (
+        date TEXT PRIMARY KEY,
+        count INTEGER NOT NULL DEFAULT 0,
+        timer_count INTEGER NOT NULL DEFAULT 0,
+        note TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
     `,
   },
 ];

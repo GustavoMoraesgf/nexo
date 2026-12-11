@@ -19,7 +19,6 @@ import {
   AlertCircle,
   GripVertical,
   Gauge,
-  Target,
   Coffee,
   Compass,
   Award,
@@ -83,8 +82,10 @@ import {
   type ExamArea,
   type ExamBoard,
   type GamificationSummary,
+  type MentorOverviewPayload,
   type MilestoneSummaryPayload,
   type PlannerOverviewPayload,
+  type QuestionStreakSummary,
   type StudyStreakSummary,
   type Subject,
   type SyllabusMasteryPayload,
@@ -296,12 +297,7 @@ interface DashboardPayload {
     totalAll: number;
     isTodayDayOff: boolean;
   };
-  goalsSummary?: {
-    total: number;
-    completed: number;
-    avgPct: number;
-    items: Array<{ id: number; title: string; target_value: number; current_value: number; unit: string }>;
-  };
+  questionStreakSummary?: QuestionStreakSummary;
   errorStats?: {
     total: number;
     dueToday: number;
@@ -425,6 +421,7 @@ export function DashboardPage() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [masteryData, setMasteryData] = useState<SyllabusMasteryPayload | null>(null);
   const [plannerData, setPlannerData] = useState<PlannerOverviewPayload | null>(null);
+  const [mentorOverview, setMentorOverview] = useState<MentorOverviewPayload | null>(null);
   const [expandedCoolingWhy, setExpandedCoolingWhy] = useState<string | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [quickSubjectId, setQuickSubjectId] = useState<number>(0);
@@ -514,14 +511,16 @@ export function DashboardPage() {
       api.get<Subject[]>('/subjects'),
       api.get<SyllabusMasteryPayload>('/syllabus/mastery').catch(() => null),
       api.get<PlannerOverviewPayload>('/planner').catch(() => null),
+      api.get<MentorOverviewPayload>('/mentor/overview').catch(() => null),
     ])
-      .then(([dash, subs, mastery, planner]) => {
+      .then(([dash, subs, mastery, planner, mentorRes]) => {
         if (!dash || typeof dash !== 'object' || !dash.kpis || !dash.heatmap?.month) {
           throw new Error('Dados do Dashboard incompletos ou inválidos.');
         }
         setData(dash);
         setMasteryData(mastery);
         setPlannerData(planner);
+        setMentorOverview(mentorRes);
         const safeSubs = Array.isArray(subs) ? subs : [];
         setSubjects(safeSubs);
         if (safeSubs[0] && !quickSubjectId) setQuickSubjectId(safeSubs[0].id);
@@ -547,7 +546,6 @@ export function DashboardPage() {
       kpis: data.kpis,
       errorStats: data.errorStats,
       repertoireSummary: data.repertoireSummary,
-      goalsSummary: data.goalsSummary,
       readingSummary: data.readingSummary,
       upcoming: data.upcoming,
       consistencyStats: data.consistencyStats,
@@ -849,7 +847,7 @@ export function DashboardPage() {
   const deliveryStats = data.deliveryStats;
   const paceStats = data.paceStats;
   const dayOffStats = data.dayOffStats;
-  const goalsSummary = data.goalsSummary;
+  const questionStreakSummary = data.questionStreakSummary;
 
   const wrapWidget = (
     w: DashboardWidgetConfig,
@@ -1716,19 +1714,19 @@ export function DashboardPage() {
                 <>
                   <div className="rounded-xl bg-[var(--surface-2)]/45 p-3 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-medium text-[var(--text-tertiary)]">
-                      <span className="flex items-center gap-1"><Target className="w-3 h-3" /> Metas Ativas</span>
-                      <button type="button" onClick={() => navigate('/metas')} className="text-[var(--accent)] hover:underline">
+                      <span className="flex items-center gap-1"><Flame className="w-3 h-3 text-[var(--accent)]" /> Ofensiva de Questões</span>
+                      <button type="button" onClick={() => navigate('/ofensiva')} className="text-[var(--accent)] hover:underline">
                         Abrir
                       </button>
                     </div>
                     <div className="flex items-baseline justify-between">
                       <span className="text-lg font-display font-bold tabular-nums">
-                        {goalsSummary?.completed ?? 0}/{goalsSummary?.total ?? 0} concluídas
+                        {questionStreakSummary?.currentStreak ?? 0}d · {questionStreakSummary?.daysHit ?? 0}/{questionStreakSummary?.daysEligible ?? 0} meta
                       </span>
-                      <span className="text-xs font-mono-tabular text-[var(--accent)]">{goalsSummary?.avgPct ?? 0}%</span>
+                      <span className="text-xs font-mono-tabular text-[var(--accent)]">{questionStreakSummary?.monthlyProgressPct ?? 0}%</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-[var(--surface-1)] overflow-hidden">
-                      <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${goalsSummary?.avgPct ?? 0}%` }} />
+                      <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${questionStreakSummary?.monthlyProgressPct ?? 0}%` }} />
                     </div>
                   </div>
 
@@ -2191,6 +2189,83 @@ export function DashboardPage() {
         );
       }
 
+      case 'mentor': {
+        const pendingCount = mentorOverview?.pendingCorrections.length ?? 0;
+        const retestsDueCount =
+          (mentorOverview?.retestsOverdue.length ?? 0) + (mentorOverview?.retestsToday.length ?? 0);
+        const activeRulesCount = mentorOverview?.activeRulesCount ?? 0;
+        const topRule = mentorOverview?.topRule ?? null;
+        return wrapWidget(
+          w,
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <h3 className="text-base font-display font-semibold truncate">Mentor de Correção</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/mentor')}
+                className="text-xs text-[var(--accent)] flex items-center gap-1 hover:underline whitespace-nowrap shrink-0"
+              >
+                Abrir Mentor <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5 text-center">
+                <div className="text-[10px] text-[var(--text-tertiary)]">Pendentes</div>
+                <div className="text-lg font-display font-bold tabular-nums">{pendingCount}</div>
+              </div>
+              <div className="rounded-xl bg-[var(--accent-soft)] p-2.5 text-center">
+                <div className="text-[10px] text-[var(--accent)]">Retestes hoje</div>
+                <div className="text-lg font-display font-bold text-[var(--accent)] tabular-nums">
+                  {retestsDueCount}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5 text-center">
+                <div className="text-[10px] text-[var(--text-tertiary)]">Regras</div>
+                <div className="text-lg font-display font-bold tabular-nums">{activeRulesCount}</div>
+              </div>
+            </div>
+
+            {topRule && (
+              <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)] px-3 py-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-tertiary)]">
+                  <span>Regra mais reforçada</span>
+                  <span className="font-mono-tabular text-[var(--accent)] font-semibold">
+                    {topRule.times_reinforced}x
+                  </span>
+                </div>
+                <p className="text-[var(--text-primary)] font-medium line-clamp-2 mt-0.5">{topRule.text}</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => navigate('/mentor')}
+                className="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-95 transition-opacity"
+              >
+                {pendingCount > 0 ? 'Corrigir agora' : 'Ver retestes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/mentor');
+                  window.setTimeout(() => {
+                    window.dispatchEvent(new CustomEvent('nexo:open-quick-mentor-error'));
+                  }, 60);
+                }}
+                className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] transition-colors"
+              >
+                Errei uma questão agora
+              </button>
+            </div>
+          </div>
+        );
+      }
+
       case 'milestones': {
         const ms = data.milestoneSummary;
         const gam = data.gamification;
@@ -2290,6 +2365,75 @@ export function DashboardPage() {
             )}
           </div>,
           getMilestoneVisualAuraStyle(ms?.equippedMilestone)
+        );
+      }
+
+      case 'question_streak': {
+        const qs = questionStreakSummary;
+        const pct = qs?.monthlyProgressPct ?? 0;
+        const todayDone = qs?.todayQuestions ?? 0;
+        const todayGoal = qs?.todayGoal ?? 20;
+        return wrapWidget(
+          w,
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Flame className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <h3 className="text-base font-display font-semibold truncate">Ofensiva de Questões</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/ofensiva')}
+                className="text-xs text-[var(--accent)] flex items-center gap-1 hover:underline whitespace-nowrap shrink-0"
+              >
+                Abrir grade <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-[var(--accent-soft)] p-2.5 text-center">
+                <div className="text-[10px] text-[var(--accent)]">Ofensiva</div>
+                <div className="text-lg font-display font-bold text-[var(--accent)] tabular-nums">
+                  {qs?.currentStreak ?? 0}d
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5 text-center">
+                <div className="text-[10px] text-[var(--text-tertiary)]">Hoje</div>
+                <div className="text-lg font-display font-bold tabular-nums">
+                  {todayDone}/{todayGoal}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5 text-center">
+                <div className="text-[10px] text-[var(--text-tertiary)]">No mês</div>
+                <div className="text-lg font-display font-bold tabular-nums">
+                  {qs?.totalQuestions ?? 0}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>
+                  Meta: <strong className="font-mono-tabular">{qs?.dailyGoal ?? 20}q/dia</strong> · Recorde: {qs?.bestStreak ?? 0}d
+                </span>
+                <span className="font-mono-tabular font-semibold text-[var(--accent)]">{pct}% do mês</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
+                <div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+              <span>{qs?.daysHit ?? 0}/{qs?.daysEligible ?? 0} dias na meta</span>
+              <button
+                type="button"
+                onClick={() => navigate('/ofensiva?logToday=1')}
+                className="font-semibold text-[var(--accent)] hover:underline"
+              >
+                Registrar hoje
+              </button>
+            </div>
+          </div>
         );
       }
 

@@ -21,6 +21,7 @@ import { computeRequiredReadingPace } from '../../readingAnalytics.ts';
 import { computeMilestoneSummary } from '../../milestones.ts';
 import { computeGamificationSummary } from '../../gamification.ts';
 import { computeStudyStreakSummary } from '../../studyStreak.ts';
+import { computeQuestionStreakSummary } from '../../questionStreak.ts';
 import type {
   Book,
   ContinuousGraceState,
@@ -539,13 +540,6 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       .filter((d) => matchesSearch([d.title, d.date], qNorm, tokens))
       .slice(0, MAX_PER_GROUP);
 
-    const goalsAll = db
-      .prepare('SELECT id, title, kind, target_value, current_value, unit, active FROM goals WHERE deleted_at IS NULL ORDER BY active DESC, id DESC')
-      .all() as Array<{ id: number; title: string; kind: string; target_value: number; current_value: number; unit: string; active: number }>;
-    const goals = goalsAll
-      .filter((g) => matchesSearch([g.title, g.kind, g.unit], qNorm, tokens))
-      .slice(0, MAX_PER_GROUP);
-
     const gradersAll = db
       .prepare('SELECT id, name, type, color, notes FROM essay_graders WHERE deleted_at IS NULL AND archived = 0 ORDER BY id DESC')
       .all() as Array<{ id: number; name: string; type: string; color: string; notes: string | null }>;
@@ -762,7 +756,6 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       tasks,
       events,
       ddays,
-      goals,
       graders,
       books,
       highlights,
@@ -792,7 +785,6 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     exams: { table: 'exams', labelCol: 'name', typeLabel: 'Simulado' },
     errors: { table: 'errors', labelCol: 'topic', typeLabel: 'Erro' },
     practice_log: { table: 'practice_log', labelCol: 'source_label', typeLabel: 'Prática de questões' },
-    goals: { table: 'goals', labelCol: 'title', typeLabel: 'Meta' },
     library_items: { table: 'library_items', labelCol: 'title', typeLabel: 'Biblioteca' },
   };
 
@@ -1346,6 +1338,15 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       bookHighlight: typeof body.book_highlight === 'string' ? body.book_highlight : null,
       saveToReadingSession: body.save_to_reading_session !== false,
     };
+    const rawQuestionsDone = body.questions_done;
+    const parsedQuestionsDone =
+      rawQuestionsDone !== undefined && rawQuestionsDone !== null && rawQuestionsDone !== ''
+        ? Math.round(Number(rawQuestionsDone))
+        : 0;
+    const validQuestionsDone =
+      Number.isFinite(parsedQuestionsDone) && parsedQuestionsDone > 0 && parsedQuestionsDone <= 5000
+        ? parsedQuestionsDone
+        : 0;
     const now = Date.now();
     const beforeMilestones = buildMilestoneSummary();
     const beforeGam = buildGamificationSummary();
@@ -1369,6 +1370,43 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       return finalizeRunningTimer(now, note, completeTask, readingOpts);
     });
     const result = tx();
+
+    let questionsAdded = 0;
+    let questionStreakDay: string | null = null;
+    let questionStreakSummary: ReturnType<typeof computeQuestionStreakSummary>['summary'] | undefined;
+    if (validQuestionsDone > 0 && !result.discarded && result.savedIds.length > 0) {
+      const targetDay = computeStudyDay(now, getRollover());
+      db.prepare(
+        `INSERT INTO question_streak_days (date, count, timer_count, note, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?)
+         ON CONFLICT(date) DO UPDATE SET
+           count = count + excluded.count,
+           timer_count = timer_count + excluded.timer_count,
+           updated_at = excluded.updated_at`
+      ).run(targetDay, validQuestionsDone, validQuestionsDone, now, now);
+      logActivity(
+        db,
+        'question_streak',
+        null,
+        'update',
+        `Timer somou +${validQuestionsDone} questão(ões) em ${targetDay} na Ofensiva de Questões`
+      );
+      questionsAdded = validQuestionsDone;
+      questionStreakDay = targetDay;
+      const monthGoals = db
+        .prepare('SELECT month, daily_goal, created_at, updated_at FROM question_streak_goals')
+        .all() as Array<{ month: string; daily_goal: number; created_at?: number; updated_at?: number }>;
+      const dayRecords = db
+        .prepare('SELECT date, count, timer_count, note, updated_at FROM question_streak_days')
+        .all() as Array<{ date: string; count: number; timer_count?: number; note?: string | null; updated_at?: number }>;
+      questionStreakSummary = computeQuestionStreakSummary({
+        month: targetDay.slice(0, 7),
+        todayIso: targetDay,
+        monthGoals,
+        dayRecords,
+      }).summary;
+    }
+
     platform.onTimerChanged?.();
     const afterMilestones = buildMilestoneSummary();
     const afterGam = buildGamificationSummary();
@@ -1380,6 +1418,9 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     );
     res.json({
       ...result,
+      questionsAdded,
+      questionStreakDay,
+      questionStreakSummary,
       newlyUnlockedMilestones,
       newlyUnlockedAchievements,
       xpGained: Math.max(0, afterGam.totalXp - beforeGam.totalXp),
@@ -2877,17 +2918,18 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       isTodayDayOff,
     };
 
-    const goalRows = db
-      .prepare('SELECT id, title, target_value, current_value, unit FROM goals WHERE deleted_at IS NULL AND active = 1 ORDER BY id ASC')
-      .all() as Array<{ id: number; title: string; target_value: number; current_value: number; unit: string }>;
-    const goalsCompleted = goalRows.filter((g) => g.target_value > 0 && g.current_value >= g.target_value).length;
-    const goalsAvgPct =
-      goalRows.length > 0
-        ? Math.round(
-            goalRows.reduce((acc, g) => acc + Math.min(100, (g.current_value / Math.max(1, g.target_value)) * 100), 0) /
-              goalRows.length
-          )
-        : 0;
+    const qsMonthGoals = db
+      .prepare('SELECT month, daily_goal, created_at, updated_at FROM question_streak_goals')
+      .all() as Array<{ month: string; daily_goal: number; created_at?: number; updated_at?: number }>;
+    const qsDayRecords = db
+      .prepare('SELECT date, count, timer_count, note, updated_at FROM question_streak_days')
+      .all() as Array<{ date: string; count: number; timer_count?: number; note?: string | null; updated_at?: number }>;
+    const questionStreakPayload = computeQuestionStreakSummary({
+      month: todayIso.slice(0, 7),
+      todayIso,
+      monthGoals: qsMonthGoals,
+      dayRecords: qsDayRecords,
+    });
 
     const errorRows = db
       .prepare('SELECT area, reason, reviewed, next_review_date FROM errors WHERE deleted_at IS NULL')
@@ -3063,12 +3105,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         deliveryStats,
         paceStats,
         dayOffStats,
-        goalsSummary: {
-          total: goalRows.length,
-          completed: goalsCompleted,
-          avgPct: goalsAvgPct,
-          items: goalRows.slice(0, 4),
-        },
+        questionStreakSummary: questionStreakPayload.summary,
         errorStats: {
           total: errorRows.length,
           dueToday,

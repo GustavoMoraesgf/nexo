@@ -39,7 +39,6 @@ export type SearchTypeFilter =
   | 'tasks'
   | 'events'
   | 'ddays'
-  | 'goals'
   | 'graders'
   | 'books'
   | 'highlights'

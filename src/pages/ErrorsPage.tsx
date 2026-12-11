@@ -4,7 +4,10 @@ import {
   ArrowUpRight,
   BookOpen,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Clock,
   Download,
@@ -18,8 +21,10 @@ import {
   Paperclip,
   PieChart as PieChartIcon,
   Plus,
+  Repeat,
   RotateCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Target,
   Trash2,
@@ -72,17 +77,21 @@ import {
   deriveBoardFromError,
   suggestTopicsForArea,
 } from '../shared/syllabusData';
+import { MentorProtocolCard } from '../components/mentor/MentorProtocolCard';
+import { buildProtocol, getSubReasonLabel } from '../shared/mentor';
 import type {
   ErrorFile,
   ErrorNote,
   Exam,
   ExamArea,
   ExamBoard,
+  MentorFragileHit,
+  MentorRetest,
   PendingExamErrorItem,
   Subject,
 } from '../shared/types';
 
-type ErrorsTab = 'diagnostico' | 'questoes' | 'planos';
+type ErrorsTab = 'diagnostico' | 'questoes' | 'planos' | 'mentor';
 
 const REASON_META: Record<
   ErrorNote['reason'],
@@ -227,6 +236,14 @@ export function ErrorsPage() {
   // Inline action_plan draft in Planos tab
   const [planDrafts, setPlanDrafts] = useState<Record<number, string>>({});
 
+  // Mentor tab state
+  const [mentorRetests, setMentorRetests] = useState<MentorRetest[]>([]);
+  const [fragileHits, setFragileHits] = useState<Array<MentorFragileHit & { exam_name?: string | null; exam_date?: string | null }>>([]);
+  const [expandedMentorErrorIds, setExpandedMentorErrorIds] = useState<Record<number, boolean>>({});
+  const [completingRetestId, setCompletingRetestId] = useState<number | null>(null);
+  const [togglingFragileId, setTogglingFragileId] = useState<number | null>(null);
+  const [retestSuggestResolve, setRetestSuggestResolve] = useState<{ errorId: number; message: string } | null>(null);
+
   const todayIso = computeStudyDay(Date.now(), 5);
 
   const loadAll = () => {
@@ -235,12 +252,16 @@ export function ErrorsPage() {
       api.get<Subject[]>('/subjects'),
       api.get<Exam[]>('/exams'),
       api.get<PendingExamErrorItem[]>('/errors/pending-from-exams'),
+      api.get<MentorRetest[]>('/mentor/retests?scope=all').catch(() => [] as MentorRetest[]),
+      api.get<Array<MentorFragileHit & { exam_name?: string | null; exam_date?: string | null }>>('/mentor/fragile-hits').catch(() => []),
     ])
-      .then(([er, sub, ex, pend]) => {
+      .then(([er, sub, ex, pend, retests, fragiles]) => {
         setErrors(er);
         setSubjects(sub);
         setExams(ex);
         setPendingExamErrors(pend);
+        setMentorRetests(Array.isArray(retests) ? retests : []);
+        setFragileHits(Array.isArray(fragiles) ? fragiles : []);
         const drafts: Record<number, string> = {};
         for (const item of er) {
           drafts[item.id] = item.action_plan ?? '';
@@ -960,6 +981,7 @@ export function ErrorsPage() {
               { value: 'diagnostico' as ErrorsTab, label: 'Diagnóstico & Evolução' },
               { value: 'questoes' as ErrorsTab, label: `Questões & Simulados (${scopedErrors.length})` },
               { value: 'planos' as ErrorsTab, label: 'Planos de Melhoria' },
+              { value: 'mentor' as ErrorsTab, label: 'Mentor' },
             ]}
           />
         </div>
@@ -1750,10 +1772,28 @@ export function ErrorsPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-[var(--text-secondary)]">
-                        Motivo:{' '}
-                        <strong style={{ color: rMeta.color }}>{rMeta.label}</strong>
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[var(--text-secondary)]">
+                          Motivo:{' '}
+                          <strong style={{ color: rMeta.color }}>{rMeta.label}</strong>
+                        </span>
+                        {err.sub_reason && getSubReasonLabel(err.reason, err.sub_reason) && (
+                          <span className="px-2 py-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] text-[10px] text-[var(--text-secondary)]">
+                            {getSubReasonLabel(err.reason, err.sub_reason)}
+                          </span>
+                        )}
+                        {Number(err.mentor_level ?? 0) > 1 && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              err.mentor_level === 3
+                                ? 'bg-[#DC2626]/12 text-[#DC2626] border-[#DC2626]/30'
+                                : 'bg-[#F59E0B]/12 text-[#F59E0B] border-[#F59E0B]/30'
+                            }`}
+                          >
+                            Nível {err.mentor_level}
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-2">
                         {Number(err.is_careless_easy ?? 0) === 1 && (
                           <span className="text-[11px] font-semibold text-[#F59E0B]">Questão fácil / fadiga</span>
@@ -1922,6 +1962,396 @@ export function ErrorsPage() {
           })}
         </div>
       )}
+
+      {/* ============================================================ */}
+      {/* TAB 4: MENTOR DE CORREÇÃO                                    */}
+      {/* ============================================================ */}
+      {activeTab === 'mentor' && (() => {
+        const activeScoped = scopedErrors.filter((e) => !e.resolved);
+        const itemsWithProtocol = activeScoped.map((err) => ({
+          err,
+          protocol: buildProtocol(
+            {
+              id: err.id,
+              area: err.area,
+              topic: err.topic,
+              syllabus_key: err.syllabus_key,
+              reason: err.reason,
+              sub_reason: err.sub_reason,
+            },
+            errors,
+            mentorRetests
+          ),
+        }));
+        const levelGroups: Array<{ level: 3 | 2 | 1; title: string; subtitle: string; toneClass: string }> = [
+          {
+            level: 3,
+            title: 'Nível 3 – Voltar à base',
+            subtitle: 'Erros recorrentes ou com retestes falhados: recorte de teoria + pré-requisitos.',
+            toneClass: 'text-[#DC2626]',
+          },
+          {
+            level: 2,
+            title: 'Nível 2 – Reforço',
+            subtitle: 'Reincidência recente ou deslize repetido: baterias dobradas + regra anti-erro.',
+            toneClass: 'text-[#F59E0B]',
+          },
+          {
+            level: 1,
+            title: 'Nível 1 – Ajuste pontual',
+            subtitle: 'Primeira ocorrência recente: protocolo objetivo para fechar o ponto rápido.',
+            toneClass: 'text-[var(--accent)]',
+          },
+        ];
+        const pendingRetests = mentorRetests.filter((r) => r.status === 'pending');
+        const unreviewedFragiles = fragileHits.filter((f) => Number(f.reviewed) === 0);
+
+        const handleCompleteRetestInline = async (
+          retest: MentorRetest,
+          result: 'acertei' | 'acertei_com_dificuldade' | 'errei'
+        ) => {
+          setCompletingRetestId(retest.id);
+          try {
+            const res = await api.post<{
+              retest: MentorRetest | null;
+              error: ErrorNote | null;
+              suggestResolve?: boolean;
+              celebrationMessage?: string | null;
+              relapsed?: boolean;
+            }>(`/mentor/retests/${retest.id}/complete`, { result });
+            playSound(result === 'errei' ? 'save_item' : 'task_done');
+            if (res.relapsed) {
+              pushToast({
+                message: `Erro escalado para Nível ${res.error?.mentor_level ?? 2} com novo reteste em D+3.`,
+                tone: 'warning',
+              });
+            } else if (res.suggestResolve && res.celebrationMessage) {
+              setRetestSuggestResolve({ errorId: retest.error_id, message: res.celebrationMessage });
+              pushToast({ message: res.celebrationMessage, tone: 'success' });
+            } else {
+              pushToast({ message: 'Reteste registrado!', tone: 'success' });
+            }
+            bumpData();
+          } catch {
+            pushToast({ message: 'Não foi possível concluir o reteste.', tone: 'error' });
+          } finally {
+            setCompletingRetestId(null);
+          }
+        };
+
+        const handleToggleFragile = async (hit: MentorFragileHit) => {
+          setTogglingFragileId(hit.id);
+          try {
+            const nextReviewed = Number(hit.reviewed) === 1 ? 0 : 1;
+            await api.patch(`/mentor/fragile-hits/${hit.id}`, { reviewed: nextReviewed });
+            playSound('save_item');
+            bumpData();
+          } catch {
+            pushToast({ message: 'Erro ao atualizar acerto frágil.', tone: 'error' });
+          } finally {
+            setTogglingFragileId(null);
+          }
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Header Strip */}
+            <div className="rounded-[22px] liquid-glass p-5 flex flex-wrap items-center justify-between gap-4 border border-[var(--accent)]/25">
+              <div className="space-y-1 max-w-2xl">
+                <div className="text-xs font-semibold text-[var(--accent)] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4" /> Visão do Mentor dentro do Caderno de Erros
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Protocolos automáticos por nível (1 a 3), fila de retestes D+3 / D+10 / D+30 e acertos frágeis marcados no chute ou na dúvida.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('/mentor')}
+                  className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Abrir central do Mentor <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {retestSuggestResolve && (
+              <div className="rounded-[18px] liquid-glass p-4 border border-[#16A34A]/40 bg-[#16A34A]/8 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-[var(--text-primary)] font-medium">
+                  {retestSuggestResolve.message}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRetestSuggestResolve(null)}
+                    className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] text-xs text-[var(--text-secondary)]"
+                  >
+                    Agora não
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.put(`/errors/${retestSuggestResolve.errorId}`, { resolved: 1 });
+                      playSound('task_done');
+                      pushToast({ message: 'Erro marcado como superado!', tone: 'success' });
+                      setRetestSuggestResolve(null);
+                      bumpData();
+                    }}
+                    className="px-3.5 py-1.5 rounded-full bg-[#16A34A] text-white text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    <Check className="w-3.5 h-3.5" /> Marcar como superado
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Level-Grouped Active Errors */}
+            <div className="space-y-4">
+              {levelGroups.map((group) => {
+                const groupItems = itemsWithProtocol.filter((it) => it.protocol.level === group.level);
+                return (
+                  <div key={group.level} className="rounded-[22px] liquid-glass p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className={`text-sm font-display font-bold ${group.toneClass}`}>{group.title}</h3>
+                        <p className="text-[11px] text-[var(--text-secondary)]">{group.subtitle}</p>
+                      </div>
+                      <span className={`text-sm font-mono-tabular font-bold ${group.toneClass}`}>
+                        {groupItems.length}
+                      </span>
+                    </div>
+
+                    {groupItems.length === 0 ? (
+                      <div className="rounded-xl bg-[var(--surface-2)]/60 p-3 text-xs text-[var(--text-tertiary)]">
+                        Nenhum erro ativo no filtro atual para este nível.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {groupItems.map(({ err, protocol }) => {
+                          const isExpanded = Boolean(expandedMentorErrorIds[err.id]);
+                          const subLbl = getSubReasonLabel(err.reason, err.sub_reason);
+                          const areaMeta = getExamBlockMeta(err.area);
+                          return (
+                            <div
+                              key={err.id}
+                              className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedMentorErrorIds((prev) => ({ ...prev, [err.id]: !prev[err.id] }))
+                                }
+                                className="w-full p-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-2)] transition-colors"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-tertiary)]">
+                                    <span className="font-semibold text-[var(--text-primary)]">{err.resolvedBoard}</span>
+                                    <span>·</span>
+                                    <span style={{ color: areaMeta.color }} className="font-semibold">
+                                      {areaMeta.short}
+                                    </span>
+                                    {err.question_number != null && <span>· Q{err.question_number}</span>}
+                                    {subLbl && <span>· {subLbl}</span>}
+                                  </div>
+                                  <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                    {err.topic}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0 text-xs text-[var(--accent)] font-semibold">
+                                  <span>{isExpanded ? 'Ocultar plano' : 'Ver protocolo'}</span>
+                                  {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                </div>
+                              </button>
+
+                              {isExpanded && (
+                                <div className="px-3.5 pb-3.5 pt-1 border-t border-[var(--border-hairline)]">
+                                  <MentorProtocolCard
+                                    protocol={protocol}
+                                    errorId={err.id}
+                                    area={err.area}
+                                    board={err.resolvedBoard}
+                                    compact
+                                    hidePlaybook
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Retests Queue + Fragile Hits */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Retests Queue */}
+              <div className="rounded-[22px] liquid-glass p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-display font-bold inline-flex items-center gap-1.5">
+                      <Repeat className="w-4 h-4 text-[var(--accent)]" /> Fila de retestes (D+3 / D+10 / D+30)
+                    </h3>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {pendingRetests.length} pendente(s) · refaça sem olhar antes de responder
+                    </p>
+                  </div>
+                </div>
+
+                {pendingRetests.length === 0 ? (
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 p-4 text-xs text-[var(--text-tertiary)] text-center">
+                    Nenhum reteste pendente no momento.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                    {pendingRetests.slice(0, 12).map((rt) => {
+                      const overdue = rt.due_date < todayIso;
+                      const isToday = rt.due_date === todayIso;
+                      const stepLbl = rt.step === 1 ? 'D+3' : rt.step === 2 ? 'D+10' : rt.step === 3 ? 'D+30' : `Etapa ${rt.step}`;
+                      const busy = completingRetestId === rt.id;
+                      return (
+                        <div
+                          key={rt.id}
+                          className="rounded-xl bg-[var(--surface-2)]/75 border border-[var(--border-hairline)] p-3 space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-semibold">
+                                  {stepLbl}
+                                </span>
+                                <span
+                                  className={`font-mono-tabular ${
+                                    overdue
+                                      ? 'text-[#DC2626] font-semibold'
+                                      : isToday
+                                        ? 'text-[var(--accent)] font-semibold'
+                                        : 'text-[var(--text-tertiary)]'
+                                  }`}
+                                >
+                                  {overdue ? `Atrasado (${formatDateBR(rt.due_date)})` : isToday ? 'Hoje' : formatDateBR(rt.due_date)}
+                                </span>
+                                {rt.error_question_number != null && (
+                                  <span className="text-[var(--text-tertiary)]">· Q{rt.error_question_number}</span>
+                                )}
+                              </div>
+                              <div className="text-xs font-semibold text-[var(--text-primary)] mt-1">
+                                {rt.error_topic || `Erro #${rt.error_id}`}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCompleteRetestInline(rt, 'acertei')}
+                              className="px-2.5 py-1 rounded-lg bg-[#16A34A]/15 text-[#16A34A] hover:bg-[#16A34A] hover:text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                            >
+                              Acertei
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCompleteRetestInline(rt, 'acertei_com_dificuldade')}
+                              className="px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 text-[#F59E0B] hover:bg-[#F59E0B] hover:text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                            >
+                              Com dificuldade
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCompleteRetestInline(rt, 'errei')}
+                              className="px-2.5 py-1 rounded-lg bg-[#DC2626]/15 text-[#DC2626] hover:bg-[#DC2626] hover:text-white text-[11px] font-semibold transition-colors disabled:opacity-50"
+                            >
+                              Errei
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Fragile Hits */}
+              <div className="rounded-[22px] liquid-glass p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-display font-bold inline-flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-[#F59E0B]" /> Acertos frágeis (chute ou dúvida)
+                    </h3>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {unreviewedFragiles.length} por revisar · nunca entram como erro nas estatísticas
+                    </p>
+                  </div>
+                </div>
+
+                {fragileHits.length === 0 ? (
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 p-4 text-xs text-[var(--text-tertiary)] text-center">
+                    Nenhum acerto frágil registrado ainda. Marque-os ao corrigir simulados no Mentor.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                    {fragileHits.slice(0, 15).map((hit) => {
+                      const reviewed = Number(hit.reviewed) === 1;
+                      const areaMeta = getExamBlockMeta(hit.area);
+                      return (
+                        <div
+                          key={hit.id}
+                          className={`rounded-xl border p-3 flex items-start justify-between gap-3 ${
+                            reviewed
+                              ? 'bg-[var(--surface-2)]/40 border-[var(--border-hairline)] opacity-75'
+                              : 'bg-[var(--surface-2)]/80 border-[#F59E0B]/30'
+                          }`}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-semibold ${
+                                  hit.confidence === 'chute'
+                                    ? 'bg-[#DC2626]/12 text-[#DC2626]'
+                                    : 'bg-[#F59E0B]/15 text-[#F59E0B]'
+                                }`}
+                              >
+                                {hit.confidence === 'chute' ? 'Chute' : 'Dúvida'}
+                              </span>
+                              <span style={{ color: areaMeta.color }} className="font-semibold">
+                                {areaMeta.short}
+                              </span>
+                              {hit.item_label && <span className="font-mono-tabular text-[var(--text-tertiary)]">{hit.item_label}</span>}
+                              {hit.exam_name && <span className="text-[var(--text-tertiary)] truncate">· {hit.exam_name}</span>}
+                            </div>
+                            <div className="text-xs font-medium text-[var(--text-primary)]">
+                              {hit.topic || hit.note || 'Revisar justificativa dessa alternativa'}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={togglingFragileId === hit.id}
+                            onClick={() => void handleToggleFragile(hit)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 transition-colors ${
+                              reviewed
+                                ? 'bg-[#16A34A]/15 text-[#16A34A]'
+                                : 'bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[#16A34A]'
+                            }`}
+                          >
+                            {reviewed ? 'Revisado ✓' : 'Marcar revisado'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================ */}
       {/* MODAL: CREATE / EDIT ERROR                                   */}

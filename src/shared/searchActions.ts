@@ -58,7 +58,9 @@ export type ActionIconName =
   | 'Upload'
   | 'ShieldAlert'
   | 'HelpCircle'
-  | 'Download';
+  | 'Download'
+  | 'Sparkles'
+  | 'Flame';
 
 export type ActionParamKey = 'title' | 'date' | 'time' | 'endTime' | 'duration' | 'subject' | 'number' | 'range';
 
@@ -876,6 +878,21 @@ export const ACTIONS: ActionDefinition[] = [
     },
   },
   {
+    id: 'open-quick-mentor-error',
+    label: 'Errei uma questão agora (Mentor)',
+    subtitle: 'Diagnóstico guiado + plano de ação imediato para questão isolada',
+    group: 'Criar',
+    icon: 'Sparkles',
+    verbs: ['create', 'open'],
+    nouns: ['diagnostico mentor', 'mentor erro', 'ajuda mentor questao', 'o que fazer quando errar'],
+    extraKeywords: ['errei agora mentor', 'mentor errei', 'reteste questao', 'corrigir questao no mentor'],
+    params: ['title', 'subject'],
+    primaryRankBoost: 5,
+    run: (deps, params) => {
+      dispatchAfterNav(deps.navigate, '/mentor', 'nexo:open-quick-mentor-error', params);
+    },
+  },
+  {
     id: 'new-content-review',
     label: 'Nova revisão de conteúdo',
     subtitle: 'Registrar lista de questões e agendar revisão espaçada',
@@ -890,17 +907,18 @@ export const ACTIONS: ActionDefinition[] = [
     },
   },
   {
-    id: 'new-goal',
-    label: 'Nova meta',
-    subtitle: 'Criar meta personalizada de estudos',
+    id: 'log-question-streak',
+    label: 'Registrar questões de hoje',
+    subtitle: 'Atualizar quantidade feita na Ofensiva de Questões',
     group: 'Criar',
-    icon: 'Target',
+    icon: 'Flame',
     verbs: ['create'],
-    nouns: NOUN_SYNONYMS.meta,
-    params: ['title'],
+    nouns: NOUN_SYNONYMS.ofensivaQuestoes,
+    extraKeywords: ['questões', 'meta diária', 'ofensiva', 'planilha questões'],
+    params: [],
     primaryRankBoost: 8,
-    run: (deps, params) => {
-      dispatchAfterNav(deps.navigate, '/metas', 'enemhub:new-goal', params);
+    run: (deps) => {
+      deps.navigate('/ofensiva?logToday=1');
     },
   },
   {
@@ -1220,6 +1238,18 @@ export const ACTIONS: ActionDefinition[] = [
     run: (deps) => deps.navigate('/erros'),
   },
   {
+    id: 'open-mentor',
+    label: 'Abrir Mentor de Correção',
+    subtitle: 'Correção guiada de simulados, diagnóstico, retestes D+3/D+10/D+30 e regras de prova',
+    group: 'Abrir',
+    icon: 'Sparkles',
+    verbs: ['open', 'start'],
+    nouns: NOUN_SYNONYMS.mentor,
+    extraKeywords: ['como corrigir simulado', 'mentor estudos', 'checklist prova'],
+    primaryRankBoost: 9,
+    run: (deps) => deps.navigate('/mentor'),
+  },
+  {
     id: 'open-syllabus',
     label: 'Abrir Conteúdos e Raio-X',
     group: 'Abrir',
@@ -1272,13 +1302,15 @@ export const ACTIONS: ActionDefinition[] = [
     run: (deps) => deps.navigate('/frentes'),
   },
   {
-    id: 'open-goals',
-    label: 'Abrir Metas',
+    id: 'open-question-streak',
+    label: 'Abrir Ofensiva de Questões',
+    subtitle: 'Meta diária mensal e grade de questões 1–31',
     group: 'Abrir',
-    icon: 'Target',
+    icon: 'Flame',
     verbs: ['open'],
-    nouns: NOUN_SYNONYMS.meta,
-    run: (deps) => deps.navigate('/metas'),
+    nouns: NOUN_SYNONYMS.ofensivaQuestoes,
+    primaryRankBoost: 9,
+    run: (deps) => deps.navigate('/ofensiva'),
   },
   {
     id: 'open-library',

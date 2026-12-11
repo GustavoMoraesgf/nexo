@@ -77,6 +77,7 @@ export function PracticeLogModal() {
         syllabusKey?: string | null;
         subjectId?: number | null;
         initialTab?: 'log' | 'history';
+        suggestedTotal?: number | null;
       }>).detail;
       const nextKey = detail?.syllabusKey ?? null;
       setSyllabusKey(nextKey);
@@ -84,6 +85,11 @@ export function PracticeLogModal() {
       setActiveTab(detail?.initialTab ?? 'log');
       setShowDetails(false);
       setEditingId(null);
+      if (detail?.suggestedTotal && Number.isFinite(detail.suggestedTotal) && detail.suggestedTotal >= 1) {
+        const safeTotal = Math.min(1000, Math.round(detail.suggestedTotal));
+        setTotal(safeTotal);
+        setCorrect(Math.max(0, Math.round(safeTotal * 0.7)));
+      }
       if (detail?.subjectId) {
         setSubjectId(detail.subjectId);
       } else {

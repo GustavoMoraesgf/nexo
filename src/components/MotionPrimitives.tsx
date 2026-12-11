@@ -261,7 +261,7 @@ export function SpringModal({
           onClick={onClose}
           className={`fixed inset-0 ${zIndexClass} flex ${
             alignTop ? 'items-start pt-[10vh]' : 'items-center'
-          } justify-center p-3 sm:p-4 overflow-y-auto ${backdropClassName}`}
+          } justify-center p-3 sm:p-4 overflow-y-auto no-scrollbar ${backdropClassName}`}
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.94, y: alignTop ? -14 : 18 }}
@@ -269,7 +269,7 @@ export function SpringModal({
             exit={{ opacity: 0, scale: 0.95, y: alignTop ? -10 : 14 }}
             transition={IOS_SHEET_SPRING}
             onClick={(e) => e.stopPropagation()}
-            className={`my-auto ${panelClassName}`}
+            className={`my-auto no-scrollbar ${panelClassName}`}
           >
             {children}
           </motion.div>

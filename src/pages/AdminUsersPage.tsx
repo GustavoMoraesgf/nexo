@@ -9,6 +9,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Ghost,
   Hourglass,
   KeyRound,
   Laptop,
@@ -99,6 +100,7 @@ export function AdminUsersPage() {
     currentUser,
     logout,
     refreshAuth,
+    impersonateUser,
     navigate,
     pushToast,
     route,
@@ -332,6 +334,26 @@ export function AdminUsersPage() {
       setTimeout(() => setCopiedId((prev) => (prev === userId ? null : prev)), 2000);
     } catch {
       pushToast({ message: 'Não foi possível copiar para a área de transferência.', tone: 'warning' });
+    }
+  };
+
+  const [ghostLoadingId, setGhostLoadingId] = useState<number | null>(null);
+  const handleGhostEnter = async (user: AdminUserRecord) => {
+    setGhostLoadingId(user.id);
+    try {
+      await impersonateUser(user.id);
+      navigate('/');
+      pushToast({
+        message: `Visualizando ${user.display_name} em modo fantasma.`,
+        tone: 'info',
+      });
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Não foi possível entrar neste perfil.',
+        tone: 'error',
+      });
+    } finally {
+      setGhostLoadingId(null);
     }
   };
 
@@ -1126,6 +1148,19 @@ export function AdminUsersPage() {
                   >
                     <Laptop className="w-3 h-3" /> Sessões
                   </button>
+
+                  {!isSelf && (
+                    <button
+                      type="button"
+                      disabled={ghostLoadingId === u.id}
+                      onClick={() => void handleGhostEnter(u)}
+                      title="Entrar diretamente na plataforma deste usuário em modo fantasma (sem notificações nem registro de IP)"
+                      className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Ghost className="w-3 h-3" />
+                      <span>{ghostLoadingId === u.id ? 'Entrando...' : 'Entrar'}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

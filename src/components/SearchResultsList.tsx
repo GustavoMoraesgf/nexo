@@ -15,6 +15,7 @@ import {
   Download,
   FileText,
   Flag,
+  Flame,
   FolderPlus,
   GraduationCap,
   HardDrive,
@@ -37,6 +38,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Square,
   Sun,
   SunMoon,
@@ -71,6 +73,7 @@ const ICON_MAP: Record<ActionIconName, React.ComponentType<{ className?: string 
   AlertCircle,
   Target,
   Flag,
+  Flame,
   Moon,
   Clock,
   Coffee,
@@ -102,6 +105,7 @@ const ICON_MAP: Record<ActionIconName, React.ComponentType<{ className?: string 
   User,
   Volume2,
   Smartphone,
+  Sparkles,
   Upload,
   ShieldAlert,
   HelpCircle,
@@ -167,7 +171,6 @@ const FILTER_LABELS: Partial<Record<SearchTypeFilter, string>> = {
   repertoires: 'Repertórios',
   axes: 'Eixos',
   errors: 'Erros',
-  goals: 'Metas',
   ddays: 'D-days',
   graders: 'Corretores',
   library: 'Biblioteca',
@@ -495,18 +498,6 @@ export function buildSearchModel(
           subtitle: er.snippet || `${er.area} · ${er.origin}`,
           rightMeta: er.board || er.area,
           icon: <AlertCircle className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
-        })),
-      });
-    }
-    if (results.goals?.length > 0) {
-      entitySections.push({
-        key: 'goals',
-        title: 'Metas',
-        items: results.goals.map((g) => ({
-          flatOption: { flatId: `gl-${g.id}`, kind: 'navigate', route: '/metas', label: g.title },
-          title: g.title,
-          rightMeta: `${g.current_value}/${g.target_value} ${g.unit}`,
-          icon: <Target className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
         })),
       });
     }

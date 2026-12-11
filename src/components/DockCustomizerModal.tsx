@@ -34,6 +34,8 @@ import {
   BrainCircuit,
   Layers,
   HelpCircle,
+  Sparkles,
+  Flame,
 } from 'lucide-react';
 import { ALL_APP_ROUTES_META, DEFAULT_QUICK_DOCK, MAX_QUICK_DOCK_ITEMS, normalizeQuickDock } from '../shared/rules';
 import type { QuickDockItem } from '../shared/types';
@@ -68,6 +70,8 @@ export const DOCK_ICON_MAP: Record<string, React.ComponentType<{ className?: str
   BrainCircuit,
   Layers,
   HelpCircle,
+  Sparkles,
+  Flame,
 };
 
 export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose: () => void }) {

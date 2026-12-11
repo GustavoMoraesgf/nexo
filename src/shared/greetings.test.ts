@@ -230,7 +230,6 @@ function makeRichContext(overrides: Partial<GreetingInputContext> = {}): Greetin
     },
     errorStats: { total: 10, dueToday: 3 },
     repertoireSummary: { total: 8, dueToday: 2 },
-    goalsSummary: { total: 4, completed: 2 },
     readingSummary: {
       pagesToday: 12,
       streak: 4,
@@ -462,9 +461,9 @@ test('saudacao caches for MIN_INTERVAL_MIN = 30 without consuming queue and prio
   assert.equal(horarioHits, 85);
 });
 
-test('all 34 weighted categories exist with salutation priority and every phrase in FRASES resolves cleanly without emojis', () => {
+test('all 33 weighted categories exist with salutation priority and every phrase in FRASES resolves cleanly without emojis', () => {
   assert.equal(PROBABILIDADE_SAUDACAO_HORARIO, 0.85);
-  assert.equal(Object.keys(PESOS_CATEGORIAS).length, 34);
+  assert.equal(Object.keys(PESOS_CATEGORIAS).length, 33);
   assert.equal(PESOS_CATEGORIAS.horario, 85);
   assert.equal(PESOS_CATEGORIAS.ddayProximo, 12);
   assert.equal(PESOS_CATEGORIAS.horarioPico, 3);

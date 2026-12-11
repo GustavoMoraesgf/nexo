@@ -431,7 +431,7 @@ export function BackupPage() {
             <div>
               <h2 className="text-base font-display font-semibold">Gerar Novo Backup (.enembackup)</h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Compacta todo o banco SQLite, histórico de ações, notas, metas e anexos com verificação SHA-256.
+                Compacta todo o banco SQLite, histórico de ações, notas, ofensiva de questões e anexos com verificação SHA-256.
               </p>
             </div>
 

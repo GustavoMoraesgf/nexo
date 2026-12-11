@@ -19,6 +19,8 @@ import { registerContentReviewsRoutes } from '../../shared/backend/routes/conten
 import { registerStudyFrontsRoutes } from '../../shared/backend/routes/studyFrontsRoutes';
 import { registerPlannerRoutes } from '../../shared/backend/routes/plannerRoutes';
 import { registerWeeklyScheduleRoutes } from '../../shared/backend/routes/weeklyScheduleRoutes';
+import { registerMentorRoutes } from '../../shared/backend/routes/mentorRoutes';
+import { registerQuestionStreakRoutes } from '../../shared/backend/routes/questionStreakRoutes';
 import type {
   AppRequest,
   AppResponse,
@@ -353,6 +355,8 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
   registerStudyFrontsRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerPlannerRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerWeeklyScheduleRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerMentorRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerQuestionStreakRoutes(router, scopedDbProxy, scopedPlatformProxy);
 
   async function dispatch(
     method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',

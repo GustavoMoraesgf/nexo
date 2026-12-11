@@ -327,6 +327,32 @@ test('backup round-trip exports and restores exact row counts for every table in
      VALUES ('2026-11-30', '2026-11-30', ?, 1, 1, 'tempo', 'Biologia Celular', 90, 'study', ?, '#10B981', 'normal', 'done', ?, ?)`
   ).run(tempoTplId, anySubj?.id ?? null, now, now);
 
+  if (anyExam) {
+    const corrId = Number(
+      db
+        .prepare(
+          `INSERT INTO exam_corrections (exam_id, status, current_step, checklist_json, started_at, created_at, updated_at)
+           VALUES (?, 'in_progress', 2, '{"prep_48h":true}', ?, ?, ?)`
+        )
+        .run(anyExam.id, now, now, now).lastInsertRowid
+    );
+    db.prepare(
+      `INSERT INTO mentor_fragile_hits (exam_id, correction_id, area, question_number, item_label, confidence, topic, created_at, updated_at)
+       VALUES (?, ?, 'MT', 142, 'Q.142', 'chute', 'Probabilidade', ?, ?)`
+    ).run(anyExam.id, corrId, now, now);
+  }
+  const anyErr = db.prepare('SELECT id FROM errors LIMIT 1').get() as { id: number } | undefined;
+  if (anyErr) {
+    db.prepare(
+      `INSERT INTO mentor_retests (error_id, step, due_date, status, created_at, updated_at)
+       VALUES (?, 1, '2026-12-03', 'pending', ?, ?)`
+    ).run(anyErr.id, now, now);
+    db.prepare(
+      `INSERT INTO mentor_rules (text, reason, sub_reason, area, source_error_id, active, times_reinforced, created_at, updated_at)
+       VALUES ('Circular comando e EXCETO antes de ler opções', 'desatencao', 'comando', 'CH', ?, 1, 2, ?, ?)`
+    ).run(anyErr.id, now, now);
+  }
+
   const countsBefore: Record<string, number> = {};
   for (const table of BACKUP_TABLES) {
     countsBefore[table] = Number((db.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as { c: number }).c);

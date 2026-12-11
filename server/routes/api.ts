@@ -36,6 +36,8 @@ import { registerContentReviewsRoutes } from '../../src/shared/backend/routes/co
 import { registerStudyFrontsRoutes } from '../../src/shared/backend/routes/studyFrontsRoutes.ts';
 import { registerPlannerRoutes } from '../../src/shared/backend/routes/plannerRoutes.ts';
 import { registerWeeklyScheduleRoutes } from '../../src/shared/backend/routes/weeklyScheduleRoutes.ts';
+import { registerMentorRoutes } from '../../src/shared/backend/routes/mentorRoutes.ts';
+import { registerQuestionStreakRoutes } from '../../src/shared/backend/routes/questionStreakRoutes.ts';
 import { createNodeAuthCrypto } from '../authCrypto.ts';
 import {
   assertSafeDbKey,
@@ -600,6 +602,8 @@ export function createApiRouter(
   registerStudyFrontsRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerPlannerRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerWeeklyScheduleRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerMentorRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerQuestionStreakRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
 
   (api as express.Router & { closeWorkspaces?: () => void }).closeWorkspaces = () => {
     for (const sub of Array.from(liveStudyingSubscribers)) {

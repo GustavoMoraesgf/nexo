@@ -335,6 +335,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       needsAdminSetup,
       session: {
         authenticated: Boolean(resolved),
+        isGhost: Boolean(resolved && Number(resolved.session.is_ghost ?? 0) === 1),
         user: resolved ? toAuthenticatedUser(resolved.user, hasAdminEnv) : null,
         currentSession: resolved ? toSessionInfo(resolved.session, resolved.session.id) : null,
         clientIp: normalizeIpAddress(meta.ipAddress),
@@ -351,6 +352,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
 
     res.json({
       authenticated: Boolean(resolved),
+      isGhost: Boolean(resolved && Number(resolved.session.is_ghost ?? 0) === 1),
       user: resolved ? toAuthenticatedUser(resolved.user, hasAdminEnv) : null,
       currentSession: resolved ? toSessionInfo(resolved.session, resolved.session.id) : null,
       clientIp: normalizeIpAddress(meta.ipAddress),
@@ -680,6 +682,12 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const resolved = requireAuth(req, res);
     if (!resolved) return;
 
+    // Ghost impersonation is completely invisible: do not record IPs, devices, visits, or site time
+    if (Number(resolved.session.is_ghost ?? 0) === 1) {
+      res.json({ ok: true, ghost: true });
+      return;
+    }
+
     const schema = z.object({
       isVisit: z.boolean().optional().default(false),
     });
@@ -740,6 +748,14 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const resolved = requireAuth(req, res);
     if (!resolved) return;
 
+    if (Number(resolved.session.is_ghost ?? 0) === 1) {
+      res.json({
+        ok: true,
+        user: toAuthenticatedUser(resolved.user, Boolean(getValidatedAdminPasscode(runtime))),
+      });
+      return;
+    }
+
     const now = Date.now();
     authDb
       .prepare('UPDATE users SET onboarding_seen_at = COALESCE(onboarding_seen_at, ?), updated_at = ? WHERE id = ?')
@@ -792,7 +808,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     res.json({ ok: true });
   });
 
-  // Authenticated user's own connected devices / IPs
+  // Authenticated user's own connected devices / IPs (never includes admin ghost sessions)
   router.get('/auth/sessions', (req, res) => {
     const resolved = requireAuth(req, res);
     if (!resolved) return;
@@ -801,7 +817,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const rows = authDb
       .prepare(
         `SELECT * FROM auth_sessions
-         WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+         WHERE user_id = ? AND COALESCE(is_ghost, 0) = 0 AND revoked_at IS NULL AND expires_at > ?
          ORDER BY last_seen_at DESC, id DESC`
       )
       .all(resolved.user.id, now) as AuthSessionRow[];
@@ -884,7 +900,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const sessionRows = authDb
       .prepare(
         `SELECT * FROM auth_sessions
-         WHERE revoked_at IS NULL AND expires_at > ?
+         WHERE COALESCE(is_ghost, 0) = 0 AND revoked_at IS NULL AND expires_at > ?
          ORDER BY last_seen_at DESC, id DESC`
       )
       .all(now) as AuthSessionRow[];
@@ -1333,6 +1349,108 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       await runtime.onSessionCleared(req, res);
     }
     res.json({ ok: true, revokedCurrent });
+  });
+
+  // Admin stealth "ghost mode" impersonation (never alerts user or writes IP/device/visit telemetry)
+  router.post('/admin/users/:id/impersonate', async (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    if (Number(resolved.session.is_ghost ?? 0) === 1) {
+      res.status(400).json({
+        error: { code: 'ALREADY_GHOST', message: 'Saia do modo fantasma atual antes de entrar em outro perfil.' },
+      });
+      return;
+    }
+
+    const targetId = Number(req.params.id);
+    if (!Number.isFinite(targetId) || targetId <= 0) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Usuário inválido.' } });
+      return;
+    }
+
+    if (targetId === resolved.user.id) {
+      res.status(400).json({ error: { code: 'SELF_IMPERSONATE', message: 'Você já está conectado neste perfil.' } });
+      return;
+    }
+
+    const target = authDb.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(targetId) as
+      | AuthUserRow
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Usuário não encontrado.' } });
+      return;
+    }
+
+    const meta = runtime.getClientMeta(req);
+    const { rawToken, session } = createSessionRecord(authDb, crypto, {
+      userId: target.id,
+      ipAddress: meta.ipAddress,
+      deviceLabel: meta.deviceLabel,
+      userAgent: meta.userAgent,
+      rememberDevice: false,
+      isGhost: true,
+      ghostAdminId: resolved.user.id,
+    });
+
+    await runtime.onSessionIssued(req, res, rawToken, false, session.expires_at);
+    await runtime.getWorkspaceDbIfExists(target.db_key);
+
+    res.json({
+      authenticated: true,
+      isGhost: true,
+      user: toAuthenticatedUser(target, Boolean(getValidatedAdminPasscode(runtime))),
+      currentSession: toSessionInfo(session, session.id),
+      clientIp: normalizeIpAddress(meta.ipAddress),
+      clientDevice: meta.deviceLabel,
+    });
+  });
+
+  // Exit stealth ghost session and restore the originating admin session
+  router.post('/auth/exit-ghost', async (req, res) => {
+    const resolved = requireAuth(req, res);
+    if (!resolved) return;
+
+    if (Number(resolved.session.is_ghost ?? 0) !== 1 || !resolved.session.ghost_admin_id) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Esta sessão não está em modo fantasma.' },
+      });
+      return;
+    }
+
+    const adminUser = authDb
+      .prepare("SELECT * FROM users WHERE id = ? AND role = 'admin' AND deleted_at IS NULL")
+      .get(resolved.session.ghost_admin_id) as AuthUserRow | undefined;
+
+    if (!adminUser) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Administrador de origem não disponível.' },
+      });
+      return;
+    }
+
+    authDb.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE id = ?').run(Date.now(), resolved.session.id);
+
+    const meta = runtime.getClientMeta(req);
+    const { rawToken, session } = createSessionRecord(authDb, crypto, {
+      userId: adminUser.id,
+      ipAddress: meta.ipAddress,
+      deviceLabel: meta.deviceLabel,
+      userAgent: meta.userAgent,
+      rememberDevice: true,
+    });
+
+    await runtime.onSessionIssued(req, res, rawToken, true, session.expires_at);
+    const refreshedAdmin = authDb.prepare('SELECT * FROM users WHERE id = ?').get(adminUser.id) as AuthUserRow;
+
+    res.json({
+      authenticated: true,
+      isGhost: false,
+      user: toAuthenticatedUser(refreshedAdmin, Boolean(getValidatedAdminPasscode(runtime))),
+      currentSession: toSessionInfo(session, session.id),
+      clientIp: session.ip_address,
+      clientDevice: session.device_label,
+    });
   });
 
   // ==================== USER FEEDBACK SUBMISSION + THREADS + NOTIFICATIONS ====================

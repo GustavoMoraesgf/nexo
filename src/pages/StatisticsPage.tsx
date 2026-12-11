@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  Award,
   BarChart3,
   BookOpen,
   ClipboardCheck,
@@ -52,6 +51,7 @@ import {
   type ExamBoard,
   type FuvestFormat,
   type FuvestPhase,
+  type QuestionStreakSummary,
   type ReadingMedium,
   type UniRvModel,
 } from '../shared/types';
@@ -86,8 +86,8 @@ interface FullStatsPayload {
     errorsTotal: number;
     errorsDue: number;
     booksTotal: number;
-    goalsActive: number;
-    goalsAvgPct: number;
+    questionStreakCurrent: number;
+    questionStreakMonthTotal: number;
     libraryTotal: number;
     currentStreak: number;
     bestStreak: number;
@@ -603,21 +603,7 @@ interface FullStatsPayload {
         total_sec: number;
       }>;
     };
-    goals: {
-      total: number;
-      activeCount: number;
-      completedCount: number;
-      avgPct: number;
-      items: Array<{
-        id: number;
-        title: string;
-        kind: string;
-        target_value: number;
-        current_value: number;
-        unit: string;
-        active: number;
-      }>;
-    };
+    questionStreak: QuestionStreakSummary;
     consistency: {
       currentStreak: number;
       bestStreak: number;
@@ -977,7 +963,11 @@ export function StatisticsPage() {
               sub={overview.tasksTotal > 0 ? `${Math.round((overview.tasksDone / overview.tasksTotal) * 100)}% execução` : 'Sem tarefas'}
             />
             <MetricTile label="Livros Cadastrados" value={overview.booksTotal} sub="Acompanhamento de leitura" />
-            <MetricTile label="Metas Ativas" value={overview.goalsActive} sub={`${overview.goalsAvgPct}% progresso médio`} />
+            <MetricTile
+              label="Ofensiva de Questões"
+              value={`${overview.questionStreakCurrent}d`}
+              sub={`${overview.questionStreakMonthTotal} questões no mês`}
+            />
             <MetricTile label="Biblioteca" value={overview.libraryTotal} sub="PDFs, resumos, links e notas" />
           </div>
 
@@ -2612,7 +2602,7 @@ export function StatisticsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-[var(--accent)]" />
-              <h3 className="text-base font-display font-bold">6. Caderno de Erros, Tarefas, Livros, Metas & Consistência</h3>
+              <h3 className="text-base font-display font-bold">6. Caderno de Erros, Tarefas, Livros, Questões & Consistência</h3>
             </div>
             <div className="flex items-center gap-3 text-xs">
               <button type="button" onClick={() => navigate('/erros')} className="font-semibold text-[var(--accent)] hover:underline">
@@ -2621,8 +2611,8 @@ export function StatisticsPage() {
               <button type="button" onClick={() => navigate('/revisoes')} className="font-semibold text-[var(--accent)] hover:underline">
                 Revisões
               </button>
-              <button type="button" onClick={() => navigate('/metas')} className="font-semibold text-[var(--accent)] hover:underline">
-                Metas
+              <button type="button" onClick={() => navigate('/ofensiva')} className="font-semibold text-[var(--accent)] hover:underline">
+                Ofensiva
               </button>
             </div>
           </div>
@@ -2789,32 +2779,46 @@ export function StatisticsPage() {
             <div className="rounded-xl bg-[var(--surface-2)]/35 p-4 space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span className="inline-flex items-center gap-1.5">
-                  <Award className="w-3.5 h-3.5 text-[var(--accent)]" /> Metas & Biblioteca ({habits.goals.activeCount} metas)
+                  <Flame className="w-3.5 h-3.5 text-[var(--accent)]" /> Ofensiva de Questões & Biblioteca
                 </span>
-                <span className="font-mono-tabular">Progresso médio: {habits.goals.avgPct}%</span>
+                <button type="button" onClick={() => navigate('/ofensiva')} className="font-mono-tabular text-[var(--accent)] hover:underline">
+                  Meta: {habits.questionStreak.dailyGoal}/dia
+                </button>
               </div>
-              {habits.goals.items.length === 0 ? (
-                <div className="text-xs text-[var(--text-tertiary)]">Nenhuma meta cadastrada.</div>
-              ) : (
-                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                  {habits.goals.items.map((g) => {
-                    const pct = g.target_value > 0 ? Math.min(100, Math.round((g.current_value / g.target_value) * 100)) : 0;
-                    return (
-                      <div key={g.id} className="rounded-xl bg-[var(--surface-1)]/70 p-2.5 space-y-1 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium truncate">{g.title}</span>
-                          <span className="font-mono-tabular text-[11px]">
-                            {g.current_value}/{g.target_value} {g.unit} ({pct}%)
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
-                          <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-                        </div>
-                      </div>
-                    );
-                  })}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Ofensiva atual</div>
+                  <div className="font-mono-tabular font-bold text-sm">{habits.questionStreak.currentStreak}d</div>
                 </div>
-              )}
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Recorde</div>
+                  <div className="font-mono-tabular font-bold text-sm">{habits.questionStreak.bestStreak}d</div>
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Total no mês</div>
+                  <div className="font-mono-tabular font-bold text-sm">{habits.questionStreak.totalQuestions}</div>
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Dias na meta</div>
+                  <div className="font-mono-tabular font-bold text-sm">
+                    {habits.questionStreak.daysHit}/{habits.questionStreak.daysEligible}
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                  <span>Progresso mensal ({habits.questionStreak.dailyAverage} q/dia)</span>
+                  <span className="font-mono-tabular font-semibold text-[var(--accent)]">
+                    {habits.questionStreak.monthlyProgressPct}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent)]"
+                    style={{ width: `${habits.questionStreak.monthlyProgressPct}%` }}
+                  />
+                </div>
+              </div>
 
               <div className="pt-2 border-t border-[var(--border-hairline)]/50 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]">
                 <span className="font-semibold text-[var(--text-primary)]">Biblioteca ({habits.library.total}):</span>

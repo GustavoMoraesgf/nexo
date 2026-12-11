@@ -12,6 +12,7 @@ import {
   ClipboardCheck,
   Compass,
   FileText,
+  Flame,
   GraduationCap,
   HardDrive,
   HelpCircle,
@@ -104,7 +105,23 @@ const GUIDE_MODULES: ModuleGuideItem[] = [
       'Tolerância contínua de 3 minutos após encerrar uma sessão: ao retomar dentro da janela, o tempo acumulado e o nível Studicon (1 a 10) continuam subindo.',
       'O Modo Foco oculta distrações do sistema e contabiliza XP automaticamente ao salvar a sessão.',
     ],
-    connections: 'Atualiza o Dashboard, Horas Semanais, Domínio de Tópicos, Marcos e Ranking.',
+    connections: 'Atualiza o Dashboard, Horas Semanais, Domínio de Tópicos, Marcos, Ofensiva de Questões e Ranking.',
+  },
+  {
+    id: 'ofensiva-questoes',
+    category: 'rotina',
+    title: 'Ofensiva de Questões (Meta Mensal 1–31)',
+    route: '/ofensiva',
+    icon: Flame,
+    highlight: 'Integrado ao Timer',
+    summary:
+      'Planilha mensal com meta diária configurável por mês, grade de acompanhamento dos dias 1 a 31 e contagem de ofensiva.',
+    howItWorks: [
+      'Defina a meta diária do mês (padrão 20 questões/dia) e altere quando quiser sem perder o histórico dos meses anteriores.',
+      'Cada dia na grade indica visualmente: sem registro (cinza), abaixo da meta (vermelho) ou meta batida (verde), além da ofensiva atual e recorde.',
+      'Ao finalizar uma sessão de estudo no Timer, informe quantas questões resolveu para somar automaticamente no dia — simulados e provas anteriores não entram aqui.',
+    ],
+    connections: 'Recebe questões do Timer e alimenta seus indicadores de consistência no Dashboard e em Estatísticas.',
   },
   {
     id: 'todo-cal-contagem',
@@ -166,6 +183,22 @@ const GUIDE_MODULES: ModuleGuideItem[] = [
       'Identifique gargalos recorrentes para corrigir antes da próxima prova.',
     ],
     connections: 'Alimenta o cálculo de domínio do Edital e detecta fadiga em provas longas.',
+  },
+  {
+    id: 'mentor-correcao',
+    category: 'revisao',
+    title: 'Mentor de Correção Guiada',
+    route: '/mentor',
+    icon: Sparkles,
+    highlight: 'Método em 6 etapas',
+    summary:
+      'Conduz você na correção ativa de simulados e questões isoladas com plano de ação específico e retestes automáticos.',
+    howItWorks: [
+      'Corrija simulados em até 48h marcando acertos frágeis (chute ou dúvida), tentando refazer sem olhar e respondendo à árvore guiada de diagnóstico.',
+      'Receba um protocolo prático por disciplina e causa (lacuna, atenção, interpretação ou tempo) que executa ações reais no Flashcards, Revisão, Timer e Prática.',
+      'Valide a superação com retestes automáticos em D+3, D+10 e D+30 e leve suas regras anti-erro no Checklist antes da prova.',
+    ],
+    connections: 'Liga Simulados, Central de Erros, Edital, Flashcards, Timer e Revisão de Conteúdos.',
   },
   {
     id: 'conteudos',
@@ -494,7 +527,7 @@ export function HowItWorksPage() {
         </div>
         <div className="space-y-1">
           <div className="font-semibold flex items-center gap-1.5 text-[var(--text-primary)]">
-            <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" /> Leituras, metas & biblioteca
+            <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" /> Leituras, ofensiva & biblioteca
           </div>
           <p className="text-[var(--text-secondary)] leading-relaxed">
             Acesse o botão <strong className="text-[var(--text-primary)]">Mais</strong> na barra inferior para abrir qualquer ferramenta ou fixar suas abas favoritas na barra rápida.

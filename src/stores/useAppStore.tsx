@@ -50,6 +50,7 @@ export type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated';
 
 interface AppContextValue {
   authStatus: AuthStatus;
+  isGhost: boolean;
   currentUser: AuthAuthenticatedUser | null;
   currentSession: AuthSessionInfo | null;
   clientIp: string;
@@ -77,6 +78,8 @@ interface AppContextValue {
     bio?: string | null;
     rememberDevice: boolean;
   }) => Promise<AuthMePayload>;
+  impersonateUser: (userId: number) => Promise<AuthMePayload>;
+  exitGhostMode: () => Promise<AuthMePayload>;
   logout: () => Promise<void>;
   route: string;
   navigate: (to: string) => void;
@@ -111,6 +114,7 @@ interface AppContextValue {
     task_id?: number;
     complete_task?: boolean;
     syllabus_key?: string | null;
+    questions_done?: number | null;
     book_end_page?: number | null;
     book_medium?: ReadingMedium | null;
     book_focus?: number | null;
@@ -118,7 +122,7 @@ interface AppContextValue {
     book_note?: string | null;
     book_highlight?: string | null;
     save_to_reading_session?: boolean;
-  }) => Promise<{ savedIds: number[]; discarded: boolean; totalSec?: number }>;
+  }) => Promise<{ savedIds: number[]; discarded: boolean; totalSec?: number; questionsAdded?: number }>;
   discardTimer: () => Promise<void>;
   playSound: (type: SoundEffectType) => void;
   focusModeOpen: boolean;
@@ -192,9 +196,10 @@ const PAGE_TITLE_BY_PREFIX: ReadonlyArray<[prefix: string, label: string]> = [
   ['/calendario', 'Calendário'],
   ['/cronograma', 'Cronograma Semanal'],
   ['/erros', 'Central de Erros'],
+  ['/mentor', 'Mentor de Estudos'],
   ['/revisoes', 'Flashcards'],
   ['/revisao-conteudos', 'Revisão de Conteúdos'],
-  ['/metas', 'Metas'],
+  ['/ofensiva', 'Ofensiva de Questões'],
   ['/biblioteca', 'Biblioteca'],
   ['/backup', 'Backup'],
   ['/lixeira', 'Lixeira'],
@@ -221,6 +226,7 @@ const DEFAULT_SETTINGS_SNAPSHOT: Record<string, unknown> = {
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
+  const [isGhost, setIsGhost] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<AuthAuthenticatedUser | null>(null);
   const [currentSession, setCurrentSession] = useState<AuthSessionInfo | null>(null);
   const [clientIp, setClientIp] = useState<string>('');
@@ -802,15 +808,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (payload.session.authenticated && payload.session.user) {
         setCurrentUser(payload.session.user);
         setCurrentSession(payload.session.currentSession);
+        setIsGhost(Boolean(payload.session.isGhost));
         setAuthStatus('authenticated');
       } else {
         setCurrentUser(null);
         setCurrentSession(null);
+        setIsGhost(false);
         setAuthStatus('unauthenticated');
       }
     } catch {
       setCurrentUser(null);
       setCurrentSession(null);
+      setIsGhost(false);
       setAuthStatus('unauthenticated');
     }
   }, []);
@@ -821,6 +830,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetWorkspaceClientState();
       setCurrentUser(payload.user);
       setCurrentSession(payload.currentSession);
+      setIsGhost(Boolean(payload.isGhost));
       setClientIp(payload.clientIp || '');
       setClientDevice(payload.clientDevice || '');
       setAuthStatus('authenticated');
@@ -864,6 +874,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [applyAuthenticatedPayload]
   );
 
+  const impersonateUser = useCallback(
+    async (userId: number) => {
+      const payload = await api.post<AuthMePayload>(`/admin/users/${userId}/impersonate`, {});
+      await applyAuthenticatedPayload(payload);
+      return payload;
+    },
+    [applyAuthenticatedPayload]
+  );
+
+  const exitGhostMode = useCallback(async () => {
+    const payload = await api.post<AuthMePayload>('/auth/exit-ghost', {});
+    await applyAuthenticatedPayload(payload);
+    return payload;
+  }, [applyAuthenticatedPayload]);
+
   const logout = useCallback(async () => {
     try {
       await api.post('/auth/logout', {});
@@ -874,6 +899,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resetWorkspaceClientState();
     setCurrentUser(null);
     setCurrentSession(null);
+    setIsGhost(false);
     setAuthStatus('unauthenticated');
     window.history.pushState({}, '', '/');
     setRoute('/');
@@ -890,6 +916,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetWorkspaceClientState();
       setCurrentUser(null);
       setCurrentSession(null);
+      setIsGhost(false);
       setAuthStatus('unauthenticated');
       void refreshAuth();
     });
@@ -915,20 +942,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [authStatus, currentUser?.id, refreshMeta, refreshTimer, refreshUpdates, refreshBackupStatus]);
 
-  // Auto-open one-time Onboarding modal on first login before showing UpdatesModal
+  // Auto-open one-time Onboarding modal on first login before showing UpdatesModal (suppressed in ghost mode)
   useEffect(() => {
-    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded) return;
+    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded || isGhost) return;
     if (focusModeOpenRef.current) return;
     if (currentUser.has_seen_onboarding !== false) return;
     if (autoOpenedOnboardingUserIdRef.current === currentUser.id) return;
     autoOpenedOnboardingUserIdRef.current = currentUser.id;
     setUpdatesModalOpen(false);
     setOnboardingModalOpen(true);
-  }, [authStatus, currentUser, metaLoaded]);
+  }, [authStatus, currentUser, metaLoaded, isGhost]);
 
-  // Auto-open platform updates & surveys modal when there are unseen updates or pending surveys (only after onboarding)
+  // Auto-open platform updates & surveys modal when there are unseen updates or pending surveys (suppressed in ghost mode)
   useEffect(() => {
-    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded || !updatesPayload) return;
+    if (authStatus !== 'authenticated' || !currentUser || !metaLoaded || !updatesPayload || isGhost) return;
     if (focusModeOpenRef.current || showBackupModal) return;
     if (currentUser.has_seen_onboarding === false || onboardingModalOpen) return;
     const pendingSurveysCount = updatesPayload.pendingSurveysCount ?? 0;
@@ -937,7 +964,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (autoOpenedSignatureRef.current === sig) return;
     autoOpenedSignatureRef.current = sig;
     setUpdatesModalOpen(true);
-  }, [authStatus, currentUser, metaLoaded, updatesPayload, showBackupModal, onboardingModalOpen]);
+  }, [authStatus, currentUser, metaLoaded, updatesPayload, showBackupModal, onboardingModalOpen, isGhost]);
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return;
@@ -977,9 +1004,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authStatus, currentUser?.id, refreshFeedbackNotifications, refreshMeta]);
 
-  // Real-time online presence & device access tracking (Computador / Celular)
+  // Real-time online presence & device access tracking (Computador / Celular) - disabled in ghost mode
   useEffect(() => {
-    if (authStatus !== 'authenticated' || !currentUser?.id) return;
+    if (authStatus !== 'authenticated' || !currentUser?.id || isGhost) return;
     const userId = currentUser.id;
     const visitKey = `nexo_visit_ping_${userId}`;
     let sentVisit = false;
@@ -1017,7 +1044,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [authStatus, currentUser?.id]);
+  }, [authStatus, currentUser?.id, isGhost]);
 
   // Keep browser/app tab title cleanly synchronized with current route ("Nexo - <Página>")
   useEffect(() => {
@@ -1149,6 +1176,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       task_id?: number;
       complete_task?: boolean;
       syllabus_key?: string | null;
+      questions_done?: number | null;
       book_end_page?: number | null;
       book_medium?: ReadingMedium | null;
       book_focus?: number | null;
@@ -1161,6 +1189,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         savedIds: number[];
         discarded: boolean;
         totalSec?: number;
+        questionsAdded?: number;
         continuousGrace?: ContinuousGraceState | null;
         newlyUnlockedMilestones?: MilestoneStatus[];
         newlyUnlockedAchievements?: GamificationAchievement[];
@@ -1189,8 +1218,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         pushToast({ message: 'Sessão com menos de 5 segundos foi descartada.', tone: 'warning' });
       } else {
         const xpNote = res.xpGained && res.xpGained > 0 ? ` (+${res.xpGained} XP)` : '';
+        const qNote =
+          res.questionsAdded && res.questionsAdded > 0
+            ? ` · +${res.questionsAdded} questões somadas na Ofensiva`
+            : '';
         pushToast({
-          message: `Sessão salva${xpNote}! Você tem 3 min de tolerância para continuar sem zerar o tempo contínuo.`,
+          message: `Sessão salva${xpNote}${qNote}! Você tem 3 min de tolerância para continuar sem zerar o tempo contínuo.`,
           tone: 'success',
         });
         if (Array.isArray(res.newlyUnlockedMilestones) && res.newlyUnlockedMilestones.length > 0) {
@@ -1249,6 +1282,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         authStatus,
+        isGhost,
         currentUser,
         currentSession,
         clientIp,
@@ -1259,6 +1293,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         loginProfile,
         bootstrapAdmin,
         registerProfile,
+        impersonateUser,
+        exitGhostMode,
         logout,
         route,
         navigate,

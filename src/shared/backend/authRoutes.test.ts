@@ -422,6 +422,83 @@ test('Multi-user auth, admin secrets, session revocation, and workspace isolatio
     assert.equal((await backend.dispatch('DELETE', `/admin/users/${gustavo.id}`)).status, 400);
     assert.equal((await backend.dispatch('PATCH', `/admin/users/${gustavo.id}`, { role: 'user' })).status, 400);
 
+    // 9. Admin stealth ghost login into Maria's account (must leave Maria's sessions/IP/visits untouched)
+    const mariaBeforeSnapshot = (
+      (await backend.dispatch('GET', '/admin/users')).data as {
+        users: Array<{
+          id: number;
+          last_ip: string | null;
+          last_login_at: number | null;
+          access_count?: number;
+          sessions: unknown[];
+        }>;
+      }
+    ).users.find((u) => u.id === mariaData.user.id)!;
+    assert.ok(mariaBeforeSnapshot);
+
+    const ghostEnterRes = await backend.dispatch(
+      'POST',
+      `/admin/users/${mariaData.user.id}/impersonate`,
+      {},
+      { 'x-forwarded-for': '198.51.100.250', 'user-agent': 'Mozilla/5.0 Chrome/136.0.0.0' }
+    );
+    assert.equal(ghostEnterRes.status, 200);
+    const ghostPayload = ghostEnterRes.data as {
+      isGhost?: boolean;
+      user: { id: number; db_key: string; role: string };
+    };
+    assert.equal(ghostPayload.isGhost, true);
+    assert.equal(ghostPayload.user.id, mariaData.user.id);
+    assert.equal(ghostPayload.user.role, 'user');
+
+    // Inside ghost session: sees Maria's workspace and can NOT hit /admin/users
+    const ghostTasksRes = await backend.dispatch('GET', `/tasks?date=${today}`);
+    assert.equal(ghostTasksRes.status, 200);
+    const ghostTasksList = (ghostTasksRes.data as { tasks: Array<{ title: string }> }).tasks;
+    assert.equal(ghostTasksList.some((t) => t.title === 'Redação isolada da Maria'), true);
+    assert.equal(ghostTasksList.some((t) => t.title === 'Lista privada do Gustavo'), false);
+    assert.equal((await backend.dispatch('GET', '/admin/users')).status, 403);
+
+    // Presence ping in ghost mode must NOT modify Maria's telemetry or sessions
+    const ghostPing = await backend.dispatch(
+      'POST',
+      '/auth/presence/ping',
+      { isVisit: true },
+      { 'x-forwarded-for': '198.51.100.250' }
+    );
+    assert.equal(ghostPing.status, 200);
+    assert.equal((ghostPing.data as { ghost?: boolean }).ghost, true);
+
+    const mariaSessionsDuringGhost = (await backend.dispatch('GET', '/auth/sessions')).data as {
+      sessions: Array<{ ip_address: string; device_label: string }>;
+    };
+    assert.equal(mariaSessionsDuringGhost.sessions.some((s) => s.ip_address === '198.51.100.250' || s.ip_address === 'ghost'), false);
+
+    // Exit ghost mode -> restores Gustavo admin session
+    const exitGhostRes = await backend.dispatch('POST', '/auth/exit-ghost', {});
+    assert.equal(exitGhostRes.status, 200);
+    const exitPayload = exitGhostRes.data as { isGhost?: boolean; user: { id: number; role: string } };
+    assert.equal(exitPayload.isGhost, false);
+    assert.equal(exitPayload.user.id, gustavo.id);
+    assert.equal(exitPayload.user.role, 'admin');
+
+    // Verify Maria's IP, login timestamp, access_count, and sessions remained completely unchanged
+    const mariaAfterSnapshot = (
+      (await backend.dispatch('GET', '/admin/users')).data as {
+        users: Array<{
+          id: number;
+          last_ip: string | null;
+          last_login_at: number | null;
+          access_count?: number;
+          sessions: unknown[];
+        }>;
+      }
+    ).users.find((u) => u.id === mariaData.user.id)!;
+    assert.equal(mariaAfterSnapshot.last_ip, mariaBeforeSnapshot.last_ip);
+    assert.equal(mariaAfterSnapshot.last_login_at, mariaBeforeSnapshot.last_login_at);
+    assert.equal(mariaAfterSnapshot.access_count, mariaBeforeSnapshot.access_count);
+    assert.equal(mariaAfterSnapshot.sessions.length, mariaBeforeSnapshot.sessions.length);
+
     // Delete Lucas and verify via /admin/users
     assert.equal((await backend.dispatch('DELETE', `/admin/users/${lucasId}`)).status, 200);
     const adminUsersAfterDelete = (await backend.dispatch('GET', '/admin/users')).data as {

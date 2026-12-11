@@ -559,6 +559,7 @@ export type GabaritoStatus = 'correct' | 'wrong' | 'annulled';
 export interface GabaritoAnswer {
   choice?: GabaritoChoice;
   status: GabaritoStatus;
+  confidence?: 'certeza' | 'duvida' | 'chute';
 }
 
 export type GabaritoMap = Record<string, GabaritoAnswer>;
@@ -789,6 +790,12 @@ export interface ErrorNote {
   question_number?: number | null;
   syllabus_key?: string | null;
   reason: 'desatencao' | 'lacuna' | 'tempo' | 'interpretacao';
+  sub_reason?: string | null;
+  redo_result?: 'acertei_sozinho' | 'acertei_com_dica' | 'nao_consegui' | null;
+  correction_id?: number | null;
+  mentor_level?: number | null;
+  why_wrong?: string | null;
+  key_insight?: string | null;
   question_note: string | null;
   action_plan?: string | null;
   resolution: string | null;
@@ -810,18 +817,6 @@ export interface ErrorNote {
   updated_at: number;
 }
 
-export interface Goal {
-  id: number;
-  title: string;
-  kind: 'weekly_hours' | 'daily_hours' | 'essay_score' | 'exam_percent' | 'custom';
-  target_value: number;
-  current_value: number;
-  unit: string;
-  active: number;
-  deleted_at: number | null;
-  created_at: number;
-  updated_at: number;
-}
 
 export interface LibraryItem {
   id: number;
@@ -1582,15 +1577,6 @@ export interface SearchResult {
     snippet?: string | null;
   }>;
   ddays: Array<{ id: number; title: string; date: string; color: string; pinned: number }>;
-  goals: Array<{
-    id: number;
-    title: string;
-    kind: string;
-    target_value: number;
-    current_value: number;
-    unit: string;
-    active: number;
-  }>;
   graders: Array<{ id: number; name: string; type: string; color: string; notes?: string | null; snippet?: string | null }>;
   books: Array<{
     id: number;
@@ -2127,6 +2113,7 @@ export interface AuthAuthenticatedUser extends UserProfilePublic {
 
 export interface AuthMePayload {
   authenticated: boolean;
+  isGhost?: boolean;
   user: AuthAuthenticatedUser | null;
   currentSession: AuthSessionInfo | null;
   clientIp: string;
@@ -2848,4 +2835,307 @@ export interface CountdownPresetRecord {
   created_at: number;
   updated_at: number;
 }
+
+// ==================== MENTOR DE CORREÇÃO ====================
+
+export type MentorReason = 'desatencao' | 'lacuna' | 'interpretacao' | 'tempo';
+export type MentorRedoResult = 'acertei_sozinho' | 'acertei_com_dica' | 'nao_consegui';
+export type MentorActionKind =
+  | 'flashcard'
+  | 'content_review'
+  | 'practice'
+  | 'timer'
+  | 'rule'
+  | 'retest'
+  | 'topic'
+  | 'manual';
+
+export interface MentorSubReasonItem {
+  id: string;
+  label: string;
+}
+
+export interface MentorAction {
+  id: string;
+  label: string;
+  detail: string;
+  estimatedMin: number;
+  kind: MentorActionKind;
+  suggestedRuleText?: string;
+  suggestedMinutes?: number;
+  suggestedQuestions?: number;
+  targetSyllabusKey?: string | null;
+  prerequisiteKey?: string | null;
+  prerequisiteTitle?: string | null;
+}
+
+export interface MentorDisciplinePlaybook {
+  family: string;
+  label: string;
+  howToCorrect: string;
+  whenLacuna: string[];
+  whenInterpretacao: string[];
+  whenDesatencao: string[];
+  activeReviewIdeas: string[];
+}
+
+export interface MentorProtocol {
+  title: string;
+  why: string;
+  level: 1 | 2 | 3;
+  levelLabel: string;
+  recentErrorsCount: number;
+  failedRetestsCount: number;
+  repeatedSubReasonCount: number;
+  reason: MentorReason;
+  sub_reason: string | null;
+  sub_reason_label: string | null;
+  steps: MentorAction[];
+  playbook: MentorDisciplinePlaybook;
+  trap: string | null;
+  prerequisites: Array<{ key: string; title: string; discipline: string }>;
+}
+
+export interface MentorPriorityItem {
+  key: string | null;
+  title: string;
+  discipline: string | null;
+  board: ExamBoard | null;
+  errorCount: number;
+  recentErrorCount: number;
+  level: 1 | 2 | 3;
+  incidenceWeight: number;
+  percent: number | null;
+  priorityTag: string | null;
+  score: number;
+}
+
+export interface MentorCorrectionSummary {
+  recoverablePointsCount: number;
+  recoverableMessage: string;
+  totalErrors: number;
+  fragileHitsCount: number;
+  causeDistribution: Array<{
+    reason: MentorReason;
+    label: string;
+    count: number;
+    pct: number;
+    color: string;
+  }>;
+  topPriorities: MentorPriorityItem[];
+  newRulesCount: number;
+  reinforcedRulesCount: number;
+  retestsScheduledCount: number;
+  comparisonWithPrevious: {
+    previousExamId: number;
+    previousExamName: string;
+    previousExamDate: string;
+    prevDesatencaoPct: number;
+    currentDesatencaoPct: number;
+    deltaPct: number;
+    message: string;
+  } | null;
+  suggestedGoals: string[];
+}
+
+export interface ExamCorrection {
+  id: number;
+  exam_id: number;
+  status: 'in_progress' | 'done';
+  current_step: number;
+  checklist_json: string | null;
+  summary_json: string | null;
+  goals_json: string | null;
+  checklist?: Record<string, boolean>;
+  summary?: MentorCorrectionSummary | null;
+  goals?: string[];
+  started_at: number;
+  finished_at: number | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MentorFragileHit {
+  id: number;
+  exam_id: number | null;
+  correction_id: number | null;
+  area: ExamArea;
+  question_number: number | null;
+  item_label: string | null;
+  confidence: 'duvida' | 'chute';
+  topic: string | null;
+  syllabus_key: string | null;
+  note: string | null;
+  reviewed: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MentorRetest {
+  id: number;
+  error_id: number;
+  step: 1 | 2 | 3 | number;
+  due_date: string;
+  status: 'pending' | 'done' | 'skipped';
+  result: 'acertei' | 'acertei_com_dificuldade' | 'errei' | null;
+  time_sec: number | null;
+  note: string | null;
+  done_at: number | null;
+  created_at: number;
+  updated_at: number;
+  error_topic?: string;
+  error_origin?: string;
+  error_area?: ExamArea;
+  error_board?: ExamBoard;
+  error_reason?: MentorReason;
+  error_sub_reason?: string | null;
+  error_question_number?: number | null;
+  error_syllabus_key?: string | null;
+  error_mentor_level?: number | null;
+  error_why_wrong?: string | null;
+  error_key_insight?: string | null;
+  error_resolved?: number;
+  error_files?: ErrorFile[];
+}
+
+export interface MentorRule {
+  id: number;
+  text: string;
+  reason: MentorReason | null;
+  sub_reason: string | null;
+  area: ExamArea | null;
+  source_error_id: number | null;
+  active: number;
+  times_reinforced: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MentorPendingExamCard {
+  exam_id: number;
+  exam_name: string;
+  exam_date: string;
+  exam_board: ExamBoard;
+  session_kind: string;
+  wrong_count: number;
+  diagnosed_count: number;
+  correction_id: number | null;
+  correction_status: 'not_started' | 'in_progress' | 'done';
+  current_step: number;
+}
+
+export interface MentorOverviewPayload {
+  todayIso: string;
+  pendingCorrections: MentorPendingExamCard[];
+  retestsToday: MentorRetest[];
+  retestsOverdue: MentorRetest[];
+  retestsUpcoming: MentorRetest[];
+  activeRulesCount: number;
+  topRule: MentorRule | null;
+  unreviewedFragileCount: number;
+  globalPriorities: MentorPriorityItem[];
+  activeErrorsCount: number;
+}
+
+export interface MentorCorrectionCandidateItem {
+  key: string;
+  kind: 'gabarito' | 'discursive' | 'error_only';
+  area: ExamArea;
+  question_number: number;
+  item_label: string;
+  choice?: string;
+  points?: number | null;
+  max_points?: number | null;
+  discount_reason?: string | null;
+  error: ErrorNote | null;
+}
+
+export interface MentorHitCandidateItem {
+  key: string;
+  area: ExamArea;
+  question_number: number;
+  item_label: string;
+  choice?: string;
+  confidence: 'certeza' | 'duvida' | 'chute';
+  fragileHit: MentorFragileHit | null;
+}
+
+export interface MentorCorrectionDetailPayload {
+  exam: Exam;
+  correction: ExamCorrection;
+  wrongItems: MentorCorrectionCandidateItem[];
+  correctHits: MentorHitCandidateItem[];
+  fragileHits: MentorFragileHit[];
+  retests: MentorRetest[];
+  rulesCreated: MentorRule[];
+  totalWrongCount: number;
+  diagnosedCount: number;
+  estimatedMinutes: number;
+}
+
+export interface MentorTopicProtocolPayload {
+  topicKey: string;
+  protocol: MentorProtocol;
+  activeErrors: ErrorNote[];
+  pendingRetests: MentorRetest[];
+  isPreventive: boolean;
+}
+
+export type QuestionStreakDayStatus = 'empty' | 'below' | 'hit' | 'future';
+
+export interface QuestionStreakMonthGoal {
+  month: string;
+  daily_goal: number;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface QuestionStreakDay {
+  date: string;
+  dayNumber: number;
+  weekdayShort: string;
+  count: number | null;
+  timerCount: number;
+  note: string | null;
+  goal: number;
+  status: QuestionStreakDayStatus;
+  isToday: boolean;
+  isFuture: boolean;
+}
+
+export interface QuestionStreakSummary {
+  currentStreak: number;
+  bestStreak: number;
+  dailyGoal: number;
+  hasExplicitGoal: boolean;
+  inheritedFromMonth: string | null;
+  totalQuestions: number;
+  daysHit: number;
+  daysBelow: number;
+  recordedDaysCount: number;
+  daysEligible: number;
+  daysInMonth: number;
+  targetMonthQuestions: number;
+  targetElapsedQuestions: number;
+  daysHitRatioPct: number;
+  monthlyProgressPct: number;
+  dailyAverage: number;
+  recordedAverage: number;
+  todayQuestions: number;
+  todayTimerQuestions: number;
+  todayGoal: number;
+  todayHit: boolean;
+}
+
+export interface QuestionStreakPayload {
+  month: string;
+  todayIso: string;
+  days: QuestionStreakDay[];
+  summary: QuestionStreakSummary;
+}
+
+
 

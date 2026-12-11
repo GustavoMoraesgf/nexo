@@ -62,6 +62,8 @@ import { StandardEssayModal } from '../components/StandardEssayModal';
 import { ExamDiagnosticsOverview, ExamPostDiagnosticsCard } from '../components/ExamDiagnosticsPanel';
 import { FuvestFinalScoreCalculator } from '../components/FuvestFinalScoreCalculator';
 import { FuvestDiscursiveEditor } from '../components/FuvestDiscursiveEditor';
+import { MentorCorrectionCard } from '../components/mentor/MentorCorrectionCard';
+import { MentorCorrectionWizard } from '../components/mentor/MentorCorrectionWizard';
 import {
   ALL_EXAM_BLOCK_META,
   COMPETENCIES,
@@ -293,6 +295,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   const [newEnemVariant, setNewEnemVariant] = useState<EnemEditionVariantChoice>('Regular');
   const [newEnemCustomVariant, setNewEnemCustomVariant] = useState('');
   const [newYearColor, setNewYearColor] = useState('#FF7A1F');
+
+  // Mentor de Correção Wizard
+  const [mentorWizardExamId, setMentorWizardExamId] = useState<number | null>(null);
 
   const loadAll = () => {
     Promise.all([
@@ -575,7 +580,25 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
       if (selectedExam?.id === exam.id) setSelectedExam(updated);
       bumpData();
       playSound('save_item');
-      pushToast({ message: 'Notas, gabarito e acertos salvos!', tone: 'success' });
+      const hasWrong = (updated.blocks || []).some((b) => {
+        const validQ = Math.max(0, b.questions - (b.annulled ?? 0));
+        const inferredWrong = Math.max(0, validQ - b.correct - (b.blank ?? 0));
+        const gabaritoWrong = b.answers
+          ? Object.values(b.answers).some((ans) => ans?.status === 'wrong')
+          : false;
+        return inferredWrong > 0 || gabaritoWrong;
+      });
+      if (hasWrong) {
+        pushToast({
+          message: 'Acertos salvos! Quer transformar seus erros em pontos na próxima prova?',
+          tone: 'success',
+          actionLabel: 'Corrigir com o Mentor',
+          durationMs: 7000,
+          onAction: () => setMentorWizardExamId(updated.id),
+        });
+      } else {
+        pushToast({ message: 'Notas, gabarito e acertos salvos!', tone: 'success' });
+      }
     } catch (err) {
       pushToast({ message: (err as Error).message || 'Não foi possível salvar os blocos.', tone: 'error' });
     }
@@ -756,10 +779,59 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     [fuvestEditions, selectedFuvestEdition]
   );
 
-  // ---------------- FULL-SCREEN EXAM CHRONOMETER (PORTALED) ----------------
-  const chronoOverlay =
-    typeof document !== 'undefined'
-      ? createPortal(
+  const activeDetailExamIdForMentor = useMemo(() => {
+    if (selectedExam?.id) return selectedExam.id;
+    if (activeEnemYearObj) {
+      return (selectedEnemDay === 1 ? activeEnemYearObj.day1?.id : activeEnemYearObj.day2?.id) ?? activeEnemYearObj.day1?.id ?? activeEnemYearObj.day2?.id ?? null;
+    }
+    if (activeUniRvObj) {
+      return activeUniRvObj.exam?.id ?? null;
+    }
+    if (activeUfgObj) {
+      return (selectedUfgShift === 'matutino' ? activeUfgObj.matutino?.id : activeUfgObj.vespertino?.id) ?? activeUfgObj.matutino?.id ?? activeUfgObj.vespertino?.id ?? null;
+    }
+    if (activeFuvestObj) {
+      const phaseMap: Record<FuvestPhase, Exam | null | undefined> = {
+        fase1: activeFuvestObj.fase1,
+        fase2_dia1: activeFuvestObj.fase2_dia1,
+        fase2_dia2: activeFuvestObj.fase2_dia2,
+        competencias_especificas: activeFuvestObj.competencias,
+      };
+      return phaseMap[selectedFuvestPhase]?.id ?? activeFuvestObj.fase1?.id ?? null;
+    }
+    return null;
+  }, [
+    selectedExam,
+    activeEnemYearObj,
+    selectedEnemDay,
+    activeUniRvObj,
+    activeUfgObj,
+    selectedUfgShift,
+    activeFuvestObj,
+    selectedFuvestPhase,
+  ]);
+
+  useEffect(() => {
+    const handleOpenMentor = (ev: Event) => {
+      const targetId = (ev as CustomEvent<{ examId?: number }>).detail?.examId ?? activeDetailExamIdForMentor;
+      if (targetId) {
+        setMentorWizardExamId(targetId);
+      }
+    };
+    window.addEventListener('nexo:open-mentor-wizard', handleOpenMentor);
+    return () => window.removeEventListener('nexo:open-mentor-wizard', handleOpenMentor);
+  }, [activeDetailExamIdForMentor]);
+
+  // ---------------- FULL-SCREEN EXAM CHRONOMETER + MENTOR WIZARD (PORTALED) ----------------
+  const chronoOverlay = (
+    <>
+      <MentorCorrectionWizard
+        open={mentorWizardExamId !== null}
+        examId={mentorWizardExamId}
+        onClose={() => setMentorWizardExamId(null)}
+      />
+      {typeof document !== 'undefined' && chronoExam
+        ? createPortal(
           <AnimatePresence>
             {chronoExam && (() => {
               const remaining = Math.max(0, chronoTargetSec - chronoSec);
@@ -1002,7 +1074,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
           </AnimatePresence>,
           document.body
         )
-      : null;
+        : null}
+    </>
+  );
 
   // ---------------- PROVAS ANTERIORES VIEW (ENEM · UNIRV · UFG · FUVEST) ----------------
   if (
@@ -2524,15 +2598,15 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         onClose={() => setWizardOpen(false)}
         ariaLabel="Novo simulado"
         zIndexClass="z-[80]"
-        panelClassName="w-full max-w-lg rounded-[24px] liquid-modal p-6 space-y-5 max-h-[90vh] overflow-y-auto"
+        panelClassName="w-full max-w-lg rounded-[24px] liquid-modal p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
           <div>
-            <span className="text-xs text-[var(--accent)] font-semibold">Passo {wizardStep} de 3</span>
-            <h3 className="text-lg font-display font-bold">Novo simulado</h3>
+            <span className="text-[11px] text-[var(--accent)] font-semibold">Passo {wizardStep} de 3</span>
+            <h3 className="text-base font-display font-bold leading-tight">Novo simulado</h3>
           </div>
           <button type="button" aria-label="Fechar simulado" onClick={() => setWizardOpen(false)} className="p-1.5 rounded-full hover:bg-[var(--surface-2)]">
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -2545,9 +2619,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
             transition={{ duration: 0.15, ease: IOS_ROUTE_EASE }}
           >
             {wizardStep === 1 && (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1.5">Banca / Vestibular *</label>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Banca / Vestibular *</label>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     {(['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((b) => {
                       const active = wizBoard === b;
@@ -2575,13 +2649,13 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                               setWizColor('#F59E0B');
                             }
                           }}
-                          className={`p-2.5 rounded-xl border text-left transition-colors ${
+                          className={`px-2.5 py-2 rounded-xl border text-left transition-colors ${
                             active
                               ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]'
                               : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                           }`}
                         >
-                          <div className="text-xs font-bold">{meta.short}</div>
+                          <div className="text-xs font-bold leading-tight">{meta.short}</div>
                           <div className="text-[10px] opacity-80">{meta.objectiveQuestions} q.</div>
                         </button>
                       );
@@ -2590,9 +2664,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                 </div>
 
                 {wizBoard === 'FUVEST' && (
-                  <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2">
+                  <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-2.5 space-y-1.5">
                     <div className="text-[11px] font-semibold text-[var(--text-secondary)]">Modelos prontos FUVEST (preenchimento rápido)</div>
-                    <div className="grid grid-cols-1 gap-1.5">
+                    <div className="grid grid-cols-1 gap-1 max-h-28 overflow-y-auto no-scrollbar">
                       {([
                         {
                           label: 'FUVEST — 1ª fase (80 questões, 5h)',
@@ -2630,7 +2704,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                             if (tpl.qCount) setWizFuvestQCount(tpl.qCount);
                             if (!wizName.trim()) setWizName(tpl.label);
                           }}
-                          className="text-left px-3 py-1.5 rounded-lg bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-medium transition-colors"
+                          className="text-left px-2.5 py-1 rounded-lg bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[#F59E0B] text-[11px] font-medium transition-colors"
                         >
                           {tpl.label}
                         </button>
@@ -2640,9 +2714,10 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                 )}
 
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">Sessão</label>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Sessão</label>
                   {sessions.some((s) => s.kind === 'custom') ? (
                     <LiquidSelect
+                      compact
                       ariaLabel="Sessão de simulados"
                       value={wizSessionId}
                       onChange={(v) => setWizSessionId(Number(v))}
@@ -2660,14 +2735,14 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         value={wizNewSessionName}
                         onChange={(e) => setWizNewSessionName(e.target.value)}
                         placeholder="Ex.: Simulados Gerais"
-                        className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 text-sm"
+                        className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 text-sm"
                       />
                       <p className="text-[11px] text-[var(--text-tertiary)]">Nenhuma sessão personalizada criada ainda — esta será criada automaticamente.</p>
                     </div>
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">Nome do simulado *</label>
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Nome do simulado *</label>
                   <input
                     type="text"
                     required
@@ -2684,23 +2759,23 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                             ? 'Ex.: Simulado FUVEST 2027 — 1ª Edição (S1)'
                             : 'Ex.: Simulado Poliedro 04'
                     }
-                    className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 text-sm"
+                    className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-1.5 text-sm"
                   />
                   {wizName.trim().length === 1 && (
                     <p className="text-[11px] text-[var(--semantic-warning)] mt-1">Digite pelo menos 2 caracteres.</p>
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs text-[var(--text-secondary)] mb-1">Data</label>
-                  <LiquidDatePicker required ariaLabel="Data do simulado" value={wizDate} onChange={(iso) => setWizDate(iso || todayIso)} className="w-full" />
+                  <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Data</label>
+                  <LiquidDatePicker compact required ariaLabel="Data do simulado" value={wizDate} onChange={(iso) => setWizDate(iso || todayIso)} className="w-full" />
                 </div>
                 <div>
-                  <span className="block text-xs text-[var(--text-secondary)] mb-1.5">Formato de aplicação</span>
+                  <span className="block text-[11px] text-[var(--text-secondary)] mb-1">Formato de aplicação</span>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => setWizDeliveryMode('printed')}
-                      className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      className={`py-1.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
                         wizDeliveryMode === 'printed' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]' : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -2709,7 +2784,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                     <button
                       type="button"
                       onClick={() => setWizDeliveryMode('digital')}
-                      className={`py-2 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
+                      className={`py-1.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
                         wizDeliveryMode === 'digital' ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)]' : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -3664,22 +3739,35 @@ function QuickBatchErrorsModal({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--border-hairline)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
           <button
             type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-full border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-2)]"
+            onClick={() => {
+              onClose();
+              window.dispatchEvent(new CustomEvent('nexo:open-mentor-wizard'));
+            }}
+            className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors"
           >
-            Cancelar
+            Prefere ser guiado? <span className="font-semibold text-[var(--accent)] underline">Corrigir com o Mentor</span>
           </button>
-          <button
-            type="button"
-            disabled={submitting || rows.length === 0}
-            onClick={handleSendDetailed}
-            className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
-          >
-            {submitting ? 'Catalogando...' : 'Enviar diagnóstico completo'}
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-full border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-2)]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={submitting || rows.length === 0}
+              onClick={handleSendDetailed}
+              className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              {submitting ? 'Catalogando...' : 'Enviar diagnóstico completo'}
+            </button>
+          </div>
         </div>
       </div>
     </SpringModal>
@@ -5298,6 +5386,8 @@ function CustomExamDetailView({
             onSaveMeta={(patch) => onUpdateExamMeta(exam.id, patch)}
           />
 
+          <MentorCorrectionCard exam={exam} />
+
           <ExamLinkedErrorsCard examId={exam.id} />
         </div>
       </div>
@@ -5752,6 +5842,8 @@ function EnemYearDetailView({
                 </div>
               )}
             </div>
+
+            <MentorCorrectionCard exam={currentExam} />
 
             <ExamLinkedErrorsCard examId={currentExam.id} />
           </div>
@@ -6217,6 +6309,8 @@ function UniRvEditionDetailView({
               </div>
             )}
           </div>
+
+          <MentorCorrectionCard exam={exam} />
 
           <ExamLinkedErrorsCard examId={exam.id} />
         </div>
@@ -6702,6 +6796,8 @@ function UfgEditionDetailView({
                     </div>
                   )}
                 </div>
+
+                <MentorCorrectionCard exam={currentExam} />
 
                 <ExamLinkedErrorsCard examId={currentExam.id} />
               </div>
@@ -7261,6 +7357,8 @@ function FuvestEditionDetailView({
                   </div>
                 )}
               </div>
+
+              <MentorCorrectionCard exam={currentExam} />
 
               <ExamLinkedErrorsCard examId={currentExam.id} />
             </div>

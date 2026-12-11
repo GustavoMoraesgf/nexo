@@ -23,6 +23,7 @@ import {
   UNIRV_DISCIPLINES,
 } from '../../rules.ts';
 import { getSettingValue } from '../backup.ts';
+import { computeQuestionStreakSummary } from '../../questionStreak.ts';
 import { buildEssaysByAxisStats, buildReadingStatsData } from './readingAndRepertoireRoutes.ts';
 import type { AppRouterLike, BackendPlatform, DbLike } from '../types.ts';
 import type {
@@ -1852,26 +1853,18 @@ export function buildFullStatisticsPayload(
   const totalPagesAll = bookRows.reduce((a, b) => a + Math.max(0, b.total_pages), 0);
   const pagesReadAll = bookRows.reduce((a, b) => a + Math.min(Math.max(0, b.total_pages), Math.max(0, b.current_page)), 0);
 
-  const goalRows = db
-    .prepare('SELECT id, title, kind, target_value, current_value, unit, active FROM goals WHERE deleted_at IS NULL ORDER BY active DESC, id ASC')
-    .all() as Array<{
-    id: number;
-    title: string;
-    kind: string;
-    target_value: number;
-    current_value: number;
-    unit: string;
-    active: number;
-  }>;
-  const activeGoals = goalRows.filter((g) => Number(g.active) === 1);
-  const completedGoals = activeGoals.filter((g) => g.target_value > 0 && g.current_value >= g.target_value);
-  const goalsAvgPct =
-    activeGoals.length > 0
-      ? Math.round(
-          activeGoals.reduce((a, g) => a + Math.min(100, (g.current_value / Math.max(1, g.target_value)) * 100), 0) /
-            activeGoals.length
-        )
-      : 0;
+  const qsMonthGoals = db
+    .prepare('SELECT month, daily_goal, created_at, updated_at FROM question_streak_goals')
+    .all() as Array<{ month: string; daily_goal: number; created_at?: number; updated_at?: number }>;
+  const qsDayRecords = db
+    .prepare('SELECT date, count, timer_count, note, updated_at FROM question_streak_days')
+    .all() as Array<{ date: string; count: number; timer_count?: number; note?: string | null; updated_at?: number }>;
+  const questionStreakSummary = computeQuestionStreakSummary({
+    month: todayIso.slice(0, 7),
+    todayIso,
+    monthGoals: qsMonthGoals,
+    dayRecords: qsDayRecords,
+  }).summary;
 
   const libraryRows = db
     .prepare('SELECT kind, COUNT(*) as count FROM library_items WHERE deleted_at IS NULL GROUP BY kind')
@@ -1960,8 +1953,8 @@ export function buildFullStatisticsPayload(
       errorsTotal: errorRows.length,
       errorsDue: dueTodayCount,
       booksTotal: bookRows.length,
-      goalsActive: activeGoals.length,
-      goalsAvgPct,
+      questionStreakCurrent: questionStreakSummary.currentStreak,
+      questionStreakMonthTotal: questionStreakSummary.totalQuestions,
       libraryTotal,
       currentStreak,
       bestStreak,
@@ -2272,13 +2265,7 @@ export function buildFullStatisticsPayload(
         totalReadingSec: bookRows.reduce((a, b) => a + b.total_sec, 0),
         items: bookRows,
       },
-      goals: {
-        total: goalRows.length,
-        activeCount: activeGoals.length,
-        completedCount: completedGoals.length,
-        avgPct: goalsAvgPct,
-        items: goalRows,
-      },
+      questionStreak: questionStreakSummary,
       consistency: {
         currentStreak,
         bestStreak,

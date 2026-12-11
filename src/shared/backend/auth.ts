@@ -69,6 +69,8 @@ export interface AuthSessionRow {
   last_seen_at: number;
   expires_at: number;
   revoked_at: number | null;
+  is_ghost?: number;
+  ghost_admin_id?: number | null;
 }
 
 export interface ResolvedAuthSession {
@@ -328,8 +330,15 @@ export function initAuthSchema(authDb: DbLike): void {
   }
 
   const sessionCols = authDb.prepare('PRAGMA table_info(auth_sessions)').all() as Array<{ name: string }>;
-  if (!sessionCols.some((c) => c.name === 'device_type')) {
+  const sessionColSet = new Set(sessionCols.map((c) => c.name));
+  if (!sessionColSet.has('device_type')) {
     authDb.exec("ALTER TABLE auth_sessions ADD COLUMN device_type TEXT NOT NULL DEFAULT 'desktop'");
+  }
+  if (!sessionColSet.has('is_ghost')) {
+    authDb.exec('ALTER TABLE auth_sessions ADD COLUMN is_ghost INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!sessionColSet.has('ghost_admin_id')) {
+    authDb.exec('ALTER TABLE auth_sessions ADD COLUMN ghost_admin_id INTEGER');
   }
 
   const appUpdatesCols = authDb.prepare('PRAGMA table_info(app_updates)').all() as Array<{ name: string }>;
@@ -758,47 +767,66 @@ export function createSessionRecord(
     deviceLabel: string;
     userAgent: string | null;
     rememberDevice: boolean;
+    isGhost?: boolean;
+    ghostAdminId?: number | null;
   }
 ): { rawToken: string; session: AuthSessionRow } {
   const now = Date.now();
   const rawToken = cryptoAdapter.randomTokenHex(32);
   const tokenHash = hashSessionToken(rawToken);
-  const ttl = params.rememberDevice ? REMEMBER_DEVICE_TTL_MS : SHORT_SESSION_TTL_MS;
+  const isGhost = Boolean(params.isGhost);
+  const ttl = isGhost ? SHORT_SESSION_TTL_MS : params.rememberDevice ? REMEMBER_DEVICE_TTL_MS : SHORT_SESSION_TTL_MS;
   const expiresAt = now + ttl;
-  const cleanIp = normalizeIpAddress(params.ipAddress);
-  const cleanDevice = (params.deviceLabel || 'Navegador').slice(0, 120);
-  const cleanUa = params.userAgent ? params.userAgent.slice(0, 320) : null;
+  const cleanIp = isGhost ? 'ghost' : normalizeIpAddress(params.ipAddress);
+  const cleanDevice = isGhost ? 'Modo fantasma' : (params.deviceLabel || 'Navegador').slice(0, 120);
+  const cleanUa = isGhost ? null : params.userAgent ? params.userAgent.slice(0, 320) : null;
   const deviceType = parseDeviceType(cleanUa);
 
   const info = authDb
     .prepare(
       `INSERT INTO auth_sessions
-        (user_id, token_hash, ip_address, device_label, device_type, user_agent, remember_device, created_at, last_seen_at, expires_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-    )
-    .run(params.userId, tokenHash, cleanIp, cleanDevice, deviceType, cleanUa, params.rememberDevice ? 1 : 0, now, now, expiresAt);
-
-  authDb
-    .prepare(
-      `UPDATE users
-       SET last_login_at = ?, last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ?,
-           access_count = COALESCE(access_count, 0) + 1,
-           desktop_access_count = COALESCE(desktop_access_count, 0) + ?,
-           mobile_access_count = COALESCE(mobile_access_count, 0) + ?,
-           updated_at = ?
-       WHERE id = ?`
+        (user_id, token_hash, ip_address, device_label, device_type, user_agent, remember_device, is_ghost, ghost_admin_id, created_at, last_seen_at, expires_at, revoked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
-      now,
+      params.userId,
+      tokenHash,
       cleanIp,
       cleanDevice,
-      now,
       deviceType,
-      deviceType === 'desktop' ? 1 : 0,
-      deviceType === 'mobile' ? 1 : 0,
+      cleanUa,
+      isGhost ? 0 : params.rememberDevice ? 1 : 0,
+      isGhost ? 1 : 0,
+      isGhost ? params.ghostAdminId ?? null : null,
       now,
-      params.userId
+      now,
+      expiresAt
     );
+
+  // Ghost impersonation must never alter target user's login timestamps, IPs, or visit counters
+  if (!isGhost) {
+    authDb
+      .prepare(
+        `UPDATE users
+         SET last_login_at = ?, last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ?,
+             access_count = COALESCE(access_count, 0) + 1,
+             desktop_access_count = COALESCE(desktop_access_count, 0) + ?,
+             mobile_access_count = COALESCE(mobile_access_count, 0) + ?,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        now,
+        cleanIp,
+        cleanDevice,
+        now,
+        deviceType,
+        deviceType === 'desktop' ? 1 : 0,
+        deviceType === 'mobile' ? 1 : 0,
+        now,
+        params.userId
+      );
+  }
 
   const session = authDb
     .prepare('SELECT * FROM auth_sessions WHERE id = ?')
@@ -857,34 +885,46 @@ export function resolveSessionByToken(
 
   if (!row) return null;
 
-  const nextIp = meta?.ipAddress ? normalizeIpAddress(meta.ipAddress) : row.ip_address;
-  const nextDevice = meta?.deviceLabel ? meta.deviceLabel.slice(0, 120) : row.device_label;
-  const nextDeviceType: 'desktop' | 'mobile' = meta?.userAgent
-    ? parseDeviceType(meta.userAgent)
-    : row.device_type === 'mobile' || row.device_type === 'desktop'
-      ? row.device_type
-      : parseDeviceType(row.user_agent);
+  const isGhostSession = Number(row.is_ghost ?? 0) === 1;
+  const nextIp = isGhostSession
+    ? row.ip_address
+    : meta?.ipAddress
+      ? normalizeIpAddress(meta.ipAddress)
+      : row.ip_address;
+  const nextDevice = isGhostSession
+    ? row.device_label
+    : meta?.deviceLabel
+      ? meta.deviceLabel.slice(0, 120)
+      : row.device_label;
+  const nextDeviceType: 'desktop' | 'mobile' = isGhostSession
+    ? 'desktop'
+    : meta?.userAgent
+      ? parseDeviceType(meta.userAgent)
+      : row.device_type === 'mobile' || row.device_type === 'desktop'
+        ? row.device_type
+        : parseDeviceType(row.user_agent);
 
   const shouldTouch =
     now - row.last_seen_at > 5 * 60 * 1000 ||
-    nextIp !== row.ip_address ||
-    nextDevice !== row.device_label ||
-    nextDeviceType !== row.device_type;
+    (!isGhostSession &&
+      (nextIp !== row.ip_address || nextDevice !== row.device_label || nextDeviceType !== row.device_type));
 
   let lastSeenAt = row.last_seen_at;
   let expiresAt = row.expires_at;
 
   if (shouldTouch) {
     lastSeenAt = now;
-    if (row.remember_device === 1) {
+    if (!isGhostSession && row.remember_device === 1) {
       expiresAt = now + REMEMBER_DEVICE_TTL_MS;
     }
     authDb
       .prepare('UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?, ip_address = ?, device_label = ?, device_type = ? WHERE id = ?')
       .run(lastSeenAt, expiresAt, nextIp, nextDevice, nextDeviceType, row.id);
-    authDb
-      .prepare('UPDATE users SET last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ? WHERE id = ?')
-      .run(nextIp, nextDevice, now, nextDeviceType, row.u_id);
+    if (!isGhostSession) {
+      authDb
+        .prepare('UPDATE users SET last_ip = ?, last_device = ?, last_seen_at = ?, last_device_type = ? WHERE id = ?')
+        .run(nextIp, nextDevice, now, nextDeviceType, row.u_id);
+    }
   }
 
   return {
@@ -900,15 +940,19 @@ export function resolveSessionByToken(
       password_hash: row.password_hash,
       encrypted_secret: row.encrypted_secret,
       last_login_at: row.last_login_at,
-      last_ip: nextIp,
-      last_device: nextDevice,
+      last_ip: isGhostSession ? row.last_ip : nextIp,
+      last_device: isGhostSession ? row.last_device : nextDevice,
       access_count: Number(row.access_count ?? 0),
       desktop_access_count: Number(row.desktop_access_count ?? 0),
       mobile_access_count: Number(row.mobile_access_count ?? 0),
       total_site_time_sec: Number(row.total_site_time_sec ?? 0),
       onboarding_seen_at: row.onboarding_seen_at ?? null,
-      last_seen_at: shouldTouch ? now : row.u_last_seen_at ?? lastSeenAt,
-      last_device_type: shouldTouch ? nextDeviceType : row.u_last_device_type ?? nextDeviceType,
+      last_seen_at: isGhostSession ? row.u_last_seen_at : shouldTouch ? now : row.u_last_seen_at ?? lastSeenAt,
+      last_device_type: isGhostSession
+        ? row.u_last_device_type ?? null
+        : shouldTouch
+          ? nextDeviceType
+          : row.u_last_device_type ?? nextDeviceType,
       deleted_at: row.deleted_at,
       created_at: row.u_created_at,
       updated_at: row.u_updated_at,
@@ -926,6 +970,8 @@ export function resolveSessionByToken(
       last_seen_at: lastSeenAt,
       expires_at: expiresAt,
       revoked_at: row.revoked_at,
+      is_ghost: Number(row.is_ghost ?? 0),
+      ghost_admin_id: row.ghost_admin_id ?? null,
     },
   };
 }

@@ -255,18 +255,6 @@ export function computeWorkspaceGamification(db: DbLike, refTodayIso?: string): 
     if (isDone) todayTasksDoneCount += 1;
   }
 
-  const goalRows = db
-    .prepare('SELECT target_value, current_value FROM goals WHERE deleted_at IS NULL AND active = 1')
-    .all() as Array<{ target_value: number; current_value: number }>;
-  const goalsCompletedCount = goalRows.filter((g) => g.target_value > 0 && g.current_value >= g.target_value).length;
-  const goalsAvgPct =
-    goalRows.length > 0
-      ? Math.round(
-          goalRows.reduce((acc, g) => acc + Math.min(100, (g.current_value / Math.max(1, g.target_value)) * 100), 0) /
-            goalRows.length
-        )
-      : 0;
-
   const checkinsCount = Number(
     (db.prepare('SELECT COUNT(*) as c FROM study_checkins').get() as { c: number } | undefined)?.c ?? 0
   );
@@ -302,8 +290,8 @@ export function computeWorkspaceGamification(db: DbLike, refTodayIso?: string): 
     weekReviewsCount: weekRepReviews + weekErrReviews,
     tasksDoneCount,
     todayTasksDoneCount,
-    goalsCompletedCount,
-    goalsAvgPct,
+    goalsCompletedCount: 0,
+    goalsAvgPct: 0,
     checkinsCount,
     todayHasCheckin,
   });

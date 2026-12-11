@@ -823,13 +823,6 @@ export function seedRichDemoData(db: DbLike, todayIso: string, now: number) {
     'INSERT INTO errors (origin, exam_id, area, subject_id, topic, reason, question_note, resolution, reviewed, next_review_date, review_interval_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 7, ?, ?)'
   ).run('ENEM 2024 · Dia 2', enem2024D2?.id ?? null, 'MT', mat, 'Probabilidade binomial', 'desatencao', 'Esqueci de multiplicar pela combinação dos casos.', 'Aplicar C(n,k) * p^k * (1-p)^(n-k).', todayIso, now, now);
 
-  db.prepare('INSERT INTO goals (title, kind, target_value, current_value, unit, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)').run(
-    'Meta semanal de horas', 'weekly_hours', 30, 0, 'h', now, now
-  );
-  db.prepare('INSERT INTO goals (title, kind, target_value, current_value, unit, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)').run(
-    'Nota de redação alvo', 'essay_score', 940, 920, 'pts', now, now
-  );
-
   db.prepare('INSERT INTO library_items (title, subject_id, kind, url_or_path, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     'Fórmulas essenciais de Eletrodinâmica', fis, 'resumo', null, 'U = R · i | P = U · i = R · i² = U² / R | Req série = soma | Req paralelo = produto / soma.', now, now
   );

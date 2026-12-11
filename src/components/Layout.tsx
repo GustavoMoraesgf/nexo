@@ -31,6 +31,7 @@ import {
   MessageSquarePlus,
   Info,
   CheckCheck,
+  Ghost,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { FeedbackNotificationRecord, FeedbackStatus, Subject } from '../shared/types';
@@ -104,6 +105,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
     gamificationSummary,
     studyStreak,
     currentUser,
+    isGhost,
+    exitGhostMode,
+    pushToast,
     clientIp,
     clientDevice,
     logout,
@@ -508,7 +512,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color, currentUser?.avatar_url]);
+  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, isGhost, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color, currentUser?.avatar_url]);
 
   const backupDotColor =
     backupStatus?.level === 'overdue'
@@ -1087,6 +1091,28 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:rotate-45" />
                 </motion.button>
 
+                {currentUser && isGhost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void exitGhostMode()
+                        .then(() => {
+                          navigate('/admin');
+                          pushToast({ message: 'Retornou ao perfil administrador.', tone: 'info' });
+                        })
+                        .catch(() => {
+                          pushToast({ message: 'Não foi possível sair do modo fantasma.', tone: 'error' });
+                        });
+                    }}
+                    title="Você está visualizando este perfil como fantasma. Clique para voltar ao Admin."
+                    className="px-2 sm:px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-opacity"
+                  >
+                    <Ghost className="w-3 h-3 shrink-0" />
+                    <span className="hidden md:inline">Fantasma · Voltar</span>
+                    <span className="md:hidden">Admin</span>
+                  </button>
+                )}
+
                 {currentUser && (
                   <div className="relative shrink-0">
                     <motion.button
@@ -1254,6 +1280,28 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                     )}
                                   </button>
                                 </>
+                              )}
+
+                              {isGhost && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    void exitGhostMode()
+                                      .then(() => {
+                                        navigate('/admin');
+                                        pushToast({ message: 'Retornou ao perfil administrador.', tone: 'info' });
+                                      })
+                                      .catch(() => {
+                                        pushToast({ message: 'Não foi possível sair do modo fantasma.', tone: 'error' });
+                                      });
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl bg-[var(--accent-soft)] hover:opacity-90 transition-opacity flex items-center gap-2 font-semibold text-[var(--accent)]"
+                                >
+                                  <Ghost className="w-3.5 h-3.5 shrink-0" />
+                                  <span>Voltar ao Admin (sair do fantasma)</span>
+                                </button>
                               )}
 
                               <div className="pt-1 border-t border-[var(--border-hairline)]/60">

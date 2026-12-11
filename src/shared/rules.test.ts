@@ -275,9 +275,9 @@ test('ALL_APP_ROUTES_META and DEFAULT_QUICK_DOCK include /estatisticas', () => {
   assert.ok(DEFAULT_QUICK_DOCK.some((r) => r.path === '/estatisticas'));
 });
 
-test('MAX_QUICK_DOCK_ITEMS supports all 26 app routes across full monitor width', () => {
-  assert.equal(MAX_QUICK_DOCK_ITEMS, 26);
-  assert.equal(ALL_APP_ROUTES_META.length, 26);
+test('MAX_QUICK_DOCK_ITEMS supports all 27 app routes across full monitor width', () => {
+  assert.equal(MAX_QUICK_DOCK_ITEMS, 27);
+  assert.equal(ALL_APP_ROUTES_META.length, 27);
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/cronograma' && r.iconKey === 'CalendarRange'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/plano' && r.iconKey === 'Compass'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/conteudos' && r.iconKey === 'PieChart'));
@@ -285,6 +285,7 @@ test('MAX_QUICK_DOCK_ITEMS supports all 26 app routes across full monitor width'
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/revisoes' && r.label === 'Flashcards'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/revisao-conteudos' && r.iconKey === 'BrainCircuit'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/frentes' && r.iconKey === 'Layers'));
+  assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/mentor' && r.iconKey === 'Sparkles'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/como-funciona' && r.iconKey === 'HelpCircle'));
 });
 

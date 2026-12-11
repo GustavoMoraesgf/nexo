@@ -1569,7 +1569,7 @@ export function generateGlassCssVars(transparencyPct: number, isDark: boolean): 
 
 // ---------- BARRA RÁPIDA & WIDGETS DO DASHBOARD ----------
 
-export const MAX_QUICK_DOCK_ITEMS = 26;
+export const MAX_QUICK_DOCK_ITEMS = 27;
 
 export interface AppRouteMeta {
   id: string;
@@ -1598,9 +1598,10 @@ export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'repertoires', path: '/repertorios', label: 'Repertórios', iconKey: 'Quote', description: 'Banco de repertórios socioculturais, eixos temáticos e treino ativo' },
   { id: 'calendar', path: '/calendario', label: 'Calendário', iconKey: 'Calendar', description: 'Agenda de provas, eventos, feriados e planejamento mensal' },
   { id: 'errors', path: '/erros', label: 'Central de Erros', iconKey: 'AlertCircle', description: 'Diagnóstico de erros por motivo, evolução em simulados e revisão' },
+  { id: 'mentor', path: '/mentor', label: 'Mentor', iconKey: 'Sparkles', description: 'Correção guiada de simulados, o que fazer quando errar e retestes' },
   { id: 'reviews', path: '/revisoes', label: 'Flashcards', iconKey: 'RotateCw', description: 'Baralhos de flashcards, erros e repertórios em SM-2' },
   { id: 'content-reviews', path: '/revisao-conteudos', label: 'Revisão de Conteúdos', iconKey: 'BrainCircuit', description: 'Revisão espaçada de assuntos por acertos em listas, edital e cronograma' },
-  { id: 'goals', path: '/metas', label: 'Metas', iconKey: 'Target', description: 'Metas de horas, redação e simulados' },
+  { id: 'question-streak', path: '/ofensiva', label: 'Ofensiva de Questões', iconKey: 'Flame', description: 'Meta diária mensal, grade 1–31 e ofensiva de questões' },
   { id: 'library', path: '/biblioteca', label: 'Biblioteca', iconKey: 'BookMarked', description: 'PDFs, links, resumos e fórmulas' },
   { id: 'backup', path: '/backup', label: 'Backup', iconKey: 'HardDrive', description: 'Cópias de segurança locais e restauração' },
   { id: 'trash', path: '/lixeira', label: 'Lixeira', iconKey: 'Trash2', description: 'Itens excluídos (retenção 30 dias)' },
@@ -1647,6 +1648,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: 'timer', label: 'Estudo & Meta de Hoje', visible: true, size: 'small' },
   { id: 'countdown', label: 'Contagem Regressiva', visible: true, size: 'small' },
   { id: 'milestones', label: 'Marcos & Conquistas', visible: true, size: 'small' },
+  { id: 'question_streak', label: 'Ofensiva de Questões', visible: true, size: 'small' },
   { id: 'essays', label: 'Redações & Competências', visible: true, size: 'small' },
   { id: 'exams', label: 'Simulados & TRI ENEM', visible: true, size: 'small' },
   { id: 'readings', label: 'Leituras Ativas & Ritmo', visible: true, size: 'small' },
@@ -1659,6 +1661,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: 'didactic', label: 'Coach Didático & Ritmo de Prova', visible: true, size: 'medium' },
   { id: 'tasks', label: 'Afazeres & Pendências', visible: true, size: 'medium' },
   { id: 'errors', label: 'Diagnóstico do Caderno de Erros', visible: true, size: 'small' },
+  { id: 'mentor', label: 'Mentor & Retestes', visible: true, size: 'small' },
   { id: 'cooling', label: 'Conteúdos Esfriando', visible: true, size: 'small' },
   { id: 'planner', label: 'Plano Adaptativo & Nota de Corte', visible: true, size: 'medium' },
   { id: 'insights', label: 'Atividade & Consistência', visible: true, size: 'large' },

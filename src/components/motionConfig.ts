@@ -49,7 +49,7 @@ export const ROUTE_ORDER: string[] = [
   '/calendario',
   '/erros',
   '/revisoes',
-  '/metas',
+  '/ofensiva',
   '/biblioteca',
   '/backup',
   '/lixeira',

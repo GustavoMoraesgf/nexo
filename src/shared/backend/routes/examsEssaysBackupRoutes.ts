@@ -2502,6 +2502,14 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       question_number: row.question_number !== null && row.question_number !== undefined ? Number(row.question_number) : null,
       syllabus_key: row.syllabus_key ? String(row.syllabus_key) : null,
       action_plan: row.action_plan ? String(row.action_plan) : null,
+      sub_reason: row.sub_reason ? String(row.sub_reason) : null,
+      redo_result: row.redo_result ? String(row.redo_result) : null,
+      correction_id:
+        row.correction_id !== null && row.correction_id !== undefined ? Number(row.correction_id) : null,
+      mentor_level:
+        row.mentor_level !== null && row.mentor_level !== undefined ? Number(row.mentor_level) : null,
+      why_wrong: row.why_wrong ? String(row.why_wrong) : null,
+      key_insight: row.key_insight ? String(row.key_insight) : null,
       files,
     };
   };
@@ -2668,6 +2676,12 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       triage_status: z.enum(['pending', 'triaged', 'actionable', 'resolved']).optional(),
       is_careless_easy: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
       solve_time_sec: z.coerce.number().int().min(0).max(7200).nullable().optional(),
+      sub_reason: z.string().max(80).nullable().optional(),
+      redo_result: z.enum(['acertei_sozinho', 'acertei_com_dica', 'nao_consegui']).nullable().optional(),
+      correction_id: z.coerce.number().int().positive().nullable().optional(),
+      mentor_level: z.coerce.number().int().min(1).max(3).nullable().optional(),
+      why_wrong: z.string().max(2000).nullable().optional(),
+      key_insight: z.string().max(2000).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -2702,10 +2716,11 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       .prepare(
         `INSERT INTO errors (
           origin, exam_id, board, area, subject_id, topic, question_number, syllabus_key,
-          reason, question_note, action_plan, resolution, error_date, resolved,
+          reason, sub_reason, redo_result, correction_id, mentor_level, why_wrong, key_insight,
+          question_note, action_plan, resolution, error_date, resolved,
           triage_status, is_careless_easy, solve_time_sec,
           reviewed, next_review_date, review_interval_days, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`
       )
       .run(
         d.origin,
@@ -2717,6 +2732,12 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
         d.question_number ?? null,
         d.syllabus_key ?? null,
         d.reason,
+        d.sub_reason ?? null,
+        d.redo_result ?? null,
+        d.correction_id ?? null,
+        d.mentor_level ?? null,
+        d.why_wrong?.trim() || null,
+        d.key_insight?.trim() || null,
         d.question_note?.trim() || null,
         d.action_plan?.trim() || null,
         d.resolution?.trim() || null,
@@ -2948,7 +2969,39 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Erro não encontrado' } });
       return;
     }
-    const d = req.body || {};
+    const patchSchema = z
+      .object({
+        origin: z.string().max(160).optional(),
+        exam_id: z.coerce.number().int().positive().nullable().optional(),
+        board: z.enum(['ENEM', 'UNIRV', 'UFG', 'FUVEST']).nullable().optional(),
+        area: z.string().max(40).optional(),
+        subject_id: z.coerce.number().int().positive().nullable().optional(),
+        topic: z.string().max(200).optional(),
+        question_number: z.coerce.number().int().min(1).max(300).nullable().optional(),
+        syllabus_key: z.string().max(160).nullable().optional(),
+        reason: z.enum(['desatencao', 'lacuna', 'tempo', 'interpretacao']).optional(),
+        sub_reason: z.string().max(80).nullable().optional(),
+        redo_result: z.enum(['acertei_sozinho', 'acertei_com_dica', 'nao_consegui']).nullable().optional(),
+        correction_id: z.coerce.number().int().positive().nullable().optional(),
+        mentor_level: z.coerce.number().int().min(1).max(3).nullable().optional(),
+        why_wrong: z.string().max(2000).nullable().optional(),
+        key_insight: z.string().max(2000).nullable().optional(),
+        question_note: z.string().max(2000).nullable().optional(),
+        action_plan: z.string().max(2000).nullable().optional(),
+        resolution: z.string().max(2000).nullable().optional(),
+        error_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+        resolved: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
+        triage_status: z.enum(['pending', 'triaged', 'actionable', 'resolved']).optional(),
+        is_careless_easy: z.union([z.boolean(), z.number().int().min(0).max(1)]).optional(),
+        solve_time_sec: z.union([z.coerce.number().int().min(0).max(7200), z.literal('')]).nullable().optional(),
+      })
+      .passthrough();
+    const parsedPatch = patchSchema.safeParse(req.body ?? {});
+    if (!parsedPatch.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: parsedPatch.error.issues[0]?.message || 'Dados inválidos.' } });
+      return;
+    }
+    const d = parsedPatch.data;
     const nextArea = d.area ? String(d.area) : String(existing.area);
     const nextBoard =
       d.board !== undefined || d.area !== undefined
@@ -2966,6 +3019,12 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
         question_number = CASE WHEN ? = 1 THEN ? ELSE question_number END,
         syllabus_key = CASE WHEN ? = 1 THEN ? ELSE syllabus_key END,
         reason = COALESCE(?, reason),
+        sub_reason = CASE WHEN ? = 1 THEN ? ELSE sub_reason END,
+        redo_result = CASE WHEN ? = 1 THEN ? ELSE redo_result END,
+        correction_id = CASE WHEN ? = 1 THEN ? ELSE correction_id END,
+        mentor_level = CASE WHEN ? = 1 THEN ? ELSE mentor_level END,
+        why_wrong = CASE WHEN ? = 1 THEN ? ELSE why_wrong END,
+        key_insight = CASE WHEN ? = 1 THEN ? ELSE key_insight END,
         question_note = CASE WHEN ? = 1 THEN ? ELSE question_note END,
         action_plan = CASE WHEN ? = 1 THEN ? ELSE action_plan END,
         resolution = CASE WHEN ? = 1 THEN ? ELSE resolution END,
@@ -2990,6 +3049,18 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       d.syllabus_key !== undefined ? 1 : 0,
       d.syllabus_key ?? null,
       d.reason ?? null,
+      d.sub_reason !== undefined ? 1 : 0,
+      d.sub_reason ?? null,
+      d.redo_result !== undefined ? 1 : 0,
+      d.redo_result ?? null,
+      d.correction_id !== undefined ? 1 : 0,
+      d.correction_id ?? null,
+      d.mentor_level !== undefined ? 1 : 0,
+      d.mentor_level ?? null,
+      d.why_wrong !== undefined ? 1 : 0,
+      d.why_wrong ?? null,
+      d.key_insight !== undefined ? 1 : 0,
+      d.key_insight ?? null,
       d.question_note !== undefined ? 1 : 0,
       d.question_note ?? null,
       d.action_plan !== undefined ? 1 : 0,
@@ -3063,34 +3134,6 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
   router.delete('/errors/:id', (req, res) => {
     const id = Number(req.params.id);
     db.prepare('UPDATE errors SET deleted_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), id);
-    res.json({ ok: true });
-  });
-
-  router.get('/goals', (_req, res) => {
-    res.json(db.prepare('SELECT * FROM goals WHERE deleted_at IS NULL ORDER BY id ASC').all());
-  });
-
-  router.post('/goals', (req, res) => {
-    const d = req.body;
-    const now = Date.now();
-    const info = db
-      .prepare('INSERT INTO goals (title, kind, target_value, current_value, unit, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
-      .run(String(d.title), d.kind || 'custom', Number(d.target_value || 10), Number(d.current_value || 0), String(d.unit || ''), now, now);
-    res.status(201).json(db.prepare('SELECT * FROM goals WHERE id = ?').get(Number(info.lastInsertRowid)));
-  });
-
-  router.patch('/goals/:id', (req, res) => {
-    const id = Number(req.params.id);
-    const { title, target_value, current_value } = req.body;
-    db.prepare('UPDATE goals SET title = COALESCE(?, title), target_value = COALESCE(?, target_value), current_value = COALESCE(?, current_value), updated_at = ? WHERE id = ?').run(
-      title ?? null, target_value ?? null, current_value ?? null, Date.now(), id
-    );
-    res.json(db.prepare('SELECT * FROM goals WHERE id = ?').get(id));
-  });
-
-  router.delete('/goals/:id', (req, res) => {
-    const id = Number(req.params.id);
-    db.prepare('UPDATE goals SET deleted_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), id);
     res.json({ ok: true });
   });
 
@@ -3332,7 +3375,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       'essay_repertoires', 'repertoire_reviews', 'repertoires', 'essays', 'essay_files', 'essay_graders',
       'exam_discursive_items', 'exams', 'exam_blocks', 'exam_files', 'exam_splits', 'exam_sessions',
       'book_highlights', 'book_progress_events', 'books', 'reading_purposes', 'axis_topics', 'axes',
-      'errors', 'syllabus_progress', 'practice_log', 'weekly_schedule_entries', 'weekly_schedule_templates', 'goals', 'library_items', 'activity_log', 'enem_years_config',
+      'errors', 'syllabus_progress', 'practice_log', 'weekly_schedule_entries', 'weekly_schedule_templates', 'question_streak_days', 'question_streak_goals', 'goals', 'library_items', 'activity_log', 'enem_years_config',
     ];
     const tx = db.transaction(() => {
       db.pragma('foreign_keys = OFF');
@@ -3393,6 +3436,8 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       'content_reviews',
       'weekly_schedule_entries',
       'weekly_schedule_templates',
+      'question_streak_days',
+      'question_streak_goals',
       'goals',
       'library_items',
       'activity_log',

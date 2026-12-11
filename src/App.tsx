@@ -32,12 +32,13 @@ import { FeedbacksPage } from './pages/FeedbacksPage';
 import { ContentReviewsPage } from './pages/ContentReviewsPage';
 import { FrentesPage } from './pages/FrentesPage';
 import { HowItWorksPage } from './pages/HowItWorksPage';
+import { MentorPage } from './pages/MentorPage';
+import { QuestionStreakPage } from './pages/QuestionStreakPage';
 
 const TopicDetailPage = React.lazy(() =>
   import('./pages/TopicDetailPage').then((m) => ({ default: m.TopicDetailPage }))
 );
 import {
-  GoalsPage,
   LibraryPage,
   ReviewsPage,
   SettingsPage,
@@ -106,9 +107,10 @@ function renderPageForPath(path: string, role?: string) {
   }
   if (path.startsWith('/conteudos')) return <SyllabusPage />;
   if (path.startsWith('/erros')) return <ErrorsPage />;
+  if (path.startsWith('/mentor')) return <MentorPage />;
   if (path.startsWith('/revisao-conteudos')) return <ContentReviewsPage />;
   if (path.startsWith('/revisoes')) return <ReviewsPage />;
-  if (path.startsWith('/metas')) return <GoalsPage />;
+  if (path.startsWith('/ofensiva')) return <QuestionStreakPage />;
   if (path.startsWith('/biblioteca')) return <LibraryPage />;
   if (path.startsWith('/lixeira')) return <TrashPage />;
   if (path.startsWith('/como-funciona')) return <HowItWorksPage />;

@@ -148,6 +148,8 @@ export function TimerPage() {
   const [stopNote, setStopNote] = useState('');
   const [stopTaskId, setStopTaskId] = useState<number | ''>('');
   const [stopCompleteTask, setStopCompleteTask] = useState(false);
+  const [sessionQuestions, setSessionQuestions] = useState<number>(0);
+  const [stopQuestionsDone, setStopQuestionsDone] = useState<string>('');
   const [selectedTopicKey, setSelectedTopicKey] = useState<string | null>(null);
   const [stopTopicKey, setStopTopicKey] = useState<string | null>(null);
   const [selectedBookId, setSelectedBookId] = useState<number | ''>('');
@@ -519,6 +521,7 @@ export function TimerPage() {
 
   const openStopSessionModal = () => {
     setStopTopicKey(runningTimer?.syllabus_key ?? null);
+    setStopQuestionsDone(sessionQuestions > 0 ? String(sessionQuestions) : '');
     if (runningBook) {
       setStopBookEndPage(String(runningBook.current_page ?? 0));
       setStopBookMedium(runningBook.medium || 'fisico');
@@ -533,11 +536,15 @@ export function TimerPage() {
   const handleConfirmStop = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedPage = stopBookEndPage.trim() ? Math.max(0, Math.round(Number(stopBookEndPage))) : undefined;
+    const parsedQuestions = stopQuestionsDone.trim()
+      ? Math.max(0, Math.min(5000, Math.round(Number(stopQuestionsDone))))
+      : 0;
     await stopTimer({
       note: stopNote || undefined,
       task_id: stopTaskId ? Number(stopTaskId) : undefined,
       complete_task: stopCompleteTask,
       syllabus_key: stopTopicKey || null,
+      questions_done: Number.isFinite(parsedQuestions) && parsedQuestions > 0 ? parsedQuestions : undefined,
       ...(runningBook
         ? {
             book_end_page: Number.isFinite(parsedPage) ? parsedPage : undefined,
@@ -553,6 +560,8 @@ export function TimerPage() {
     setStopNote('');
     setStopTaskId('');
     setStopCompleteTask(false);
+    setSessionQuestions(0);
+    setStopQuestionsDone('');
     setStopTopicKey(null);
     setStopBookEndPage('');
     setStopBookPlace('');
@@ -1731,6 +1740,31 @@ export function TimerPage() {
                   </div>
 
                   <div className="flex items-center gap-3 shrink-0 relative">
+                    {isRunning && (
+                      <div
+                        className="hidden sm:flex items-center gap-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2 py-1 text-[11px]"
+                        title="Questões feitas nesta sessão (somam na Ofensiva ao salvar)"
+                      >
+                        <Flame className="w-3 h-3 text-[var(--accent)]" />
+                        <span className="font-mono-tabular font-semibold min-w-[20px] text-center">
+                          {sessionQuestions}q
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSessionQuestions((q) => Math.min(5000, q + 1))}
+                          className="px-1.5 py-0.5 rounded-full bg-[var(--surface-1)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] font-mono-tabular"
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSessionQuestions((q) => Math.min(5000, q + 5))}
+                          className="px-1.5 py-0.5 rounded-full bg-[var(--surface-1)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] font-mono-tabular"
+                        >
+                          +5
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={() => (isRunning ? setFocusModeOpen(true) : setDayDrawerDate(selectedDay))}
@@ -2058,6 +2092,46 @@ export function TimerPage() {
               placeholder="Ex.: Lista de funções exponenciais"
               className="w-full rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] px-3 py-2 text-sm"
             />
+          </div>
+          <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="timer-stop-questions" className="text-xs font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Questões feitas nesta sessão (opcional)
+              </label>
+              <span className="text-[10px] text-[var(--text-tertiary)]">Ofensiva de Questões</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="timer-stop-questions"
+                type="number"
+                min={0}
+                max={5000}
+                step={1}
+                value={stopQuestionsDone}
+                onChange={(e) => setStopQuestionsDone(e.target.value)}
+                placeholder="0"
+                className="w-28 rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-3 py-1.5 text-sm font-mono-tabular font-semibold"
+              />
+              <div className="flex flex-wrap items-center gap-1">
+                {[5, 10, 20].map((inc) => (
+                  <button
+                    key={inc}
+                    type="button"
+                    onClick={() => {
+                      const cur = Math.max(0, Math.round(Number(stopQuestionsDone) || 0));
+                      setStopQuestionsDone(String(cur + inc));
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-[11px] font-mono-tabular"
+                  >
+                    +{inc}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <p className="text-[10px] text-[var(--text-tertiary)]">
+              Soma automaticamente ao dia de hoje na Ofensiva de Questões (simulados não entram aqui).
+            </p>
           </div>
           <div>
             <label className="block text-xs text-[var(--text-secondary)] mb-1">Conteúdo do edital (opcional)</label>

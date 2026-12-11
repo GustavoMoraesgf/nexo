@@ -129,9 +129,10 @@ test('Spec §8 acceptance tests: exam, book, error, grader, goal, dday, checkin,
     assert.equal(rankActions(q, BASE_CTX).items[0]?.action.id, 'new-grader', `Failed grader: ${q}`);
   }
 
-  for (const q of ['criar meta', 'nova meta de leitura']) {
-    assert.equal(rankActions(q, BASE_CTX).items[0]?.action.id, 'new-goal', `Failed goal: ${q}`);
+  for (const q of ['registrar ofensiva', 'adicionar questoes do dia']) {
+    assert.equal(rankActions(q, BASE_CTX).items[0]?.action.id, 'log-question-streak', `Failed question streak create: ${q}`);
   }
+  assert.equal(rankActions('abrir ofensiva de questoes', BASE_CTX).items[0]?.action.id, 'open-question-streak');
 
   for (const q of ['d-day', 'contagem regressiva', 'add data da prova']) {
     assert.equal(rankActions(q, BASE_CTX).items[0]?.action.id, 'new-dday', `Failed dday: ${q}`);

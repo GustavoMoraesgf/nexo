@@ -11,14 +11,16 @@ import {
   Plus,
   RotateCw,
   Save,
+  Sparkles,
   Target,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { formatDateBR, formatHM, getExamBlockMeta } from '../shared/rules';
 import { SpringModal } from '../components/MotionPrimitives';
+import { MentorProtocolCard } from '../components/mentor/MentorProtocolCard';
 import { matchTopicToEnemArea, findSyllabusTopic } from '../components/TopicSelector';
-import type { FlashcardDeck, Subject, SyllabusMastery, TopicDetailPayload } from '../shared/types';
+import type { FlashcardDeck, MentorTopicProtocolPayload, Subject, SyllabusMastery, TopicDetailPayload } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
 
 const STATUS_LABELS: Record<TopicDetailPayload['mastery']['status'], string> = {
@@ -39,6 +41,7 @@ const CONFIDENCE_LABELS: Record<TopicDetailPayload['mastery']['confidence'], str
 export function TopicDetailPage({ topicKey }: { topicKey: string }) {
   const { navigate, startTimer, pushToast, bumpData, dataVersion, playSound } = useAppStore();
   const [detail, setDetail] = useState<TopicDetailPayload | null>(null);
+  const [topicProtocol, setTopicProtocol] = useState<MentorTopicProtocolPayload | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -56,9 +59,11 @@ export function TopicDetailPage({ topicKey }: { topicKey: string }) {
     Promise.all([
       api.get<TopicDetailPayload>(`/syllabus/topic/${encodeURIComponent(topicKey)}`),
       api.get<Subject[]>('/subjects'),
+      api.get<MentorTopicProtocolPayload>(`/mentor/protocol/topic/${encodeURIComponent(topicKey)}`).catch(() => null),
     ])
-      .then(([payload, subs]) => {
+      .then(([payload, subs, protocolPayload]) => {
         setDetail(payload);
+        setTopicProtocol(protocolPayload);
         setNotesDraft(payload.progress?.notes ?? '');
         setSubjects(Array.isArray(subs) ? subs : []);
       })
@@ -462,6 +467,41 @@ export function TopicDetailPage({ topicKey }: { topicKey: string }) {
           </div>
         </div>
       </div>
+
+      {/* Mentor Protocol Section */}
+      {topicProtocol && (
+        <section className="rounded-[20px] liquid-glass p-5 space-y-3 border border-[var(--accent)]/25">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-display font-semibold inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+                {topicProtocol.isPreventive
+                  ? 'Como evitar errar este conteúdo'
+                  : 'Se você errar este conteúdo'}
+              </h2>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {topicProtocol.activeErrors.length > 0 || topicProtocol.pendingRetests.length > 0
+                  ? `${topicProtocol.activeErrors.length} erro(s) ativo(s) · ${topicProtocol.pendingRetests.length} reteste(s) pendente(s) neste tópico`
+                  : 'Protocolo preventivo da disciplina e pegadinhas frequentes na prova.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/mentor')}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+            >
+              Abrir Mentor
+            </button>
+          </div>
+
+          <MentorProtocolCard
+            protocol={topicProtocol.protocol}
+            errorId={topicProtocol.activeErrors[0]?.id}
+            area={topic.area !== 'RED' ? topic.area : undefined}
+            board={topic.board}
+          />
+        </section>
+      )}
 
       {/* Personal Notes */}
       <div className="rounded-[20px] liquid-glass p-5 space-y-3">

@@ -56,7 +56,6 @@ export type CategoriaPonderada =
   | 'simulados'
   | 'leitura'
   | 'leituraStreak'
-  | 'metas'
   | 'horarioPico'
   | 'ddayProximo';
 
@@ -95,10 +94,6 @@ export interface GreetingInputContext {
   repertoireSummary?: {
     total?: number;
     dueToday?: number;
-  } | null;
-  goalsSummary?: {
-    total?: number;
-    completed?: number;
   } | null;
   readingSummary?: {
     pagesToday?: number;
@@ -174,7 +169,6 @@ export const PESOS_CATEGORIAS: Record<CategoriaPonderada, number> = {
   simulados: 5,
   leitura: 5,
   leituraStreak: 4,
-  metas: 4,
   horarioPico: 3,
   ddayProximo: 12,
 };
@@ -475,10 +469,6 @@ export const FRASES: Record<FraseChave, readonly string[]> = {
   leituraStreak: [
     'Leitura há {streakLeitura} seguidos, {nome}',
     '{nome}, {streakLeitura} lendo todo dia',
-  ],
-  metas: [
-    '{metasFeitas} de {metasTotal} metas feitas, {nome}',
-    '{nome}, {metasFeitas}/{metasTotal} metas concluídas',
   ],
   horarioPico: [
     'Seu pico de foco é às {horaPico}, {nome}',
@@ -828,10 +818,6 @@ function resolverMapaPlaceholders(
       tasksPending > 0 ? `${tasksPending} ${plural(tasksPending, 'tarefa', 'tarefas')}` : tasksTotal > 0 ? '0 tarefas' : null,
     erros: errosDue > 0 ? `${errosDue} ${plural(errosDue, 'erro', 'erros')}` : null,
     repertorios: repDue > 0 ? `${repDue} ${plural(repDue, 'repertório', 'repertórios')}` : null,
-    metasFeitas:
-      ctx.goalsSummary && (ctx.goalsSummary.total ?? 0) > 0 ? String(ctx.goalsSummary.completed ?? 0) : null,
-    metasTotal:
-      ctx.goalsSummary && (ctx.goalsSummary.total ?? 0) > 0 ? String(ctx.goalsSummary.total ?? 0) : null,
     mediaRedacao: ctx.greetingContext?.essaysAvgFormatted ?? null,
     comp: formatCompetencyLabel(chosenComp),
     mediaSimulados:
@@ -1007,11 +993,6 @@ export function categoriasElegiveis(
     ),
     leitura: Boolean(ctx.readingSummary?.activeBooks?.[0]),
     leituraStreak: readingStreak >= 3,
-    metas: Boolean(
-      ctx.goalsSummary &&
-        (ctx.goalsSummary.total ?? 0) > 0 &&
-        (ctx.goalsSummary.completed ?? 0) < (ctx.goalsSummary.total ?? 0)
-    ),
     horarioPico: ctx.greetingContext?.peakHour !== null && ctx.greetingContext?.peakHour !== undefined,
     ddayProximo: hasDdayProximo,
   };
