@@ -57,9 +57,19 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
+          globIgnores: ['assets/aistudio/**', 'studicons/**'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) => url.pathname.startsWith('/studicons/'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'nexo-studicons',
+                expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
             {
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/api/') &&

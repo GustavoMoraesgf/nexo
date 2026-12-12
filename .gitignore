@@ -11,3 +11,4 @@ coverage/
 firebase-applet-config.json
 data/*.db
 data/uploads/
+public/assets/aistudio/

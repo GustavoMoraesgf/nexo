@@ -5,6 +5,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import AdmZip from 'adm-zip';
+import compression from 'compression';
 import { initAuthDatabase, initDatabase } from './server/db/schema.ts';
 import { ensureInitialData } from './server/db/seed.ts';
 import { createApiRouter } from './server/routes/api.ts';
@@ -37,6 +38,7 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use(compression());
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
@@ -77,7 +79,20 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(distDir);
 
   if (isProd) {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const p = filePath.replace(/\\/g, '/');
+          if (/\/(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|workbox-[^/]+\.js)$/.test(p)) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css|woff2?|wasm|png|svg|jpg|webp)$/.test(p)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (p.includes('/studicons/')) {
+            res.setHeader('Cache-Control', 'public, max-age=2592000');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
