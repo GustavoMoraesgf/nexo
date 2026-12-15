@@ -119,4 +119,19 @@ test('computePopoverPosition opens downward with room and flips upward near bott
   assert.ok(up.left + up.minWidth <= 1270);
 });
 
+test('computePopoverPosition opens safely to the left when preferredSide is left (vertical right bar)', () => {
+  const leftPop = computePopoverPosition(
+    { top: 100, bottom: 136, left: 1218, right: 1254, width: 36 },
+    { width: 1280, height: 800 },
+    260,
+    240,
+    'right',
+    360,
+    'left'
+  );
+  assert.equal(leftPop.placement, 'left');
+  assert.ok(leftPop.left + leftPop.minWidth < 1218);
+  assert.ok(leftPop.top !== undefined && leftPop.top >= 10 && leftPop.top <= 800 - 10);
+  assert.ok(leftPop.maxHeight >= 140 && leftPop.maxHeight <= 360);
+});
 

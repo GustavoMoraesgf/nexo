@@ -37,10 +37,16 @@ import {
   Sparkles,
   Flame,
 } from 'lucide-react';
-import { ALL_APP_ROUTES_META, DEFAULT_QUICK_DOCK, MAX_QUICK_DOCK_ITEMS, normalizeQuickDock } from '../shared/rules';
-import type { QuickDockItem } from '../shared/types';
+import {
+  ALL_APP_ROUTES_META,
+  DEFAULT_QUICK_DOCK,
+  MAX_QUICK_DOCK_ITEMS,
+  normalizeDockOrientation,
+  normalizeQuickDock,
+} from '../shared/rules';
+import type { DockOrientation, QuickDockItem } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
-import { SpringModal } from './MotionPrimitives';
+import { SegmentedPills, SpringModal } from './MotionPrimitives';
 
 export const DOCK_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
@@ -77,13 +83,21 @@ export const DOCK_ICON_MAP: Record<string, React.ComponentType<{ className?: str
 export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { settings, updateSettings, pushToast } = useAppStore();
   const [items, setItems] = useState<QuickDockItem[]>(() => normalizeQuickDock(settings.quickDockItems));
+  const [dockOrientation, setDockOrientation] = useState<DockOrientation>(() =>
+    normalizeDockOrientation(settings.dockOrientation)
+  );
+  const [topBarOrientation, setTopBarOrientation] = useState<DockOrientation>(() =>
+    normalizeDockOrientation(settings.topBarOrientation)
+  );
   const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setItems(normalizeQuickDock(settings.quickDockItems));
+      setDockOrientation(normalizeDockOrientation(settings.dockOrientation));
+      setTopBarOrientation(normalizeDockOrientation(settings.topBarOrientation));
     }
-  }, [open, settings.quickDockItems]);
+  }, [open, settings.quickDockItems, settings.dockOrientation, settings.topBarOrientation]);
 
   const isAtLimit = items.length >= MAX_QUICK_DOCK_ITEMS;
 
@@ -130,8 +144,8 @@ export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose:
       ...it,
       label: it.label.trim() || ALL_APP_ROUTES_META.find((r) => r.path === it.path)?.label || 'Atalho',
     }));
-    await updateSettings({ quickDockItems: cleaned });
-    pushToast({ message: 'Barra de acesso rápido atualizada!', tone: 'success' });
+    await updateSettings({ quickDockItems: cleaned, dockOrientation, topBarOrientation });
+    pushToast({ message: 'Barras de navegação atualizadas!', tone: 'success' });
     onClose();
   };
 
@@ -146,9 +160,9 @@ export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose:
     >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-lg font-display font-bold">Editar Barra de Acesso Rápido</h3>
+            <h3 className="text-lg font-display font-bold">Personalizar Barras de Navegação</h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              A barra cresce proporcionalmente de 1 até {MAX_QUICK_DOCK_ITEMS} abas, podendo preencher toda a largura do monitor.
+              Escolha entre horizontal ou vertical em cada barra e organize de 1 até {MAX_QUICK_DOCK_ITEMS} atalhos proporcionais.
             </p>
           </div>
           <button
@@ -159,6 +173,51 @@ export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose:
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Orientations for both floating Liquid Glass bars */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold">Barra de acesso rápido (tarefas)</div>
+              <div className="text-[11px] text-[var(--text-tertiary)]">
+                {dockOrientation === 'vertical' ? 'Lateral esquerda' : 'Inferior centralizada'}
+              </div>
+            </div>
+            <div className="inline-flex rounded-full bg-[var(--surface-1)] p-1 border border-[var(--border-hairline)]">
+              <SegmentedPills
+                groupId="modal-dock-orientation"
+                value={dockOrientation}
+                onChange={(v) => setDockOrientation(v as DockOrientation)}
+                buttonClassName="px-3 py-1 text-[11px] font-medium"
+                options={[
+                  { value: 'horizontal', label: 'Horizontal' },
+                  { value: 'vertical', label: 'Vertical' },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold">Barra superior (atalhos)</div>
+              <div className="text-[11px] text-[var(--text-tertiary)]">
+                {topBarOrientation === 'vertical' ? 'Lateral direita' : 'Topo direito'}
+              </div>
+            </div>
+            <div className="inline-flex rounded-full bg-[var(--surface-1)] p-1 border border-[var(--border-hairline)]">
+              <SegmentedPills
+                groupId="modal-topbar-orientation"
+                value={topBarOrientation}
+                onChange={(v) => setTopBarOrientation(v as DockOrientation)}
+                buttonClassName="px-3 py-1 text-[11px] font-medium"
+                options={[
+                  { value: 'horizontal', label: 'Horizontal' },
+                  { value: 'vertical', label: 'Vertical' },
+                ]}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Active Dock Items */}

@@ -55,6 +55,7 @@ import {
   computeStudyDay,
   formatDateBR,
   getExamBlockMeta,
+  normalizeDockOrientation,
   normalizeDockScrollMode,
 } from '../shared/rules';
 import {
@@ -73,6 +74,7 @@ import {
 } from '../shared/examTimers';
 import type {
   AuthSessionInfo,
+  DockOrientation,
   DockScrollMode,
   ErrorNote,
   ExamBoard,
@@ -432,6 +434,12 @@ export function SettingsPage() {
   const [dockScrollMode, setDockScrollMode] = useState<DockScrollMode>(
     normalizeDockScrollMode(settings.dockScrollMode)
   );
+  const [dockOrientation, setDockOrientation] = useState<DockOrientation>(
+    normalizeDockOrientation(settings.dockOrientation)
+  );
+  const [topBarOrientation, setTopBarOrientation] = useState<DockOrientation>(
+    normalizeDockOrientation(settings.topBarOrientation)
+  );
   const [dateHeaderFormat, setDateHeaderFormat] = useState<string>(
     String(settings.dateHeaderFormat || DEFAULT_DATE_HEADER_FORMAT)
   );
@@ -516,6 +524,8 @@ export function SettingsPage() {
     setAccentColor(String(settings.accentColor || (theme === 'light' ? '#EA6A12' : '#FF7A1F')));
     setGlassTransparency(Number(settings.glassTransparency ?? 72));
     setDockScrollMode(normalizeDockScrollMode(settings.dockScrollMode));
+    setDockOrientation(normalizeDockOrientation(settings.dockOrientation));
+    setTopBarOrientation(normalizeDockOrientation(settings.topBarOrientation));
     setDateHeaderFormat(String(settings.dateHeaderFormat || DEFAULT_DATE_HEADER_FORMAT));
     setDateHeaderCustom(String(settings.dateHeaderCustom || ''));
     setDateHeaderCase(
@@ -638,6 +648,16 @@ export function SettingsPage() {
     await updateSettings({ dockScrollMode: mode });
   };
 
+  const handleDockOrientationLive = async (orientation: DockOrientation) => {
+    setDockOrientation(orientation);
+    await updateSettings({ dockOrientation: orientation });
+  };
+
+  const handleTopBarOrientationLive = async (orientation: DockOrientation) => {
+    setTopBarOrientation(orientation);
+    await updateSettings({ topBarOrientation: orientation });
+  };
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -650,6 +670,8 @@ export function SettingsPage() {
         accentColor,
         glassTransparency: Number(glassTransparency),
         dockScrollMode,
+        dockOrientation,
+        topBarOrientation,
         dateHeaderFormat,
         dateHeaderCustom,
         dateHeaderCase,
@@ -1059,6 +1081,54 @@ export function SettingsPage() {
                     { value: 'compact', label: 'Compactar ao rolar' },
                   ]}
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold">Barra de tarefas (acesso rápido)</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {dockOrientation === 'vertical'
+                      ? 'Vertical fixa na lateral esquerda da tela.'
+                      : 'Horizontal centralizada na parte inferior.'}
+                  </div>
+                </div>
+                <div className="inline-flex rounded-full bg-[var(--surface-1)] p-1 border border-[var(--border-hairline)] self-start sm:self-center shrink-0">
+                  <SegmentedPills
+                    groupId="settings-dock-orientation"
+                    value={dockOrientation}
+                    onChange={(o) => handleDockOrientationLive(o as DockOrientation)}
+                    buttonClassName="px-3 py-1.5 font-medium"
+                    options={[
+                      { value: 'horizontal', label: 'Horizontal' },
+                      { value: 'vertical', label: 'Vertical' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[var(--surface-2)] border border-[var(--border-hairline)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold">Barra superior (atalhos)</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {topBarOrientation === 'vertical'
+                      ? 'Vertical elegante na lateral direita do topo.'
+                      : 'Horizontal alinhada no canto superior direito.'}
+                  </div>
+                </div>
+                <div className="inline-flex rounded-full bg-[var(--surface-1)] p-1 border border-[var(--border-hairline)] self-start sm:self-center shrink-0">
+                  <SegmentedPills
+                    groupId="settings-topbar-orientation"
+                    value={topBarOrientation}
+                    onChange={(o) => handleTopBarOrientationLive(o as DockOrientation)}
+                    buttonClassName="px-3 py-1.5 font-medium"
+                    options={[
+                      { value: 'horizontal', label: 'Horizontal' },
+                      { value: 'vertical', label: 'Vertical' },
+                    ]}
+                  />
+                </div>
               </div>
             </div>
           </div>

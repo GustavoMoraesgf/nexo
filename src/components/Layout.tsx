@@ -21,6 +21,7 @@ import {
   Pause,
   ChevronUp,
   ChevronDown,
+  ChevronRight,
   BellOff,
   Eye,
   EyeOff,
@@ -43,6 +44,7 @@ import {
   computePomodoroPhase,
   computeStudyDay,
   formatHMS,
+  normalizeDockOrientation,
   normalizeDockScrollMode,
   normalizeQuickDock,
 } from '../shared/rules';
@@ -188,6 +190,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, [focusModeOpen, runningTimer]);
 
+  const dockItems = useMemo(() => normalizeQuickDock(settings.quickDockItems), [settings.quickDockItems]);
+  const dockScrollMode = normalizeDockScrollMode(settings.dockScrollMode);
+  const dockOrientation = normalizeDockOrientation(settings.dockOrientation);
+  const topBarOrientation = normalizeDockOrientation(settings.topBarOrientation);
+  const isVerticalDock = dockOrientation === 'vertical';
+  const isVerticalTopBar = topBarOrientation === 'vertical';
+  const popoverSide = isVerticalTopBar ? 'left' : 'vertical';
+
   const toggleNewMenu = () => {
     setFeedbackMenuOpen(false);
     setAccountMenuOpen(false);
@@ -200,7 +210,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             { width: window.innerWidth, height: window.innerHeight },
             280,
             210,
-            'right'
+            'right',
+            360,
+            popoverSide
           )
         );
       }
@@ -230,18 +242,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
             { width: window.innerWidth, height: window.innerHeight },
             280,
             210,
-            'right'
+            'right',
+            360,
+            popoverSide
           )
         );
       }
     };
+    onReposition();
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onReposition);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onReposition);
     };
-  }, [newMenuOpen]);
+  }, [newMenuOpen, popoverSide]);
 
   const handleFeedbackBarClick = () => {
     if (feedbackUnreadCount === 0 && feedbackNotifications.length === 0) {
@@ -258,8 +273,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
             feedbackBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
             340,
-            340,
-            'right'
+            320,
+            'right',
+            380,
+            popoverSide
           )
         );
       }
@@ -282,19 +299,22 @@ export function Layout({ children }: { children: React.ReactNode }) {
             feedbackBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
             340,
-            340,
-            'right'
+            320,
+            'right',
+            380,
+            popoverSide
           )
         );
       }
     };
+    onReposition();
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onReposition);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onReposition);
     };
-  }, [feedbackMenuOpen]);
+  }, [feedbackMenuOpen, popoverSide]);
 
   const toggleAccountMenu = () => {
     setNewMenuOpen(false);
@@ -306,9 +326,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
           computePopoverPosition(
             accountBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
-            260,
             280,
-            'right'
+            270,
+            'right',
+            380,
+            popoverSide
           )
         );
       }
@@ -330,20 +352,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
           computePopoverPosition(
             accountBtnRef.current.getBoundingClientRect(),
             { width: window.innerWidth, height: window.innerHeight },
-            260,
             280,
-            'right'
+            270,
+            'right',
+            380,
+            popoverSide
           )
         );
       }
     };
+    onReposition();
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onReposition);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onReposition);
     };
-  }, [accountMenuOpen]);
+  }, [accountMenuOpen, popoverSide]);
 
   React.useEffect(() => {
     if (!moreSheetOpen) return;
@@ -376,19 +401,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const isActive = (p: string) => (p === '/' ? currentPath === '/' : currentPath.startsWith(p));
 
-  const dockItems = useMemo(() => normalizeQuickDock(settings.quickDockItems), [settings.quickDockItems]);
-  const dockScrollMode = normalizeDockScrollMode(settings.dockScrollMode);
-  const dockForceExpanded = dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen || accountMenuOpen;
+  const dockForceExpanded =
+    dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen || accountMenuOpen || feedbackMenuOpen;
 
   const [dockTracker, setDockTracker] = useState<DockScrollTracker>(() =>
     createDockScrollTracker(typeof window !== 'undefined' ? window.scrollY : 0)
   );
 
-  // Reset dock smoothly on route switch or mode switch
+  // Reset dock smoothly on route switch or mode/orientation switch
   React.useEffect(() => {
     const y = typeof window !== 'undefined' ? window.scrollY : 0;
     setDockTracker(createDockScrollTracker(y));
-  }, [currentPath, dockScrollMode]);
+  }, [currentPath, dockScrollMode, dockOrientation, topBarOrientation]);
 
   // Force expanded immediately if a sheet/modal opens
   React.useEffect(() => {
@@ -445,13 +469,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const bottomRightControlsRef = useRef<HTMLDivElement | null>(null);
   const bottomCompactMirrorRef = useRef<HTMLDivElement | null>(null);
 
-  const [topDims, setTopDims] = useState<{ expandedW: number; compactW: number }>({
+  const [topDims, setTopDims] = useState<{ expandedW: number; compactW: number; expandedH: number; compactH: number }>({
     expandedW: 0,
     compactW: 0,
+    expandedH: 0,
+    compactH: 0,
   });
-  const [bottomDims, setBottomDims] = useState<{ expandedW: number; compactW: number }>({
+  const [bottomDims, setBottomDims] = useState<{ expandedW: number; compactW: number; expandedH: number; compactH: number }>({
     expandedW: 0,
     compactW: 0,
+    expandedH: 0,
+    compactH: 0,
   });
 
   useLayoutEffect(() => {
@@ -459,6 +487,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
     const measure = () => {
       const vw = window.innerWidth;
+      const vh = window.innerHeight;
       const sm = vw >= 640;
       setIsSmViewport(sm);
 
@@ -467,31 +496,59 @@ export function Layout({ children }: { children: React.ReactNode }) {
         ? topExpandedInnerRef.current.offsetWidth + 2
         : 0;
       const nextTopExpanded = nextTopExpandedRaw > 0 ? Math.min(nextTopExpandedRaw, vw - (sm ? 64 : 32)) : 0;
+      const nextTopExpandedHRaw = topExpandedInnerRef.current ? topExpandedInnerRef.current.offsetHeight + 2 : 0;
+      const nextTopExpandedH = nextTopExpandedHRaw > 0 ? Math.min(nextTopExpandedHRaw, vh - 28) : 0;
+      const nextTopCompactH = sm ? 72 : 64;
 
-      if (nextTopCompact > 0 || nextTopExpanded > 0) {
+      if (nextTopCompact > 0 || nextTopExpanded > 0 || nextTopExpandedH > 0) {
         setTopDims((prev) => {
-          const compactW = nextTopCompact || prev.compactW;
-          const expandedW = nextTopExpanded || prev.expandedW;
-          if (prev.compactW === compactW && prev.expandedW === expandedW) return prev;
-          return { compactW, expandedW };
+          const compactW = isVerticalTopBar ? (sm ? 48 : 44) : nextTopCompact || prev.compactW;
+          const expandedW = isVerticalTopBar ? (sm ? 48 : 44) : nextTopExpanded || prev.expandedW;
+          const compactH = isVerticalTopBar ? nextTopCompactH : sm ? 40 : 36;
+          const expandedH = isVerticalTopBar ? nextTopExpandedH || prev.expandedH : sm ? 44 : 40;
+          if (
+            prev.compactW === compactW &&
+            prev.expandedW === expandedW &&
+            prev.compactH === compactH &&
+            prev.expandedH === expandedH
+          ) {
+            return prev;
+          }
+          return { compactW, expandedW, compactH, expandedH };
         });
       }
 
       const nextBottomCompact = bottomCompactMirrorRef.current?.offsetWidth ?? 0;
       const itemsW = bottomItemsContentRef.current?.offsetWidth ?? 0;
       const rightW = bottomRightControlsRef.current?.offsetWidth ?? 0;
+      const itemsH = bottomItemsContentRef.current?.offsetHeight ?? 0;
+      const rightH = bottomRightControlsRef.current?.offsetHeight ?? 0;
       // Container horizontal padding (px-1.5 sm:px-2.5 => 12/20) + gap-1 (4) + 2px hairline border
       const chromePad = sm ? 26 : 18;
       const nextBottomExpandedRaw = itemsW > 0 ? itemsW + rightW + chromePad : 0;
       const maxNavW = vw - (sm ? 92 : 68);
       const nextBottomExpanded = nextBottomExpandedRaw > 0 ? Math.min(nextBottomExpandedRaw, maxNavW) : 0;
 
-      if (nextBottomCompact > 0 || nextBottomExpanded > 0) {
+      const vChromePad = sm ? 22 : 18;
+      const nextBottomExpandedHRaw = itemsH > 0 ? itemsH + rightH + vChromePad : 0;
+      const maxNavH = Math.max(160, vh - (sm ? 104 : 88));
+      const nextBottomExpandedH = nextBottomExpandedHRaw > 0 ? Math.min(nextBottomExpandedHRaw, maxNavH) : 0;
+
+      if (nextBottomCompact > 0 || nextBottomExpanded > 0 || nextBottomExpandedH > 0) {
         setBottomDims((prev) => {
-          const compactW = nextBottomCompact || prev.compactW;
-          const expandedW = nextBottomExpanded || prev.expandedW;
-          if (prev.compactW === compactW && prev.expandedW === expandedW) return prev;
-          return { compactW, expandedW };
+          const compactW = isVerticalDock ? (sm ? 48 : 44) : nextBottomCompact || prev.compactW;
+          const expandedW = isVerticalDock ? (sm ? 70 : 62) : nextBottomExpanded || prev.expandedW;
+          const compactH = isVerticalDock ? (sm ? 80 : 72) : sm ? 48 : 44;
+          const expandedH = isVerticalDock ? nextBottomExpandedH || prev.expandedH : sm ? 60 : 56;
+          if (
+            prev.compactW === compactW &&
+            prev.expandedW === expandedW &&
+            prev.compactH === compactH &&
+            prev.expandedH === expandedH
+          ) {
+            return prev;
+          }
+          return { compactW, expandedW, compactH, expandedH };
         });
       }
     };
@@ -512,7 +569,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isCompactDock, canGoBack, dockItems, activeDockMeta.label, isHomePage, isGhost, currentUser?.display_name, currentUser?.role, currentUser?.avatar_color, currentUser?.avatar_url]);
+  }, [
+    isCompactDock,
+    isVerticalDock,
+    isVerticalTopBar,
+    canGoBack,
+    dockItems,
+    activeDockMeta.label,
+    isHomePage,
+    isGhost,
+    currentUser?.display_name,
+    currentUser?.role,
+    currentUser?.avatar_color,
+    currentUser?.avatar_url,
+  ]);
 
   const backupDotColor =
     backupStatus?.level === 'overdue'
@@ -693,31 +763,49 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <span className="w-3.5 h-3.5 shrink-0" />
         </div>
 
-        {/* Floating Compact Liquid Glass Top Pill (Top-Right Aligned, Synchronized with Bottom Dock Scroll Behavior) */}
+        {/* Floating Compact Liquid Glass Top Pill (Horizontal Top-Right or Vertical Right-Edge Rail) */}
         <motion.header
+          key={topBarOrientation}
+          data-topbar-orientation={topBarOrientation}
           data-topbar-scroll-mode={dockScrollMode}
           data-topbar-visual-state={dockTracker.visualState}
           initial={false}
-          animate={isHiddenDock ? { y: -88, scale: 0.94 } : { y: 0, scale: 1 }}
+          animate={
+            isHiddenDock
+              ? isVerticalTopBar
+                ? { x: 96, y: 0, scale: 0.94 }
+                : { x: 0, y: -88, scale: 0.94 }
+              : { x: 0, y: 0, scale: 1 }
+          }
           transition={isHiddenDock ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_HIDE_SPRING}
           style={{ transformOrigin: 'top right' }}
-          className={`no-print fixed top-3 inset-x-0 z-30 pointer-events-none ${
-            isHiddenDock ? 'select-none' : ''
-          }`}
+          className={`no-print fixed top-3 z-30 pointer-events-none ${
+            isVerticalTopBar ? 'right-2.5 sm:right-4 flex justify-end' : 'inset-x-0'
+          } ${isHiddenDock ? 'select-none' : ''}`}
         >
-          <div className="w-full max-w-[1320px] mx-auto px-4 lg:px-8 flex justify-end">
+          <div
+            className={
+              isVerticalTopBar
+                ? 'flex flex-col items-end'
+                : 'w-full max-w-[1320px] mx-auto px-4 lg:px-8 flex justify-end'
+            }
+          >
             <motion.div
               initial={false}
               animate={{
                 ...(topDims.expandedW > 0 && topDims.compactW > 0
                   ? { width: isCompactDock ? topDims.compactW : topDims.expandedW }
                   : {}),
-                height: isCompactDock ? (isSmViewport ? 40 : 36) : isSmViewport ? 44 : 40,
+                ...(topDims.expandedH > 0 && topDims.compactH > 0
+                  ? { height: isCompactDock ? topDims.compactH : topDims.expandedH }
+                  : { height: isCompactDock ? (isSmViewport ? 40 : 36) : isSmViewport ? 44 : 40 }),
               }}
               transition={IOS_DOCK_MORPH_SPRING}
-              className={`rounded-full liquid-dock shadow-lg relative overflow-hidden inline-flex items-center justify-end max-w-full ${
-                isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'
-              }`}
+              className={`rounded-full liquid-dock shadow-lg relative overflow-hidden ${
+                isVerticalTopBar
+                  ? 'flex flex-col items-center justify-center max-h-[calc(100vh-28px)]'
+                  : 'inline-flex items-center justify-end max-w-full'
+              } ${isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'}`}
             >
               <AnimatePresence mode="sync" initial={false}>
                 {isCompactDock ? (
@@ -726,42 +814,52 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     type="button"
                     data-topbar-compact-pill="true"
                     aria-label="Expandir barra superior"
-                    initial={{ opacity: 0, scale: 0.9, y: -6 }}
+                    initial={{ opacity: 0, scale: 0.9, y: isVerticalTopBar ? 0 : -6 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.9, y: -6 }}
+                    exit={{ opacity: 0, scale: 0.9, y: isVerticalTopBar ? 0 : -6 }}
                     whileHover={{ scale: 1.03 }}
                     whileTap={{ scale: 0.94 }}
                     transition={IOS_DOCK_MORPH_SPRING}
                     onClick={handleExpandCompactDock}
-                    className="group absolute inset-0 w-full h-full px-3.5 flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                    className={`group absolute inset-0 w-full h-full flex items-center justify-center cursor-pointer whitespace-nowrap ${
+                      isVerticalTopBar ? 'flex-col gap-1.5 py-2' : 'px-3.5 gap-2'
+                    }`}
                   >
                     <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
                       <Search className="w-3.5 h-3.5" />
                     </span>
-                    <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                      Atalhos
-                    </span>
+                    {!isVerticalTopBar && (
+                      <span className="text-[11px] sm:text-xs font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                        Atalhos
+                      </span>
+                    )}
                     <ChevronDown className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:translate-y-0.5 transition-all shrink-0" />
                   </motion.button>
                 ) : (
                   <motion.div
                     key="topbar-expanded-inner"
                     ref={topExpandedInnerRef}
-                    initial={{ opacity: 0, scale: 0.96, y: 4 }}
+                    initial={{ opacity: 0, scale: 0.96, y: isVerticalTopBar ? 0 : 4 }}
                     animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: 4 }}
+                    exit={{ opacity: 0, scale: 0.96, y: isVerticalTopBar ? 0 : 4 }}
                     transition={IOS_DOCK_MORPH_SPRING}
-                    className="h-full px-1.5 sm:px-2 inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap shrink-0"
+                    className={
+                      isVerticalTopBar
+                        ? 'w-full py-1.5 px-1 flex flex-col items-center gap-1 shrink-0 max-h-[calc(100vh-28px)] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                        : 'h-full px-1.5 sm:px-2 inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap shrink-0'
+                    }
                   >
                     <AnimatePresence initial={false}>
                       {canGoBack && (
                         <motion.div
                           key="topbar-back"
-                          initial={{ opacity: 0, width: 0, x: -8 }}
-                          animate={{ opacity: 1, width: 'auto', x: 0 }}
-                          exit={{ opacity: 0, width: 0, x: -8 }}
+                          initial={{ opacity: 0, scale: 0.85 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.85 }}
                           transition={IOS_ICON_SPRING}
-                          className="overflow-hidden shrink-0 flex items-center"
+                          className={`overflow-hidden shrink-0 flex items-center ${
+                            isVerticalTopBar ? 'flex-col' : ''
+                          }`}
                         >
                           <TactileBackButton
                             onClick={goBack}
@@ -769,7 +867,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             variant="chevron"
                             className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/70"
                           />
-                          <span className="h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0" />
+                          <span
+                            className={
+                              isVerticalTopBar
+                                ? 'w-5 h-px bg-[var(--border-hairline)]/60 my-0.5 shrink-0'
+                                : 'h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0'
+                            }
+                          />
                         </motion.div>
                       )}
                     </AnimatePresence>
@@ -783,12 +887,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     onClick={() => setSearchOpen(true)}
                     aria-label="Buscar (Ctrl+K)"
                     title="Buscar (Ctrl+K)"
-                    className="group flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1 rounded-full text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors whitespace-nowrap shrink-0"
+                    className={`group flex items-center justify-center rounded-full text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors whitespace-nowrap shrink-0 ${
+                      isVerticalTopBar ? 'p-1.5 sm:p-2' : 'gap-1.5 p-1.5 sm:px-2.5 sm:py-1'
+                    }`}
                   >
                     <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-200 group-hover:scale-110 group-hover:-rotate-6" />
-                    <kbd className="hidden md:inline text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-2)]/70 font-mono text-[var(--text-tertiary)]">
-                      Ctrl+K
-                    </kbd>
+                    {!isVerticalTopBar && (
+                      <kbd className="hidden md:inline text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-2)]/70 font-mono text-[var(--text-tertiary)]">
+                        Ctrl+K
+                      </kbd>
+                    )}
                   </motion.button>
                 )}
 
@@ -816,8 +924,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   whileTap={{ scale: 0.88 }}
                   transition={IOS_ICON_SPRING}
                   onClick={() => setTheme(isDark ? 'light' : 'dark')}
-                  style={{ width: '32px', height: '40px' }}
-                  className="p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors overflow-hidden shrink-0"
+                  className="p-1.5 sm:p-2 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors overflow-hidden shrink-0"
                 >
                   <AnimatePresence mode="wait" initial={false}>
                     {isDark ? (
@@ -827,20 +934,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         animate={{ rotate: 0, scale: 1, opacity: 1 }}
                         exit={{ rotate: 65, scale: 0.5, opacity: 0 }}
                         transition={IOS_ICON_SPRING}
-                        className="inline-flex"
+                        className="inline-flex items-center justify-center"
                       >
-                        <Sun
-                          className="w-3.5 h-3.5 sm:w-4 sm:h-4"
-                          style={{
-                            marginLeft: '0px',
-                            paddingLeft: '0px',
-                            paddingTop: '0px',
-                            paddingRight: '0px',
-                            paddingBottom: '0px',
-                            marginRight: '0px',
-                            marginTop: '4px',
-                          }}
-                        />
+                        <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                       </motion.span>
                     ) : (
                       <motion.span
@@ -849,20 +945,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         animate={{ rotate: 0, scale: 1, opacity: 1 }}
                         exit={{ rotate: -65, scale: 0.5, opacity: 0 }}
                         transition={IOS_ICON_SPRING}
-                        className="inline-flex"
+                        className="inline-flex items-center justify-center"
                       >
-                        <Moon
-                          className="w-3.5 h-3.5 sm:w-4 sm:h-4"
-                          style={{
-                            marginLeft: '0px',
-                            paddingLeft: '0px',
-                            paddingTop: '0px',
-                            paddingRight: '0px',
-                            paddingBottom: '0px',
-                            marginRight: '0px',
-                            marginTop: '4px',
-                          }}
-                        />
+                        <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                       </motion.span>
                     )}
                   </AnimatePresence>
@@ -948,13 +1033,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             transition={IOS_SHEET_SPRING}
                             style={{
                               position: 'fixed',
-                              top: feedbackMenuPos.top,
+                              ...(feedbackMenuPos.top !== undefined ? { top: feedbackMenuPos.top } : {}),
+                              ...(feedbackMenuPos.bottom !== undefined ? { bottom: feedbackMenuPos.bottom } : {}),
                               left: feedbackMenuPos.left,
                               width: feedbackMenuPos.minWidth,
+                              maxHeight: feedbackMenuPos.maxHeight,
                               transformOrigin: 'top right',
                               zIndex: 90,
                             }}
-                            className="rounded-2xl liquid-popover p-2.5 space-y-2"
+                            className="rounded-2xl liquid-popover p-2.5 space-y-2 overflow-y-auto"
                           >
                             <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 pb-1.5 border-b border-[var(--border-hairline)]/60">
                               <div className="min-w-0">
@@ -1105,11 +1192,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         });
                     }}
                     title="Você está visualizando este perfil como fantasma. Clique para voltar ao Admin."
-                    className="px-2 sm:px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-opacity"
+                    className={`rounded-full bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/30 hover:opacity-90 text-[11px] font-semibold inline-flex items-center justify-center whitespace-nowrap shrink-0 transition-opacity ${
+                      isVerticalTopBar ? 'w-8 h-8' : 'px-2 sm:px-2.5 py-1 gap-1'
+                    }`}
                   >
-                    <Ghost className="w-3 h-3 shrink-0" />
-                    <span className="hidden md:inline">Fantasma · Voltar</span>
-                    <span className="md:hidden">Admin</span>
+                    <Ghost className="w-3.5 h-3.5 shrink-0" />
+                    {!isVerticalTopBar && (
+                      <>
+                        <span className="hidden md:inline">Fantasma · Voltar</span>
+                        <span className="md:hidden">Admin</span>
+                      </>
+                    )}
                   </button>
                 )}
 
@@ -1125,7 +1218,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       aria-expanded={accountMenuOpen}
                       aria-haspopup="menu"
                       aria-label={`Conta: ${currentUser.display_name}`}
-                      className="flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full hover:bg-[var(--surface-2)]/70 transition-colors whitespace-nowrap shrink-0"
+                      className={`flex items-center justify-center rounded-full hover:bg-[var(--surface-2)]/70 transition-colors whitespace-nowrap shrink-0 ${
+                        isVerticalTopBar ? 'p-1' : 'gap-1.5 pl-1 pr-2 py-1'
+                      }`}
                     >
                       <UserAvatar
                         displayName={currentUser.display_name}
@@ -1133,9 +1228,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         avatarUrl={currentUser.avatar_url}
                         size="xs"
                       />
-                      <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] max-w-[90px] truncate">
-                        {currentUser.display_name.split(/\s+/)[0]}
-                      </span>
+                      {!isVerticalTopBar && (
+                        <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] max-w-[90px] truncate">
+                          {currentUser.display_name.split(/\s+/)[0]}
+                        </span>
+                      )}
                     </motion.button>
 
                     {typeof document !== 'undefined' &&
@@ -1159,13 +1256,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               transition={IOS_SHEET_SPRING}
                               style={{
                                 position: 'fixed',
-                                top: accountMenuPos.top,
+                                ...(accountMenuPos.top !== undefined ? { top: accountMenuPos.top } : {}),
+                                ...(accountMenuPos.bottom !== undefined ? { bottom: accountMenuPos.bottom } : {}),
                                 left: accountMenuPos.left,
                                 width: accountMenuPos.minWidth,
+                                maxHeight: accountMenuPos.maxHeight,
                                 transformOrigin: 'top right',
                                 zIndex: 90,
                               }}
-                              className="rounded-2xl liquid-popover p-2 space-y-1"
+                              className="rounded-2xl liquid-popover p-2 space-y-1 overflow-y-auto"
                             >
                               <div className="px-2.5 py-2 border-b border-[var(--border-hairline)]/60 space-y-0.5">
                                 <div className="flex items-center justify-between gap-2">
@@ -1326,7 +1425,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
 
-                <span className="h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0" />
+                <span
+                  className={
+                    isVerticalTopBar
+                      ? 'w-5 h-px bg-[var(--border-hairline)]/60 my-0.5 shrink-0'
+                      : 'h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0'
+                  }
+                />
 
                 <div className="relative shrink-0">
                   <motion.button
@@ -1338,7 +1443,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     onClick={toggleNewMenu}
                     aria-expanded={newMenuOpen}
                     aria-haspopup="menu"
-                    className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] sm:text-xs font-semibold flex items-center gap-1 hover:opacity-95 whitespace-nowrap"
+                    aria-label="Novo"
+                    title="Novo"
+                    className={`rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] sm:text-xs font-semibold flex items-center justify-center hover:opacity-95 whitespace-nowrap ${
+                      isVerticalTopBar ? 'w-8 h-8 sm:w-9 sm:h-9' : 'px-2.5 sm:px-3 py-1 sm:py-1.5 gap-1'
+                    }`}
                   >
                     <motion.span
                       animate={{ rotate: newMenuOpen ? 45 : 0 }}
@@ -1347,7 +1456,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </motion.span>
-                    <span>Novo</span>
+                    {!isVerticalTopBar && <span>Novo</span>}
                   </motion.button>
 
                   {typeof document !== 'undefined' &&
@@ -1372,13 +1481,15 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             transition={IOS_SHEET_SPRING}
                             style={{
                               position: 'fixed',
-                              top: newMenuPos.top,
+                              ...(newMenuPos.top !== undefined ? { top: newMenuPos.top } : {}),
+                              ...(newMenuPos.bottom !== undefined ? { bottom: newMenuPos.bottom } : {}),
                               left: newMenuPos.left,
                               width: newMenuPos.minWidth,
+                              maxHeight: newMenuPos.maxHeight,
                               transformOrigin: 'top right',
                               zIndex: 90,
                             }}
-                            className="rounded-2xl liquid-popover p-1.5 space-y-0.5"
+                            className="rounded-2xl liquid-popover p-1.5 space-y-0.5 overflow-y-auto"
                           >
                             {[
                               { label: 'Novo livro', action: () => { navigate('/leituras'); setTimeout(() => window.dispatchEvent(new CustomEvent('enemhub:new-book')), 60); } },
@@ -1422,7 +1533,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </motion.header>
 
         {/* Page Container */}
-        <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 lg:px-8 pt-[66px] sm:pt-[74px] pb-28 print:max-w-none print:px-0 print:pt-0 print:pb-0">
+        <main
+          className={`flex-1 w-full max-w-[1320px] mx-auto px-4 lg:px-8 print:max-w-none print:px-0 print:pt-0 print:pb-0 ${
+            isVerticalTopBar
+              ? 'pt-6 sm:pt-7 pr-[62px] sm:pr-[74px] 2xl:pr-8'
+              : 'pt-[66px] sm:pt-[74px]'
+          } ${isVerticalDock ? 'pb-12 pl-[78px] sm:pl-[94px] 2xl:pl-8' : 'pb-28'}`}
+        >
           {/* Intelligent volume / overdue backup top banner */}
           {backupStatus && backupStatus.level !== 'ok' && currentPath === '/' && (
             <div className="no-print mb-4 rounded-2xl border border-[var(--semantic-warning)]/40 liquid-glass px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1456,12 +1573,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
             initial={{ opacity: 0, y: 24, scale: 0.94 }}
             animate={{
               opacity: 1,
-              y: dockTracker.visualState === 'hidden' ? 68 : dockTracker.visualState === 'compact' ? 8 : 0,
+              y:
+                !isVerticalDock && dockTracker.visualState === 'hidden'
+                  ? 68
+                  : !isVerticalDock && dockTracker.visualState === 'compact'
+                    ? 8
+                    : 0,
               scale: 1,
             }}
             exit={{ opacity: 0, y: 20, scale: 0.94 }}
             transition={IOS_SHEET_SPRING}
-            className="no-print fixed z-40 bottom-24 right-4 left-4 sm:left-auto sm:right-6 sm:w-80 rounded-2xl liquid-popover px-4 py-3 flex items-center justify-between gap-3"
+            className={`no-print fixed z-40 right-4 sm:right-6 sm:w-80 rounded-2xl liquid-popover px-4 py-3 flex items-center justify-between gap-3 ${
+              isVerticalDock ? 'bottom-5 left-[78px] sm:left-auto' : 'bottom-24 left-4 sm:left-auto'
+            }`}
           >
             <button type="button" onClick={() => setFocusModeOpen(true)} className="flex items-center gap-3 min-w-0 text-left flex-1">
               <span className="relative flex items-center justify-center shrink-0">
@@ -1723,23 +1847,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
           document.body
         )}
 
-      {/* Responsive Proportional Liquid Glass Bottom Dock (hidden during Focus Mode) */}
+      {/* Responsive Proportional Liquid Glass Dock (Horizontal Bottom or Vertical Left Rail, hidden during Focus Mode) */}
       {!focusModeOpen && (
       <motion.div
+        key={dockOrientation}
+        data-dock-orientation={dockOrientation}
         data-dock-scroll-mode={dockScrollMode}
         data-dock-visual-state={dockTracker.visualState}
         initial={false}
-        animate={isHiddenDock ? { y: 104, scale: 0.94 } : { y: 0, scale: 1 }}
+        animate={
+          isHiddenDock
+            ? isVerticalDock
+              ? { x: -104, y: 0, scale: 0.94 }
+              : { x: 0, y: 104, scale: 0.94 }
+            : { x: 0, y: 0, scale: 1 }
+        }
         transition={isHiddenDock ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_HIDE_SPRING}
-        style={{ transformOrigin: 'bottom center' }}
-        className={`no-print fixed bottom-3.5 left-2 right-2 sm:left-4 sm:right-4 z-30 flex justify-center pointer-events-none ${
-          isHiddenDock ? 'select-none' : ''
-        }`}
+        style={{ transformOrigin: isVerticalDock ? 'left center' : 'bottom center' }}
+        className={`no-print fixed z-30 flex pointer-events-none ${
+          isVerticalDock
+            ? 'inset-y-3 left-2.5 sm:left-3.5 flex-col items-center justify-center'
+            : 'bottom-3.5 left-2 right-2 sm:left-4 sm:right-4 justify-center'
+        } ${isHiddenDock ? 'select-none' : ''}`}
       >
         <div
-          className={`w-auto max-w-full flex items-center justify-center ${
-            isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'
-          }`}
+          className={`flex items-center justify-center ${
+            isVerticalDock ? 'h-auto max-h-full flex-col' : 'w-auto max-w-full'
+          } ${isHiddenDock ? 'pointer-events-none' : 'pointer-events-auto'}`}
         >
           <motion.nav
             aria-label="Barra de acesso rápido"
@@ -1750,10 +1884,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
               ...(bottomDims.expandedW > 0 && bottomDims.compactW > 0
                 ? { width: isCompactDock ? bottomDims.compactW : bottomDims.expandedW }
                 : {}),
-              height: isCompactDock ? (isSmViewport ? 48 : 44) : isSmViewport ? 60 : 56,
+              ...(bottomDims.expandedH > 0 && bottomDims.compactH > 0
+                ? { height: isCompactDock ? bottomDims.compactH : bottomDims.expandedH }
+                : { height: isCompactDock ? (isSmViewport ? 48 : 44) : isSmViewport ? 60 : 56 }),
             }}
             transition={IOS_DOCK_MORPH_SPRING}
-            className="max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-92px)] rounded-full liquid-dock relative overflow-hidden inline-flex items-center justify-center"
+            className={`liquid-dock relative overflow-hidden inline-flex items-center justify-center ${
+              isVerticalDock
+                ? 'max-h-[calc(100vh-28px)] rounded-full flex-col'
+                : 'max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-92px)] rounded-full'
+            }`}
           >
             <AnimatePresence mode="sync" initial={false}>
               {isCompactDock ? (
@@ -1761,15 +1901,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   key="dock-compact-inner"
                   type="button"
                   data-dock-compact-pill="true"
-                  aria-label={`Expandir barra inferior (${activeDockMeta.label})`}
-                  initial={{ opacity: 0, scale: 0.9, y: 6 }}
+                  aria-label={`Expandir barra rápida (${activeDockMeta.label})`}
+                  title={activeDockMeta.label}
+                  initial={{ opacity: 0, scale: 0.9, y: isVerticalDock ? 0 : 6 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.9, y: 6 }}
+                  exit={{ opacity: 0, scale: 0.9, y: isVerticalDock ? 0 : 6 }}
                   whileHover={{ scale: 1.03 }}
                   whileTap={{ scale: 0.94 }}
                   transition={IOS_DOCK_MORPH_SPRING}
                   onClick={handleExpandCompactDock}
-                  className="group absolute inset-0 w-full h-full px-4 sm:px-5 flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap"
+                  className={`group absolute inset-0 w-full h-full flex items-center justify-center cursor-pointer whitespace-nowrap ${
+                    isVerticalDock ? 'flex-col gap-1.5 py-2.5' : 'px-4 sm:px-5 gap-2.5'
+                  }`}
                 >
                   {(() => {
                     const ActiveIcon = DOCK_ICON_MAP[activeDockMeta.iconKey] ?? LayoutDashboard;
@@ -1792,10 +1935,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             />
                           )}
                         </span>
-                        <span className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                          {activeDockMeta.label}
-                        </span>
-                        <ChevronUp className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:-translate-y-0.5 transition-all shrink-0" />
+                        {!isVerticalDock && (
+                          <span className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                            {activeDockMeta.label}
+                          </span>
+                        )}
+                        {isVerticalDock ? (
+                          <ChevronRight className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:translate-x-0.5 transition-all shrink-0" />
+                        ) : (
+                          <ChevronUp className="w-3.5 h-3.5 text-[var(--text-tertiary)] group-hover:text-[var(--accent)] group-hover:-translate-y-0.5 transition-all shrink-0" />
+                        )}
                       </>
                     );
                   })()}
@@ -1803,19 +1952,31 @@ export function Layout({ children }: { children: React.ReactNode }) {
               ) : (
                 <motion.div
                   key="dock-expanded-inner"
-                  initial={{ opacity: 0, scale: 0.96, y: -4 }}
+                  initial={{ opacity: 0, scale: 0.96, y: isVerticalDock ? 0 : -4 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: -4 }}
+                  exit={{ opacity: 0, scale: 0.96, y: isVerticalDock ? 0 : -4 }}
                   transition={IOS_DOCK_MORPH_SPRING}
-                  className="w-full h-full px-1.5 sm:px-2.5 inline-flex items-center gap-1"
+                  className={
+                    isVerticalDock
+                      ? 'w-full h-full py-2 px-1 flex flex-col items-center gap-1'
+                      : 'w-full h-full px-1.5 sm:px-2.5 inline-flex items-center gap-1'
+                  }
                 >
                   <div
                     ref={bottomScrollRowRef}
-                    className="flex items-center min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    className={
+                      isVerticalDock
+                        ? 'flex flex-col items-center min-h-0 flex-1 w-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                        : 'flex items-center min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                    }
                   >
                     <div
                       ref={bottomItemsContentRef}
-                      className="inline-flex items-center gap-0.5 sm:gap-1 w-max shrink-0"
+                      className={
+                        isVerticalDock
+                          ? 'flex flex-col items-center gap-1 h-max w-full shrink-0'
+                          : 'inline-flex items-center gap-0.5 sm:gap-1 w-max shrink-0'
+                      }
                     >
                     {dockItems.map((item) => {
                       const Icon = DOCK_ICON_MAP[item.iconKey] ?? LayoutDashboard;
@@ -1826,11 +1987,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         <motion.button
                           key={item.id}
                           type="button"
-                          whileHover={{ y: -1.5 }}
+                          whileHover={isVerticalDock ? { x: 1.5 } : { y: -1.5 }}
                           whileTap={{ scale: 0.93 }}
                           transition={IOS_ICON_SPRING}
                           onClick={() => navigate(item.path)}
-                          className={`relative flex flex-col lg:flex-row ${dockCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} items-center justify-center ${dockTabPaddingClass} rounded-full shrink-0 transition-colors whitespace-nowrap ${
+                          title={item.label}
+                          className={`relative flex flex-col items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
+                            isVerticalDock
+                              ? 'w-full px-1 py-1.5 rounded-2xl'
+                              : `lg:flex-row ${dockCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} ${dockTabPaddingClass} rounded-full`
+                          } ${
                             active
                               ? 'text-[var(--accent)] font-semibold'
                               : 'text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/55 hover:text-[var(--text-primary)]'
@@ -1841,7 +2007,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               layoutId="ios-bottom-dock-pill"
                               transition={IOS_PILL_SPRING}
                               aria-hidden="true"
-                              className="absolute inset-0 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/20"
+                              className={`absolute inset-0 bg-[var(--accent-soft)] border border-[var(--accent)]/20 ${
+                                isVerticalDock ? 'rounded-2xl' : 'rounded-full'
+                              }`}
                             />
                           )}
                           <motion.span
@@ -1864,9 +2032,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                             )}
                           </motion.span>
                           <span
-                            className={`relative z-10 text-[9.5px] sm:text-[10px] ${
-                              dockCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'
-                            } font-medium mt-0.5 lg:mt-0 truncate ${dockCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`}
+                            className={`relative z-10 font-medium mt-0.5 truncate ${
+                              isVerticalDock
+                                ? 'text-[9px] sm:text-[9.5px] max-w-[54px] sm:max-w-[60px]'
+                                : `text-[9.5px] sm:text-[10px] ${dockCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'} lg:mt-0 ${dockCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`
+                            }`}
                           >
                             {item.label}
                           </span>
@@ -1878,19 +2048,33 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                   <div
                     ref={bottomRightControlsRef}
-                    className="flex items-center gap-0.5 sm:gap-1 shrink-0 pl-1 border-l border-[var(--border-hairline)]/60"
+                    className={
+                      isVerticalDock
+                        ? 'flex flex-col items-center gap-1 shrink-0 pt-1.5 border-t border-[var(--border-hairline)]/60 w-full'
+                        : 'flex items-center gap-0.5 sm:gap-1 shrink-0 pl-1 border-l border-[var(--border-hairline)]/60'
+                    }
                   >
                     <motion.button
                       type="button"
-                      whileHover={{ y: -1.5 }}
+                      whileHover={isVerticalDock ? { x: 1.5 } : { y: -1.5 }}
                       whileTap={{ scale: 0.92 }}
                       transition={IOS_ICON_SPRING}
                       onClick={() => setMoreSheetOpen(true)}
                       aria-label="Mais módulos"
-                      className="flex flex-col lg:flex-row lg:gap-1.5 items-center justify-center px-1.5 sm:px-3 py-1.5 lg:py-2 rounded-full shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/65 hover:text-[var(--text-primary)] whitespace-nowrap"
+                      className={`flex flex-col items-center justify-center shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/65 hover:text-[var(--text-primary)] whitespace-nowrap ${
+                        isVerticalDock
+                          ? 'w-full px-1 py-1.5 rounded-2xl'
+                          : 'lg:flex-row lg:gap-1.5 px-1.5 sm:px-3 py-1.5 lg:py-2 rounded-full'
+                      }`}
                     >
                       <MoreHorizontal className="w-[18px] h-[18px] shrink-0" />
-                      <span className="text-[9.5px] sm:text-[10px] lg:text-xs font-medium mt-0.5 lg:mt-0">Mais</span>
+                      <span
+                        className={`font-medium mt-0.5 ${
+                          isVerticalDock ? 'text-[9px] sm:text-[9.5px]' : 'text-[9.5px] sm:text-[10px] lg:text-xs lg:mt-0'
+                        }`}
+                      >
+                        Mais
+                      </span>
                     </motion.button>
 
                     <motion.button
@@ -1913,16 +2097,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           <motion.div
             initial={false}
-            animate={{
-              width: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 56 : 48,
-              marginLeft: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 8 : 6,
-            }}
+            animate={
+              isVerticalDock
+                ? {
+                    height: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 56 : 48,
+                    marginTop: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 8 : 6,
+                  }
+                : {
+                    width: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 56 : 48,
+                    marginLeft: isCompactDock || !hasContextButton ? 0 : isSmViewport ? 8 : 6,
+                  }
+            }
             transition={IOS_DOCK_MORPH_SPRING}
             className="shrink-0 flex items-center justify-center"
           >
             <motion.div
               initial={false}
-              animate={{ y: isCompactDock || !hasContextButton ? 96 : 0 }}
+              animate={
+                isVerticalDock
+                  ? { x: isCompactDock || !hasContextButton ? -96 : 0, y: 0 }
+                  : { x: 0, y: isCompactDock || !hasContextButton ? 96 : 0 }
+              }
               transition={isCompactDock || !hasContextButton ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_MORPH_SPRING}
               className={isCompactDock || !hasContextButton ? 'pointer-events-none select-none' : 'pointer-events-auto'}
             >
@@ -2120,7 +2315,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
       {/* Toasts & Non-Focus Overlays (completely blocked/hidden while Focus Mode is active) */}
       {!focusModeOpen && (
         <>
-          <div className="no-print fixed top-16 sm:top-[72px] right-4 z-[96] space-y-2 max-w-sm w-full pointer-events-none">
+          <div
+            className={`no-print fixed z-[96] space-y-2 max-w-[calc(100vw-88px)] sm:max-w-sm w-full pointer-events-none ${
+              isVerticalTopBar ? 'top-3.5 right-[66px] sm:right-[76px]' : 'top-16 sm:top-[72px] right-4'
+            }`}
+          >
             <AnimatePresence initial={false}>
               {toasts.map((t) => (
                 <motion.div

@@ -137,9 +137,11 @@ test('Question Streak routes, Timer accumulation, Simulados exclusion, removed /
     // 8. Re-populate a day and test backup creation + legacy goals backup restore tolerance
     await backend.dispatch('PUT', '/question-streak/day', { date: todayIso, count: 40, month: currentMonth });
     const created = await createBackupArchive(backend.controller.db, backend.platform, { kind: 'manual' });
-    const entries = unzipSync(created.bytes);
+    const archiveBytes = await backend.platform.readBackupArchive(backend.platform.defaultBackupDir, created.filename);
+    assert.ok(archiveBytes);
+    const entries = unzipSync(archiveBytes);
     const dataObj = JSON.parse(strFromU8(entries['data.json'])) as Record<string, unknown[]>;
-    const manifestObj = JSON.parse(strFromU8(entries['manifest.json'])) as { data_sha256: string };
+    const checksumsObj = JSON.parse(strFromU8(entries['checksums.json'])) as Record<string, string>;
 
     assert.ok(Array.isArray(dataObj.question_streak_days) && dataObj.question_streak_days.length === 1);
     assert.ok(Array.isArray(dataObj.question_streak_goals) && dataObj.question_streak_goals.length === 1);
@@ -160,11 +162,11 @@ test('Question Streak routes, Timer accumulation, Simulados exclusion, removed /
       },
     ];
     const modifiedJson = strToU8(JSON.stringify(dataObj, null, 2));
-    manifestObj.data_sha256 = await sha256Hex(modifiedJson);
+    checksumsObj['data.json'] = sha256Hex(modifiedJson);
     const patchedArchive = zipSync({
       ...entries,
       'data.json': modifiedJson,
-      'manifest.json': strToU8(JSON.stringify(manifestObj, null, 2)),
+      'checksums.json': strToU8(JSON.stringify(checksumsObj, null, 2)),
     });
 
     await commitBackupRestore(backend.controller.db, backend.platform, patchedArchive, 'replace', 'RESTAURAR');

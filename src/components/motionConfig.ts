@@ -244,7 +244,7 @@ export interface PopoverPositionResult {
   left: number;
   minWidth: number;
   maxHeight: number;
-  placement: 'bottom' | 'top';
+  placement: 'bottom' | 'top' | 'left' | 'right';
 }
 
 export function computePopoverPosition(
@@ -253,12 +253,37 @@ export function computePopoverPosition(
   estimatedHeight = 260,
   minMenuWidth = 180,
   align: 'left' | 'right' = 'left',
-  maxMenuHeight = 300
+  maxMenuHeight = 300,
+  preferredSide: 'vertical' | 'left' = 'vertical'
 ): PopoverPositionResult {
   const pad = 10;
-  const gap = 6;
-  const spaceBelow = Math.max(0, viewport.height - trigger.bottom - gap - pad);
-  const spaceAbove = Math.max(0, trigger.top - gap - pad);
+  const gap = 8;
+
+  if (preferredSide === 'left') {
+    const spaceLeft = Math.max(0, trigger.left - gap - pad);
+    if (spaceLeft >= Math.min(minMenuWidth, 160)) {
+      const minWidth = Math.min(spaceLeft, Math.max(trigger.width, minMenuWidth), viewport.width - pad * 2);
+      const left = Math.max(pad, trigger.left - gap - minWidth);
+      const maxHeight = Math.max(140, Math.min(maxMenuHeight, viewport.height - pad * 2));
+      const effectiveH = Math.min(estimatedHeight, maxHeight);
+      let top = trigger.top;
+      if (top + effectiveH > viewport.height - pad) {
+        top = viewport.height - pad - effectiveH;
+      }
+      if (top < pad) top = pad;
+      return {
+        top: Math.round(top),
+        left: Math.round(left),
+        minWidth: Math.round(minWidth),
+        maxHeight: Math.round(maxHeight),
+        placement: 'left',
+      };
+    }
+  }
+
+  const verticalGap = 6;
+  const spaceBelow = Math.max(0, viewport.height - trigger.bottom - verticalGap - pad);
+  const spaceAbove = Math.max(0, trigger.top - verticalGap - pad);
   const placement: 'bottom' | 'top' =
     spaceBelow >= Math.min(estimatedHeight, 180) || spaceBelow >= spaceAbove ? 'bottom' : 'top';
 
@@ -273,7 +298,7 @@ export function computePopoverPosition(
 
   if (placement === 'bottom') {
     return {
-      top: Math.round(trigger.bottom + gap),
+      top: Math.round(trigger.bottom + verticalGap),
       left: Math.round(left),
       minWidth: Math.round(minWidth),
       maxHeight: Math.round(maxHeight),
@@ -282,7 +307,7 @@ export function computePopoverPosition(
   }
 
   return {
-    bottom: Math.round(viewport.height - trigger.top + gap),
+    bottom: Math.round(viewport.height - trigger.top + verticalGap),
     left: Math.round(left),
     minWidth: Math.round(minWidth),
     maxHeight: Math.round(maxHeight),

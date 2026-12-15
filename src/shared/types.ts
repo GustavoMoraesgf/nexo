@@ -40,6 +40,7 @@ export type ExamArea = EnemExamArea | UniRvExamArea | UfgExamArea | FuvestExamAr
 
 export type ThemeMode = 'dark' | 'light' | 'auto';
 export type DockScrollMode = 'static' | 'hide' | 'compact';
+export type DockOrientation = 'horizontal' | 'vertical';
 
 export type RepeatType = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'interval';
 
@@ -1287,6 +1288,9 @@ export interface PracticeLog {
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
+  errors_created?: number;
+  review_action?: 'created' | 'logged' | null;
+  review_next_date?: string | null;
 }
 
 export interface PracticeSummary {
@@ -1734,6 +1738,11 @@ export interface PlannerOverviewPayload {
   projection: CutScoreProjection;
   nearestDday: { id: number; title: string; date: string; daysRemaining: number; color: string } | null;
   dueReviewsCount: number;
+  dueReviewsBreakdown?: {
+    flashcardsDue: number;
+    errorsDue: number;
+    repertoiresDue: number;
+  };
   weekCompliance: {
     totalBlocks: number;
     doneBlocks: number;
@@ -2775,6 +2784,9 @@ export interface StudyFrontRecord {
   template_minutes_per_week: number;
   scheduled_minutes_this_week: number;
   studied_minutes_total: number;
+  questions_done_total: number;
+  questions_correct_total: number;
+  questions_accuracy_pct: number | null;
   created_at: number;
   updated_at: number;
 }

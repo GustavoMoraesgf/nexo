@@ -35,6 +35,7 @@ import { SegmentedPills, StopActionIcon } from '../components/MotionPrimitives';
 import { LiquidDatePicker } from '../components/LiquidDatePicker';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { HomeSearchBar } from '../components/HomeSearchBar';
+import { DailyReviewChecklist } from '../components/DailyReviewChecklist';
 import { IOS_ICON_SPRING, IOS_SHEET_SPRING } from '../components/motionConfig';
 import {
   ResponsiveContainer,
@@ -749,6 +750,31 @@ export function DashboardPage() {
       };
     });
   }, [data]);
+
+  const dailyReviewCounts = useMemo(() => {
+    const errorsDue = Math.max(0, Number(data?.errorStats?.dueToday ?? 0));
+    const mentorRetestsDue = Math.max(
+      0,
+      Number((mentorOverview?.retestsOverdue.length ?? 0) + (mentorOverview?.retestsToday.length ?? 0))
+    );
+    const reviewsDue = plannerData?.dueReviewsBreakdown
+      ? Math.max(
+          0,
+          Number(
+            plannerData.dueReviewsBreakdown.flashcardsDue +
+              plannerData.dueReviewsBreakdown.repertoiresDue
+          )
+        )
+      : Math.max(
+          Number(data?.repertoireSummary?.dueToday ?? 0),
+          Number(plannerData?.dueReviewsCount ?? 0) - errorsDue
+        );
+    return {
+      errorsDue,
+      mentorRetestsDue,
+      reviewsDue,
+    };
+  }, [data, mentorOverview, plannerData]);
 
   const toggleTodayTask = async (taskId: number, currentDone: number) => {
     if (!data) return;
@@ -3237,6 +3263,15 @@ export function DashboardPage() {
         </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Checklist diário: Revisão de hoje */}
+      <DailyReviewChecklist
+        todayIso={data.todayIso}
+        errorsDue={dailyReviewCounts.errorsDue}
+        mentorRetestsDue={dailyReviewCounts.mentorRetestsDue}
+        reviewsDue={dailyReviewCounts.reviewsDue}
+        onNavigate={navigate}
+      />
 
       {/* 6 KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

@@ -276,12 +276,22 @@ test('study fronts CRUD, batch suggestions, topic progress, and Cronograma front
   assert.equal(pasteRes.status, 201);
   assert.equal(pasteRes.data.createdCount, 1);
 
-  // Verify GET /study-fronts computes weekly planned minutes from Cronograma templates (3 blocks x 60m = 180m)
+  // Insert practice_log entries linked to Frente A's syllabus_key and verify overview aggregation
+  db.prepare(
+    `INSERT INTO practice_log
+     (date, syllabus_key, subject_id, area, board, source, total, correct, blank, created_at, updated_at)
+     VALUES (?, ?, ?, 'CN', 'ENEM', 'lista', 20, 15, 0, ?, ?)`
+  ).run('2026-12-10', bioSyllabus[0].key, bioSubject.id, Date.now(), Date.now());
+
+  // Verify GET /study-fronts computes weekly planned minutes (3 blocks x 60m = 180m) + question aggregates
   const overviewRes = await call<StudyFrontsOverviewPayload>('GET', '/study-fronts');
   assert.equal(overviewRes.status, 200);
   const hydratedFront = overviewRes.data.fronts.find((f) => f.id === createRes.data.id);
   assert.ok(hydratedFront);
   assert.equal(hydratedFront.template_minutes_per_week, 180);
+  assert.equal(hydratedFront.questions_done_total, 20);
+  assert.equal(hydratedFront.questions_correct_total, 15);
+  assert.equal(hydratedFront.questions_accuracy_pct, 75);
 
   // 4) System batch suggestion & batch-create
   const suggestRes = await call<{ groups: Array<{ subject_id: number | null; subject_name: string; fronts: Array<{ code: string; name: string; description: string; color: string; board: string; weekly_goal_minutes: number; topics: Array<{ syllabus_key: string }> }> }> }>(

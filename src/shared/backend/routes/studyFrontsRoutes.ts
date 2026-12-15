@@ -121,6 +121,23 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
     sessionBySylKey.set(String(sr.syllabus_key), Math.round(Number(sr.total_sec || 0) / 60));
   }
 
+  // Practice logs accumulated per syllabus_key (single grouped query, no extra N+1)
+  const practiceBySylKey = new Map<string, { total: number; correct: number }>();
+  const practiceSylRows = db
+    .prepare(
+      `SELECT syllabus_key, COALESCE(SUM(total), 0) as total_q, COALESCE(SUM(correct), 0) as correct_q
+       FROM practice_log
+       WHERE deleted_at IS NULL AND syllabus_key IS NOT NULL
+       GROUP BY syllabus_key`
+    )
+    .all() as Array<{ syllabus_key: string; total_q: number; correct_q: number }>;
+  for (const pr of practiceSylRows) {
+    practiceBySylKey.set(String(pr.syllabus_key), {
+      total: Math.max(0, Number(pr.total_q || 0)),
+      correct: Math.max(0, Number(pr.correct_q || 0)),
+    });
+  }
+
   const fronts: StudyFrontRecord[] = frontRows.map((row) => {
     const id = Number(row.id);
     const topics = topicsByFront.get(id) ?? [];
@@ -131,12 +148,21 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
 
     const seenSylKeys = new Set<string>();
     let studiedMinutes = 0;
+    let questionsDoneTotal = 0;
+    let questionsCorrectTotal = 0;
     for (const t of topics) {
       if (t.syllabus_key && !seenSylKeys.has(t.syllabus_key)) {
         seenSylKeys.add(t.syllabus_key);
         studiedMinutes += sessionBySylKey.get(t.syllabus_key) ?? 0;
+        const pq = practiceBySylKey.get(t.syllabus_key);
+        if (pq) {
+          questionsDoneTotal += pq.total;
+          questionsCorrectTotal += pq.correct;
+        }
       }
     }
+    const questionsAccuracyPct =
+      questionsDoneTotal > 0 ? Math.round((questionsCorrectTotal / questionsDoneTotal) * 100) : null;
 
     const templateMin = templateMinByFront.get(id) ?? 0;
     const weekMin = weekMinByFront.get(id) ?? templateMin;
@@ -164,6 +190,9 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
       template_minutes_per_week: templateMin,
       scheduled_minutes_this_week: weekMin,
       studied_minutes_total: studiedMinutes,
+      questions_done_total: questionsDoneTotal,
+      questions_correct_total: questionsCorrectTotal,
+      questions_accuracy_pct: questionsAccuracyPct,
       created_at: Number(row.created_at ?? 0),
       updated_at: Number(row.updated_at ?? 0),
     };

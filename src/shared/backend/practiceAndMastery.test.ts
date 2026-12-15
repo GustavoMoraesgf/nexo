@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { registerExamsEssaysBackupRoutes } from './routes/examsEssaysBackupRoutes.ts';
 import { registerPracticeRoutes } from './routes/practiceRoutes.ts';
 import { registerStudyAndPlanRoutes } from './routes/studyAndPlanRoutes.ts';
+import { addDaysISO } from '../rules.ts';
 import { applyPendingMigrations } from './schema.ts';
 import { ensureInitialData, seedRichDemoData } from './seed.ts';
 import type { AppRequest, AppResponse, AppRouterLike, BackendPlatform, DbLike, RouteHandler } from './types.ts';
@@ -297,3 +298,97 @@ test('ENEM past editions support Regular, PPL, Reaplicação, and custom Outros 
 
   db.close();
 });
+
+test('POST /practice atomically creates up to 10 errors and schedules/updates SRS review only when accuracy < 70%', async () => {
+  const { db, call } = createTestHarness();
+  const topicKey = 'enem:mt:func:exponencial_log';
+  const sub = db.prepare('SELECT id FROM subjects LIMIT 1').get() as { id: number };
+
+  // 15 total, 2 correct, 1 blank = 12 wrong (13% accuracy) -> capped at 10 errors + creates content_review
+  const firstRes = await call('POST', '/practice', {
+    date: '2026-12-10',
+    syllabus_key: topicKey,
+    subject_id: sub.id,
+    source: 'lista',
+    total: 15,
+    correct: 2,
+    blank: 1,
+    perceived_difficulty: 4,
+    note: 'Errei propriedades de log.',
+    create_errors: true,
+    schedule_review: true,
+  });
+  assert.equal(firstRes.status, 201);
+  assert.equal(firstRes.data.errors_created, 10);
+  assert.equal(firstRes.data.review_action, 'created');
+  assert.ok(typeof firstRes.data.review_next_date === 'string');
+
+  const errorsRows = db
+    .prepare("SELECT origin, reviewed, review_interval_days, next_review_date, syllabus_key FROM errors WHERE syllabus_key = ? AND deleted_at IS NULL")
+    .all(topicKey) as Array<{
+    origin: string;
+    reviewed: number;
+    review_interval_days: number;
+    next_review_date: string;
+    syllabus_key: string;
+  }>;
+  assert.equal(errorsRows.length, 10);
+  assert.equal(errorsRows[0].origin, 'questões');
+  assert.equal(errorsRows[0].reviewed, 0);
+  assert.equal(errorsRows[0].review_interval_days, 1);
+  assert.equal(errorsRows[0].next_review_date, addDaysISO('2026-12-10', 1));
+
+  // Second call below 70% logs onto existing content_review without duplicating it
+  const secondRes = await call('POST', '/practice', {
+    date: '2026-12-11',
+    syllabus_key: topicKey,
+    subject_id: sub.id,
+    source: 'lista',
+    total: 10,
+    correct: 6, // 60% < 70%
+    blank: 0,
+    create_errors: false,
+    schedule_review: true,
+  });
+  assert.equal(secondRes.status, 201);
+  assert.equal(secondRes.data.errors_created, 0);
+  assert.equal(secondRes.data.review_action, 'logged');
+
+  const reviewsCount = db
+    .prepare('SELECT COUNT(*) as c FROM content_reviews WHERE syllabus_key = ? AND deleted_at IS NULL')
+    .get(topicKey) as { c: number };
+  assert.equal(reviewsCount.c, 1);
+
+  const logsCount = db
+    .prepare(
+      `SELECT COUNT(*) as c FROM content_review_logs l
+       JOIN content_reviews cr ON cr.id = l.content_review_id
+       WHERE cr.syllabus_key = ?`
+    )
+    .get(topicKey) as { c: number };
+  assert.equal(logsCount.c, 2);
+
+  // Accuracy >= 70% should NOT trigger schedule_review even if passed true
+  const highAccRes = await call('POST', '/practice', {
+    date: '2026-12-12',
+    syllabus_key: 'enem:mt:basica:razao_proporcao',
+    subject_id: sub.id,
+    source: 'lista',
+    total: 10,
+    correct: 8, // 80% >= 70%
+    blank: 0,
+    create_errors: false,
+    schedule_review: true,
+  });
+  assert.equal(highAccRes.status, 201);
+  assert.equal(highAccRes.data.review_action, null);
+  assert.equal(highAccRes.data.review_next_date, null);
+
+  const highAccReviews = db
+    .prepare('SELECT COUNT(*) as c FROM content_reviews WHERE syllabus_key = ? AND deleted_at IS NULL')
+    .get('enem:mt:basica:razao_proporcao') as { c: number };
+  assert.equal(highAccReviews.c, 0);
+
+  db.close();
+});
+

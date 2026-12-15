@@ -41,6 +41,8 @@ export function PracticeLogModal() {
   const [timeMin, setTimeMin] = useState<string>('');
   const [difficulty, setDifficulty] = useState<number | null>(null);
   const [note, setNote] = useState('');
+  const [createErrors, setCreateErrors] = useState(false);
+  const [scheduleReview, setScheduleReview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // History inline edit
@@ -85,6 +87,8 @@ export function PracticeLogModal() {
       setActiveTab(detail?.initialTab ?? 'log');
       setShowDetails(false);
       setEditingId(null);
+      setCreateErrors(false);
+      setScheduleReview(false);
       if (detail?.suggestedTotal && Number.isFinite(detail.suggestedTotal) && detail.suggestedTotal >= 1) {
         const safeTotal = Math.min(1000, Math.round(detail.suggestedTotal));
         setTotal(safeTotal);
@@ -141,6 +145,11 @@ export function PracticeLogModal() {
   };
 
   const accuracyPct = total > 0 ? Math.round((correct / total) * 100) : 0;
+  const rawAccuracyPct = total > 0 ? (correct / total) * 100 : 0;
+  const wrongCount = Math.max(0, total - correct - blank);
+  const errorsPreviewCount = Math.min(10, wrongCount);
+  const canCreateErrors = wrongCount > 0;
+  const canScheduleReview = Boolean(syllabusKey) && rawAccuracyPct < 70;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,7 +164,7 @@ export function PracticeLogModal() {
     setSubmitting(true);
     try {
       const parsedMin = timeMin.trim() ? Number(timeMin) : NaN;
-      await api.post('/practice', {
+      const createdRes = await api.post<PracticeLog>('/practice', {
         date,
         syllabus_key: syllabusKey || null,
         subject_id: subjectId ? Number(subjectId) : null,
@@ -167,10 +176,22 @@ export function PracticeLogModal() {
         time_sec: Number.isFinite(parsedMin) && parsedMin > 0 ? Math.round(parsedMin * 60) : null,
         perceived_difficulty: difficulty,
         note: note.trim() || null,
+        create_errors: createErrors && canCreateErrors,
+        schedule_review: scheduleReview && canScheduleReview,
       });
       playSound('save_item');
+      const parts = [`${correct}/${total} (${accuracyPct}%) registrado`];
+      const errorsCreated = Number(createdRes?.errors_created ?? 0);
+      if (errorsCreated > 0) {
+        parts.push(`${errorsCreated} ${errorsCreated === 1 ? 'erro criado' : 'erros criados'}`);
+      }
+      if (createdRes?.review_action === 'created') {
+        parts.push('revisão agendada');
+      } else if (createdRes?.review_action === 'logged') {
+        parts.push('revisão atualizada');
+      }
       pushToast({
-        message: `${correct}/${total} (${accuracyPct}%) registrado em questões avulsas.`,
+        message: parts.join(' · '),
         tone: 'success',
       });
       setNote('');
@@ -178,6 +199,8 @@ export function PracticeLogModal() {
       setTimeMin('');
       setBlank(0);
       setDifficulty(null);
+      setCreateErrors(false);
+      setScheduleReview(false);
       bumpData();
       setOpen(false);
     } catch (err) {
@@ -355,6 +378,61 @@ export function PracticeLogModal() {
                   className="w-20 px-3 py-1.5 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs font-mono-tabular font-semibold text-right"
                 />
               </div>
+            </div>
+
+            {/* Optional post-save integrations (single transaction on POST /practice) */}
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-2)]/40 divide-y divide-[var(--border-hairline)]/60">
+              <label
+                className={`flex items-start gap-2.5 p-3 cursor-pointer select-none ${
+                  !canCreateErrors ? 'opacity-55 cursor-not-allowed' : ''
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={createErrors && canCreateErrors}
+                  disabled={!canCreateErrors}
+                  onChange={(e) => setCreateErrors(e.target.checked)}
+                  className="mt-0.5 accent-[var(--accent)] w-4 h-4 shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
+                    Criar erro(s) no Caderno de Erros
+                  </div>
+                  <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                    {!canCreateErrors
+                      ? 'Nenhuma questão errada para registrar (total − acertos − brancos = 0).'
+                      : wrongCount > 10
+                        ? `Cria ${errorsPreviewCount} erros (limite de 10 por registro, de ${wrongCount} erradas) · revisão em 1 dia.`
+                        : `Cria ${errorsPreviewCount} ${errorsPreviewCount === 1 ? 'erro' : 'erros'} com origem "questões" e revisão em 1 dia.`}
+                  </div>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 cursor-pointer select-none ${
+                  !canScheduleReview ? 'opacity-55 cursor-not-allowed' : ''
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={scheduleReview && canScheduleReview}
+                  disabled={!canScheduleReview}
+                  onChange={(e) => setScheduleReview(e.target.checked)}
+                  className="mt-0.5 accent-[var(--accent)] w-4 h-4 shrink-0"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-xs font-medium text-[var(--text-primary)]">
+                    Agendar revisão do tópico
+                  </div>
+                  <div className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
+                    {canScheduleReview
+                      ? `Cria ou atualiza a revisão espaçada do tópico (${accuracyPct}% de acerto, abaixo de 70%).`
+                      : !syllabusKey
+                        ? 'Escolha um tópico do edital acima para habilitar.'
+                        : 'Disponível quando o aproveitamento fica abaixo de 70%.'}
+                  </div>
+                </div>
+              </label>
             </div>
 
             {/* Optional collapsible details */}

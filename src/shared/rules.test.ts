@@ -42,6 +42,7 @@ import {
   getEssayScoreBand,
   formatEssayScore,
   getEssayNormalizedPercent,
+  normalizeDockOrientation,
 } from './rules.ts';
 
 test('computeStudyDay respects 05:00 rollover hour', () => {
@@ -545,4 +546,11 @@ test('FUVEST phase 1, phase 2 normalization (with half-points), final 1000-pt sc
   assert.equal(elimAlerts.length, 5);
 });
 
+test('normalizeDockOrientation preserves vertical/horizontal and defaults unknown values to horizontal', () => {
+  assert.equal(normalizeDockOrientation('vertical'), 'vertical');
+  assert.equal(normalizeDockOrientation('horizontal'), 'horizontal');
+  assert.equal(normalizeDockOrientation('diagonal'), 'horizontal');
+  assert.equal(normalizeDockOrientation(null), 'horizontal');
+  assert.equal(normalizeDockOrientation(undefined), 'horizontal');
+});
 

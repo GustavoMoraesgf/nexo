@@ -144,7 +144,7 @@ function getNearestDday(db: DbLike, todayIso: string, board: ExamBoard) {
   };
 }
 
-function getDueReviewsCount(db: DbLike, todayIso: string): number {
+function getDueReviewsCounts(db: DbLike, todayIso: string) {
   const flashcardsDue = Number(
     (
       db
@@ -182,7 +182,12 @@ function getDueReviewsCount(db: DbLike, todayIso: string): number {
     )?.c ?? 0
   );
 
-  return flashcardsDue + errorsDue + repertoiresDue;
+  return {
+    total: flashcardsDue + errorsDue + repertoiresDue,
+    flashcardsDue,
+    errorsDue,
+    repertoiresDue,
+  };
 }
 
 function computeTopicPrioritiesForConfig(
@@ -460,7 +465,8 @@ export function buildPlannerOverview(db: DbLike, weekStartInput?: string | null)
 
   const config = getOrCreatePlanConfig(db);
   const nearestDday = getNearestDday(db, todayIso, config.board);
-  const dueReviewsCount = getDueReviewsCount(db, todayIso);
+  const dueReviewCounts = getDueReviewsCounts(db, todayIso);
+  const dueReviewsCount = dueReviewCounts.total;
 
   const { priorities } = computeTopicPrioritiesForConfig(
     db,
@@ -507,6 +513,11 @@ export function buildPlannerOverview(db: DbLike, weekStartInput?: string | null)
     projection,
     nearestDday,
     dueReviewsCount,
+    dueReviewsBreakdown: {
+      flashcardsDue: dueReviewCounts.flashcardsDue,
+      errorsDue: dueReviewCounts.errorsDue,
+      repertoiresDue: dueReviewCounts.repertoiresDue,
+    },
     weekCompliance: {
       totalBlocks: activeBlocks.length,
       doneBlocks: doneBlocks.length,
@@ -601,7 +612,7 @@ export function registerPlannerRoutes(
     const weekStart = getMondayOfIsoWeek(parsed.data.weekStart ?? todayIso);
     const config = getOrCreatePlanConfig(db);
     const nearestDday = getNearestDday(db, todayIso, config.board);
-    const dueReviewsCount = getDueReviewsCount(db, todayIso);
+    const dueReviewsCount = getDueReviewsCounts(db, todayIso).total;
 
     const { priorities, weights } = computeTopicPrioritiesForConfig(
       db,

@@ -197,6 +197,8 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       showTimerStudicon: true,
       defaultTimerMode: 'stopwatch',
       dockScrollMode: 'static',
+      dockOrientation: 'horizontal',
+      topBarOrientation: 'horizontal',
       readingCountsTowardStudyGoal: true,
       ignoreLeisureNightReading: false,
       dateHeaderFormat: 'sex-nov-28',

@@ -1,6 +1,7 @@
 import type {
   Axis,
   DashboardWidgetConfig,
+  DockOrientation,
   EnemArea,
   EnemExamArea,
   ExamArea,
@@ -1642,6 +1643,11 @@ export function normalizeQuickDock(raw: unknown): QuickDockItem[] {
 export function normalizeDockScrollMode(raw: unknown): 'static' | 'hide' | 'compact' {
   if (raw === 'hide' || raw === 'compact' || raw === 'static') return raw;
   return 'static';
+}
+
+export function normalizeDockOrientation(raw: unknown): DockOrientation {
+  if (raw === 'vertical' || raw === 'horizontal') return raw;
+  return 'horizontal';
 }
 
 export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [

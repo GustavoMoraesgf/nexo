@@ -168,7 +168,7 @@ function ErrorsChartTooltip({
 }
 
 export function ErrorsPage() {
-  const { pushToast, bumpData, dataVersion, playSound, navigate } = useAppStore();
+  const { pushToast, bumpData, dataVersion, playSound, navigate, route } = useAppStore();
 
   const [errors, setErrors] = useState<ErrorNote[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -275,6 +275,15 @@ export function ErrorsPage() {
   useEffect(() => {
     loadAll();
   }, [dataVersion]);
+
+  useEffect(() => {
+    const query = route.split('?')[1] || '';
+    if (!query) return;
+    const tab = new URLSearchParams(query).get('tab');
+    if (tab === 'diagnostico' || tab === 'questoes' || tab === 'planos' || tab === 'mentor') {
+      setActiveTab(tab);
+    }
+  }, [route]);
 
   const boardFilter = filters.board;
 

@@ -1,8 +1,11 @@
 import { z } from 'zod';
+import { computeContentSrsNext } from '../../contentSrs.ts';
+import { DEFAULT_EASE_FACTOR } from '../../srs.ts';
 import { computeTopicMastery, rankCoolingTopics } from '../../mastery.ts';
-import { computeStudyDay } from '../../rules.ts';
+import { addDaysISO, computeStudyDay } from '../../rules.ts';
 import { ALL_SYLLABUS_TOPICS } from '../../syllabusData.ts';
 import type {
+  ContentFeeling,
   ErrorNote,
   Flashcard,
   MasteryMode,
@@ -212,6 +215,8 @@ export function registerPracticeRoutes(router: AppRouterLike, db: DbLike, _platf
       time_sec: z.number().int().min(0).max(86400).nullable().optional(),
       perceived_difficulty: z.number().int().min(1).max(5).nullable().optional(),
       note: z.string().max(500).nullable().optional(),
+      create_errors: z.boolean().optional().default(false),
+      schedule_review: z.boolean().optional().default(false),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -237,33 +242,291 @@ export function registerPracticeRoutes(router: AppRouterLike, db: DbLike, _platf
     const board = d.board?.trim() || topicMeta?.board || null;
     const sourceLabel = d.source_label?.trim() || (topicMeta ? topicMeta.title.slice(0, 80) : null);
 
-    const info = db
-      .prepare(
-        `INSERT INTO practice_log
-         (date, syllabus_key, subject_id, area, board, source, source_label, total, correct, blank, time_sec, perceived_difficulty, note, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        date,
-        syllabusKey,
-        d.subject_id ?? null,
-        area,
-        board,
-        d.source,
-        sourceLabel,
-        d.total,
-        d.correct,
-        d.blank,
-        d.time_sec ?? null,
-        d.perceived_difficulty ?? null,
-        d.note?.trim() || null,
-        now,
-        now
-      );
+    const wrongCount = Math.max(0, d.total - d.correct - d.blank);
+    const errorsToCreate = d.create_errors ? Math.min(10, wrongCount) : 0;
+    const accuracyRatioPct = (d.correct / d.total) * 100;
+    const shouldScheduleReview = Boolean(d.schedule_review && syllabusKey && accuracyRatioPct < 70);
 
-    const id = Number(info.lastInsertRowid);
-    const labelForLog = topicMeta?.title ?? sourceLabel ?? `${d.total} questões`;
-    logActivity(db, 'practice_log', id, 'create', `Prática registrada: ${d.correct}/${d.total} em ${labelForLog}`);
+    let practiceId = 0;
+    let errorsCreated = 0;
+    let reviewAction: 'created' | 'logged' | null = null;
+    let reviewNextDate: string | null = null;
+
+    db.transaction(() => {
+      const info = db
+        .prepare(
+          `INSERT INTO practice_log
+           (date, syllabus_key, subject_id, area, board, source, source_label, total, correct, blank, time_sec, perceived_difficulty, note, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          date,
+          syllabusKey,
+          d.subject_id ?? null,
+          area,
+          board,
+          d.source,
+          sourceLabel,
+          d.total,
+          d.correct,
+          d.blank,
+          d.time_sec ?? null,
+          d.perceived_difficulty ?? null,
+          d.note?.trim() || null,
+          now,
+          now
+        );
+
+      practiceId = Number(info.lastInsertRowid);
+      const labelForLog = topicMeta?.title ?? sourceLabel ?? `${d.total} questões`;
+      logActivity(db, 'practice_log', practiceId, 'create', `Prática registrada: ${d.correct}/${d.total} em ${labelForLog}`);
+
+      if (errorsToCreate > 0) {
+        const subjectRow = d.subject_id
+          ? (db.prepare('SELECT id, name, area FROM subjects WHERE id = ?').get(d.subject_id) as
+              | { id: number; name: string; area: string }
+              | undefined)
+          : undefined;
+        const resolvedErrorArea =
+          area ||
+          (subjectRow?.area && subjectRow.area !== 'OUTRA' ? subjectRow.area : null) ||
+          'MT';
+        const resolvedErrorBoard = board || 'ENEM';
+        const resolvedErrorTopic = topicMeta?.title || sourceLabel || subjectRow?.name || 'Questões avulsas';
+        const nextErrorReviewDate = addDaysISO(date, 1);
+        const insertErrStmt = db.prepare(
+          `INSERT INTO errors (
+            origin, exam_id, board, area, subject_id, topic, question_number, syllabus_key,
+            reason, question_note, error_date, resolved, triage_status, is_careless_easy,
+            reviewed, next_review_date, review_interval_days, created_at, updated_at
+          ) VALUES ('questões', NULL, ?, ?, ?, ?, NULL, ?, 'lacuna', ?, ?, 0, 'pending', 0, 0, ?, 1, ?, ?)`
+        );
+        for (let i = 0; i < errorsToCreate; i += 1) {
+          insertErrStmt.run(
+            resolvedErrorBoard,
+            resolvedErrorArea,
+            d.subject_id ?? null,
+            resolvedErrorTopic,
+            syllabusKey,
+            d.note?.trim() || null,
+            date,
+            nextErrorReviewDate,
+            now,
+            now
+          );
+        }
+        errorsCreated = errorsToCreate;
+        logActivity(
+          db,
+          'error',
+          null,
+          'create',
+          `${errorsCreated} erro(s) criado(s) a partir de questões em "${resolvedErrorTopic}"`
+        );
+      }
+
+      if (shouldScheduleReview && syllabusKey) {
+        const feeling: ContentFeeling =
+          d.perceived_difficulty === 5
+            ? 'muito_dificil'
+            : d.perceived_difficulty === 4
+              ? 'dificil'
+              : d.perceived_difficulty === 2
+                ? 'facil'
+                : d.perceived_difficulty === 1
+                  ? 'dominado'
+                  : d.perceived_difficulty === 3
+                    ? 'bom'
+                    : accuracyRatioPct < 50
+                      ? 'dificil'
+                      : 'bom';
+
+        const existingReview = db
+          .prepare(
+            `SELECT * FROM content_reviews
+             WHERE syllabus_key = ? AND deleted_at IS NULL
+             ORDER BY CASE status WHEN 'ativo' THEN 0 WHEN 'pausado' THEN 1 ELSE 2 END, id DESC
+             LIMIT 1`
+          )
+          .get(syllabusKey) as Record<string, unknown> | undefined;
+
+        const reviewNote = d.note?.trim() || null;
+
+        if (existingReview) {
+          const revId = Number(existingReview.id);
+          const easeBefore = Number(existingReview.ease_factor ?? DEFAULT_EASE_FACTOR);
+          const diffBefore = Number(existingReview.difficulty_score ?? 5);
+          const stabBefore = Number(existingReview.stability_days ?? 1);
+          const intervalBefore = Number(existingReview.interval_days ?? 1);
+          const repsBefore = Number(existingReview.repetitions ?? 0);
+          const lapsesBefore = Number(existingReview.lapses ?? 0);
+
+          const calc = computeContentSrsNext({
+            totalQuestions: d.total,
+            correctQuestions: d.correct,
+            feeling,
+            todayIso: date,
+            editalPercent: topicMeta?.percent ?? null,
+            state: {
+              easeFactor: easeBefore,
+              difficultyScore: diffBefore,
+              stabilityDays: stabBefore,
+              intervalDays: intervalBefore,
+              repetitions: repsBefore,
+              lapses: lapsesBefore,
+            },
+          });
+
+          db.prepare(
+            `UPDATE content_reviews
+             SET last_total_questions = ?, last_correct_questions = ?, last_wrong_questions = ?,
+                 last_accuracy_pct = ?, last_feeling = ?, notes = COALESCE(?, notes),
+                 ease_factor = ?, difficulty_score = ?, stability_days = ?, interval_days = ?,
+                 repetitions = ?, lapses = ?, last_reviewed_date = ?, next_review_date = ?,
+                 last_algorithm_reason = ?, status = 'ativo', updated_at = ?
+             WHERE id = ?`
+          ).run(
+            d.total,
+            d.correct,
+            calc.wrongQuestions,
+            calc.accuracyPct,
+            feeling,
+            reviewNote,
+            calc.easeFactor,
+            calc.difficultyScore,
+            calc.stabilityDays,
+            calc.intervalDays,
+            calc.repetitions,
+            calc.lapses,
+            date,
+            calc.nextReviewDate,
+            calc.algorithmReason,
+            now,
+            revId
+          );
+
+          db.prepare(
+            `INSERT INTO content_review_logs (
+              content_review_id, reviewed_date, reviewed_at,
+              total_questions, correct_questions, wrong_questions, accuracy_pct, feeling, note,
+              ease_before, ease_after, stability_before, stability_after, interval_before, interval_after,
+              next_review_date, algorithm_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            revId,
+            date,
+            now,
+            d.total,
+            d.correct,
+            calc.wrongQuestions,
+            calc.accuracyPct,
+            feeling,
+            reviewNote,
+            easeBefore,
+            calc.easeFactor,
+            stabBefore,
+            calc.stabilityDays,
+            intervalBefore,
+            calc.intervalDays,
+            calc.nextReviewDate,
+            calc.algorithmReason
+          );
+
+          reviewAction = 'logged';
+          reviewNextDate = calc.nextReviewDate;
+          logActivity(
+            db,
+            'content_review',
+            revId,
+            'update',
+            `Revisão de "${String(existingReview.title)}" atualizada via prática (${d.correct}/${d.total})`
+          );
+        } else {
+          const calc = computeContentSrsNext({
+            totalQuestions: d.total,
+            correctQuestions: d.correct,
+            feeling,
+            todayIso: date,
+            editalPercent: topicMeta?.percent ?? null,
+            state: null,
+          });
+          const finalTitle = topicMeta?.title || sourceLabel || syllabusKey;
+
+          const revInfo = db
+            .prepare(
+              `INSERT INTO content_reviews (
+                title, subject_id, syllabus_key, board, area,
+                last_total_questions, last_correct_questions, last_wrong_questions, last_accuracy_pct, last_feeling, notes,
+                ease_factor, difficulty_score, stability_days, interval_days, repetitions, lapses,
+                last_reviewed_date, next_review_date, sync_schedule, linked_schedule_entry_id, status, last_algorithm_reason,
+                created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, 'ativo', ?, ?, ?)`
+            )
+            .run(
+              finalTitle,
+              d.subject_id ?? null,
+              syllabusKey,
+              board,
+              area,
+              d.total,
+              d.correct,
+              calc.wrongQuestions,
+              calc.accuracyPct,
+              feeling,
+              reviewNote,
+              calc.easeFactor,
+              calc.difficultyScore,
+              calc.stabilityDays,
+              calc.intervalDays,
+              calc.repetitions,
+              calc.lapses,
+              date,
+              calc.nextReviewDate,
+              calc.algorithmReason,
+              now,
+              now
+            );
+
+          const revId = Number(revInfo.lastInsertRowid);
+          db.prepare(
+            `INSERT INTO content_review_logs (
+              content_review_id, reviewed_date, reviewed_at,
+              total_questions, correct_questions, wrong_questions, accuracy_pct, feeling, note,
+              ease_before, ease_after, stability_before, stability_after, interval_before, interval_after,
+              next_review_date, algorithm_reason
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ).run(
+            revId,
+            date,
+            now,
+            d.total,
+            d.correct,
+            calc.wrongQuestions,
+            calc.accuracyPct,
+            feeling,
+            reviewNote,
+            DEFAULT_EASE_FACTOR,
+            calc.easeFactor,
+            0,
+            calc.stabilityDays,
+            0,
+            calc.intervalDays,
+            calc.nextReviewDate,
+            calc.algorithmReason
+          );
+
+          reviewAction = 'created';
+          reviewNextDate = calc.nextReviewDate;
+          logActivity(
+            db,
+            'content_review',
+            revId,
+            'create',
+            `Revisão de conteúdo "${finalTitle}" agendada para ${calc.nextReviewDate} (${d.correct}/${d.total})`
+          );
+        }
+      }
+    })();
 
     const created = db
       .prepare(
@@ -272,8 +535,13 @@ export function registerPracticeRoutes(router: AppRouterLike, db: DbLike, _platf
          LEFT JOIN subjects s ON s.id = pl.subject_id
          WHERE pl.id = ?`
       )
-      .get(id) as Record<string, unknown>;
-    res.status(201).json(hydratePracticeRow(created));
+      .get(practiceId) as Record<string, unknown>;
+    res.status(201).json({
+      ...hydratePracticeRow(created),
+      errors_created: errorsCreated,
+      review_action: reviewAction,
+      review_next_date: reviewNextDate,
+    });
   });
 
   // Update practice log entry

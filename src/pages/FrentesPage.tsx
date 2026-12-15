@@ -951,6 +951,18 @@ export function FrentesPage() {
                                     </span>
                                   </>
                                 )}
+                                {front.questions_done_total > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="font-mono-tabular">
+                                      {front.questions_done_total}{' '}
+                                      {front.questions_done_total === 1 ? 'questão' : 'questões'}
+                                      {front.questions_accuracy_pct !== null
+                                        ? ` (${front.questions_accuracy_pct}%)`
+                                        : ''}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             </div>
 
