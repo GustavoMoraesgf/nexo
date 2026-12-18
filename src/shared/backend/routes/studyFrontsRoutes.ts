@@ -138,6 +138,46 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
     });
   }
 
+  const bankBySylKey = new Map<
+    string,
+    { total: number; answered: number; correct: number; facil: number; media: number; dificil: number }
+  >();
+  const bankSylRows = db
+    .prepare(
+      `SELECT eq.syllabus_key,
+              COUNT(*) as total_cnt,
+              SUM(CASE WHEN eq.is_correct IS NOT NULL THEN 1 ELSE 0 END) as answered_cnt,
+              SUM(CASE WHEN eq.is_correct = 1 THEN 1 ELSE 0 END) as correct_cnt,
+              SUM(CASE WHEN eq.difficulty = 'facil' THEN 1 ELSE 0 END) as facil_cnt,
+              SUM(CASE WHEN eq.difficulty = 'media' THEN 1 ELSE 0 END) as media_cnt,
+              SUM(CASE WHEN eq.difficulty = 'dificil' THEN 1 ELSE 0 END) as dificil_cnt
+       FROM exam_questions eq
+       LEFT JOIN exams e ON e.id = eq.exam_id
+       LEFT JOIN exam_sessions es ON es.id = e.session_id
+       WHERE eq.deleted_at IS NULL AND eq.syllabus_key IS NOT NULL
+         AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))
+       GROUP BY eq.syllabus_key`
+    )
+    .all() as Array<{
+    syllabus_key: string;
+    total_cnt: number;
+    answered_cnt: number;
+    correct_cnt: number;
+    facil_cnt: number;
+    media_cnt: number;
+    dificil_cnt: number;
+  }>;
+  for (const br of bankSylRows) {
+    bankBySylKey.set(String(br.syllabus_key), {
+      total: Number(br.total_cnt || 0),
+      answered: Number(br.answered_cnt || 0),
+      correct: Number(br.correct_cnt || 0),
+      facil: Number(br.facil_cnt || 0),
+      media: Number(br.media_cnt || 0),
+      dificil: Number(br.dificil_cnt || 0),
+    });
+  }
+
   const fronts: StudyFrontRecord[] = frontRows.map((row) => {
     const id = Number(row.id);
     const topics = topicsByFront.get(id) ?? [];
@@ -150,6 +190,12 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
     let studiedMinutes = 0;
     let questionsDoneTotal = 0;
     let questionsCorrectTotal = 0;
+    let questionsBankCount = 0;
+    let questionsBankAnswered = 0;
+    let questionsBankCorrect = 0;
+    let bankFacil = 0;
+    let bankMedia = 0;
+    let bankDificil = 0;
     for (const t of topics) {
       if (t.syllabus_key && !seenSylKeys.has(t.syllabus_key)) {
         seenSylKeys.add(t.syllabus_key);
@@ -159,10 +205,21 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
           questionsDoneTotal += pq.total;
           questionsCorrectTotal += pq.correct;
         }
+        const bq = bankBySylKey.get(t.syllabus_key);
+        if (bq) {
+          questionsBankCount += bq.total;
+          questionsBankAnswered += bq.answered;
+          questionsBankCorrect += bq.correct;
+          bankFacil += bq.facil;
+          bankMedia += bq.media;
+          bankDificil += bq.dificil;
+        }
       }
     }
     const questionsAccuracyPct =
       questionsDoneTotal > 0 ? Math.round((questionsCorrectTotal / questionsDoneTotal) * 100) : null;
+    const questionsBankAccuracyPct =
+      questionsBankAnswered > 0 ? Math.round((questionsBankCorrect / questionsBankAnswered) * 100) : null;
 
     const templateMin = templateMinByFront.get(id) ?? 0;
     const weekMin = weekMinByFront.get(id) ?? templateMin;
@@ -193,6 +250,13 @@ function buildFrontsOverview(db: DbLike): StudyFrontsOverviewPayload {
       questions_done_total: questionsDoneTotal,
       questions_correct_total: questionsCorrectTotal,
       questions_accuracy_pct: questionsAccuracyPct,
+      questions_bank_count: questionsBankCount,
+      questions_bank_accuracy_pct: questionsBankAccuracyPct,
+      questions_bank_difficulty: {
+        facil: bankFacil,
+        media: bankMedia,
+        dificil: bankDificil,
+      },
       created_at: Number(row.created_at ?? 0),
       updated_at: Number(row.updated_at ?? 0),
     };

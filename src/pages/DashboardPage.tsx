@@ -36,6 +36,7 @@ import { LiquidDatePicker } from '../components/LiquidDatePicker';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { HomeSearchBar } from '../components/HomeSearchBar';
 import { DailyReviewChecklist } from '../components/DailyReviewChecklist';
+import { QuestionTrainModal } from '../components/QuestionTrainModal';
 import { IOS_ICON_SPRING, IOS_SHEET_SPRING } from '../components/motionConfig';
 import {
   ResponsiveContainer,
@@ -82,10 +83,12 @@ import {
   type DDay,
   type ExamArea,
   type ExamBoard,
+  type ExamQuestion,
   type GamificationSummary,
   type MentorOverviewPayload,
   type MilestoneSummaryPayload,
   type PlannerOverviewPayload,
+  type QuestionBankStats,
   type QuestionStreakSummary,
   type StudyStreakSummary,
   type Subject,
@@ -299,6 +302,7 @@ interface DashboardPayload {
     isTodayDayOff: boolean;
   };
   questionStreakSummary?: QuestionStreakSummary;
+  questionBankSummary?: QuestionBankStats;
   errorStats?: {
     total: number;
     dueToday: number;
@@ -441,6 +445,23 @@ export function DashboardPage() {
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
   const [dragOverWidgetId, setDragOverWidgetId] = useState<string | null>(null);
   const [greetingText, setGreetingText] = useState<string | null>(null);
+  const [dashTrainOpen, setDashTrainOpen] = useState(false);
+  const [dashTrainQuestions, setDashTrainQuestions] = useState<ExamQuestion[]>([]);
+  const [dashTrainLoading, setDashTrainLoading] = useState(false);
+
+  const handleOpenDashboardTrain = async () => {
+    if (dashTrainLoading) return;
+    setDashTrainLoading(true);
+    try {
+      const list = await api.get<ExamQuestion[]>('/questions?limit=60');
+      setDashTrainQuestions(Array.isArray(list) ? list : []);
+      setDashTrainOpen(true);
+    } catch {
+      navigate('/ofensiva');
+    } finally {
+      setDashTrainLoading(false);
+    }
+  };
   const [typedGreetingCount, setTypedGreetingCount] = useState(0);
   const [showGreetingCursor, setShowGreetingCursor] = useState(false);
   const [greetingFontPx, setGreetingFontPx] = useState<number | null>(null);
@@ -757,6 +778,7 @@ export function DashboardPage() {
       0,
       Number((mentorOverview?.retestsOverdue.length ?? 0) + (mentorOverview?.retestsToday.length ?? 0))
     );
+    const contentReviewsDue = Math.max(0, Number(plannerData?.dueReviewsBreakdown?.contentReviewsDue ?? 0));
     const reviewsDue = plannerData?.dueReviewsBreakdown
       ? Math.max(
           0,
@@ -772,6 +794,7 @@ export function DashboardPage() {
     return {
       errorsDue,
       mentorRetestsDue,
+      contentReviewsDue,
       reviewsDue,
     };
   }, [data, mentorOverview, plannerData]);
@@ -2929,6 +2952,86 @@ export function DashboardPage() {
           </>
         );
       }
+
+      case 'questions': {
+        const qb = data.questionBankSummary;
+        const total = qb?.total ?? 0;
+        return wrapWidget(
+          w,
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <BookOpen className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                <h3 className="text-base font-display font-semibold truncate">Banco de Questões</h3>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {total > 0 && (
+                  <button
+                    type="button"
+                    disabled={dashTrainLoading}
+                    onClick={() => void handleOpenDashboardTrain()}
+                    className="px-2.5 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>{dashTrainLoading ? 'Carregando...' : 'Treinar agora'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/ofensiva')}
+                  className="text-xs text-[var(--accent)] flex items-center gap-1 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Abrir <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {total === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Anexe provas em Simulados, ENEM ou Questões Avulsas para transcrever com IA Gemini e classificar dificuldade.
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5">
+                    <div className="text-[10px] text-[var(--text-tertiary)]">Transcritas</div>
+                    <div className="text-lg font-display font-bold tabular-nums">{total}</div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5">
+                    <div className="text-[10px] text-emerald-400">Aproveit.</div>
+                    <div className="text-lg font-display font-bold tabular-nums text-emerald-400">
+                      {qb?.accuracyPct !== null && qb?.accuracyPct !== undefined ? `${qb.accuracyPct}%` : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/75 p-2.5">
+                    <div className="text-[10px] text-red-400">Erros de base</div>
+                    <div className="text-lg font-display font-bold tabular-nums text-red-400">
+                      {qb?.baseErrorsCount ?? 0}
+                    </div>
+                  </div>
+                </div>
+
+                {!isSmall && qb && (
+                  <div className="grid grid-cols-3 gap-2 text-[11px] font-mono-tabular">
+                    <div className="rounded-lg bg-[var(--surface-2)]/50 px-2.5 py-1.5 flex items-center justify-between">
+                      <span className="text-emerald-400">Fácil</span>
+                      <strong>{qb.byDifficulty.facil.total}</strong>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-2)]/50 px-2.5 py-1.5 flex items-center justify-between">
+                      <span className="text-amber-400">Média</span>
+                      <strong>{qb.byDifficulty.media.total}</strong>
+                    </div>
+                    <div className="rounded-lg bg-[var(--surface-2)]/50 px-2.5 py-1.5 flex items-center justify-between">
+                      <span className="text-red-400">Difícil</span>
+                      <strong>{qb.byDifficulty.dificil.total}</strong>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        );
+      }
     }
   };
 
@@ -3269,6 +3372,7 @@ export function DashboardPage() {
         todayIso={data.todayIso}
         errorsDue={dailyReviewCounts.errorsDue}
         mentorRetestsDue={dailyReviewCounts.mentorRetestsDue}
+        contentReviewsDue={dailyReviewCounts.contentReviewsDue}
         reviewsDue={dailyReviewCounts.reviewsDue}
         onNavigate={navigate}
       />
@@ -3360,6 +3464,13 @@ export function DashboardPage() {
           ))}
         </div>
       )}
+
+      <QuestionTrainModal
+        open={dashTrainOpen}
+        onClose={() => setDashTrainOpen(false)}
+        questions={dashTrainQuestions}
+        title="Treino Rápido · Banco de Questões"
+      />
     </div>
   );
 }

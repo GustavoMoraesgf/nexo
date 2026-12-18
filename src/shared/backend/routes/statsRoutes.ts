@@ -25,6 +25,7 @@ import {
 import { getSettingValue } from '../backup.ts';
 import { computeQuestionStreakSummary } from '../../questionStreak.ts';
 import { buildEssaysByAxisStats, buildReadingStatsData } from './readingAndRepertoireRoutes.ts';
+import { buildQuestionBankStats } from './questionBankRoutes.ts';
 import type { AppRouterLike, BackendPlatform, DbLike } from '../types.ts';
 import type {
   EnemArea,
@@ -2283,6 +2284,7 @@ export function buildFullStatisticsPayload(
     },
     reading: buildReadingStatsData(db, todayIso, Math.min(365, Math.max(30, spanDays))),
     essaysByAxis: buildEssaysByAxisStats(db),
+    questionBank: buildQuestionBankStats(db),
   };
 }
 

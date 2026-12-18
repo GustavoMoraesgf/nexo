@@ -53,6 +53,10 @@ export interface GamificationComputeInput {
   goalsAvgPct: number;
   checkinsCount: number;
   todayHasCheckin: boolean;
+
+  // Banco de Questões (opcional para retrocompatibilidade)
+  questionsBankSolvedCount?: number;
+  todayQuestionsBankSolved?: number;
 }
 
 export function xpThresholdForLevel(level: number): number {
@@ -167,9 +171,11 @@ export function computeGamificationSummary(input: GamificationComputeInput): Gam
     Math.max(0, input.essaysGradedCount) * 75 +
     Math.max(0, input.essayRepertoireLinksCount) * 25 +
     (input.bestEssayNormalizedPct >= 80 ? 50 : 0);
+  const bankSolved = Math.max(0, input.questionsBankSolvedCount ?? 0);
   const examsXp =
     Math.max(0, input.examsDoneCount) * 90 +
-    Math.max(0, input.totalCorrectAnswers) * 2;
+    Math.max(0, input.totalCorrectAnswers) * 2 +
+    bankSolved * 3;
   const memoryXp =
     Math.max(0, input.repertoiresCount) * 25 +
     Math.max(0, input.repertoireReviewsCount) * 15 +
@@ -283,6 +289,24 @@ export function computeGamificationSummary(input: GamificationComputeInput): Gam
     weeklyMemoryQuest,
     weeklyExamQuest,
   ];
+  if (typeof input.todayQuestionsBankSolved === 'number') {
+    quests.splice(
+      3,
+      0,
+      makeQuest({
+        id: 'q_daily_question_bank',
+        period: 'daily',
+        category: 'exams',
+        title: 'Treino do Banco',
+        description: 'Resolva pelo menos 5 questões transcritas do Banco de Questões hoje.',
+        xpReward: 35,
+        current: input.todayQuestionsBankSolved,
+        target: 5,
+        unitLabel: 'questões',
+        route: '/ofensiva',
+      })
+    );
+  }
 
   const questXp = quests.filter((q) => q.completed).reduce((acc, q) => acc + q.xpReward, 0);
 
@@ -550,6 +574,7 @@ export function computeGamificationSummary(input: GamificationComputeInput): Gam
     todayStudyMin +
     Math.max(0, input.todayPagesRead) * 2 +
     Math.max(0, input.todayTasksDoneCount) * 15 +
+    Math.max(0, input.todayQuestionsBankSolved ?? 0) * 3 +
     (input.todayHasCheckin ? 15 : 0);
 
   const weekXp =

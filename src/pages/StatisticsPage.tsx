@@ -51,6 +51,7 @@ import {
   type ExamBoard,
   type FuvestFormat,
   type FuvestPhase,
+  type QuestionBankStats,
   type QuestionStreakSummary,
   type ReadingMedium,
   type UniRvModel,
@@ -688,6 +689,7 @@ interface FullStatsPayload {
       deltaC2: number | null;
     };
   };
+  questionBank?: QuestionBankStats;
 }
 
 const SECTION_TABS: Array<{ key: StatsTab; label: string }> = [
@@ -1206,6 +1208,248 @@ export function StatisticsPage() {
               </table>
             </div>
           </div>
+
+          {data.questionBank && data.questionBank.total > 0 && (
+            <div className="rounded-xl bg-[var(--surface-2)]/35 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold flex items-center gap-1.5">
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Banco de Questões · Análise por Dificuldade, Área e Tempo
+                </span>
+                <span className="font-mono-tabular text-xs text-[var(--text-secondary)]">
+                  {data.questionBank.total} transcritas · {data.questionBank.answered} respondidas
+                  {data.questionBank.accuracyPct !== null ? ` (${data.questionBank.accuracyPct}%)` : ''}
+                  {typeof data.questionBank.conferidaCount === 'number' && data.questionBank.conferidaCount > 0
+                    ? ` · ${data.questionBank.conferidaCount} conferidas`
+                    : ''}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-emerald-400">Fácil</div>
+                  <div className="font-mono-tabular font-bold">
+                    {data.questionBank.byDifficulty.facil.total} q.
+                    {data.questionBank.byDifficulty.facil.accuracyPct !== null
+                      ? ` · ${data.questionBank.byDifficulty.facil.accuracyPct}%`
+                      : ''}
+                  </div>
+                  {data.questionBank.avgTimeByDifficulty?.facil !== null &&
+                    data.questionBank.avgTimeByDifficulty?.facil !== undefined && (
+                      <div className="text-[10px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+                        Média {Math.round(data.questionBank.avgTimeByDifficulty.facil)}s/q
+                      </div>
+                    )}
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-amber-400">Média</div>
+                  <div className="font-mono-tabular font-bold">
+                    {data.questionBank.byDifficulty.media.total} q.
+                    {data.questionBank.byDifficulty.media.accuracyPct !== null
+                      ? ` · ${data.questionBank.byDifficulty.media.accuracyPct}%`
+                      : ''}
+                  </div>
+                  {data.questionBank.avgTimeByDifficulty?.media !== null &&
+                    data.questionBank.avgTimeByDifficulty?.media !== undefined && (
+                      <div className="text-[10px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+                        Média {Math.round(data.questionBank.avgTimeByDifficulty.media)}s/q
+                      </div>
+                    )}
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-red-400">Difícil</div>
+                  <div className="font-mono-tabular font-bold">
+                    {data.questionBank.byDifficulty.dificil.total} q.
+                    {data.questionBank.byDifficulty.dificil.accuracyPct !== null
+                      ? ` · ${data.questionBank.byDifficulty.dificil.accuracyPct}%`
+                      : ''}
+                  </div>
+                  {data.questionBank.avgTimeByDifficulty?.dificil !== null &&
+                    data.questionBank.avgTimeByDifficulty?.dificil !== undefined && (
+                      <div className="text-[10px] text-[var(--text-tertiary)] font-mono-tabular mt-0.5">
+                        Média {Math.round(data.questionBank.avgTimeByDifficulty.dificil)}s/q
+                      </div>
+                    )}
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Erros de base</div>
+                  <div className="font-mono-tabular font-bold text-red-400">
+                    {data.questionBank.baseErrorsCount}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[var(--surface-1)]/70 p-2.5">
+                  <div className="text-[10px] text-[var(--text-tertiary)]">Acertos frágeis</div>
+                  <div className="font-mono-tabular font-bold text-amber-400">
+                    {data.questionBank.fragileHitsCount}
+                  </div>
+                </div>
+              </div>
+
+              {/* By Area & By Foreign Language */}
+              {((data.questionBank.byArea && data.questionBank.byArea.length > 0) ||
+                (data.questionBank.byLanguage &&
+                  (data.questionBank.byLanguage.ingles.total > 0 ||
+                    data.questionBank.byLanguage.espanhol.total > 0))) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)]/50">
+                  {data.questionBank.byArea && data.questionBank.byArea.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Desempenho por Área (Banco)
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
+                        {data.questionBank.byArea.map((ar) => (
+                          <div key={ar.area} className="rounded-lg bg-[var(--surface-1)]/60 p-2 font-mono-tabular">
+                            <div className="text-[10px] text-[var(--text-tertiary)]">{ar.area}</div>
+                            <div className="font-bold">
+                              {ar.accuracyPct !== null ? `${ar.accuracyPct}%` : `${ar.total} q.`}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {data.questionBank.byLanguage &&
+                    (data.questionBank.byLanguage.ingles.total > 0 ||
+                      data.questionBank.byLanguage.espanhol.total > 0) && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                          Língua Estrangeira (ENEM Q1–5)
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 text-xs">
+                          <div className="rounded-lg bg-[var(--surface-1)]/60 p-2 font-mono-tabular">
+                            <div className="text-[10px] text-[var(--text-tertiary)]">Inglês</div>
+                            <div className="font-bold">
+                              {data.questionBank.byLanguage.ingles.total} q.
+                              {data.questionBank.byLanguage.ingles.accuracyPct !== null
+                                ? ` · ${data.questionBank.byLanguage.ingles.accuracyPct}%`
+                                : ''}
+                            </div>
+                          </div>
+                          <div className="rounded-lg bg-[var(--surface-1)]/60 p-2 font-mono-tabular">
+                            <div className="text-[10px] text-[var(--text-tertiary)]">Espanhol</div>
+                            <div className="font-bold">
+                              {data.questionBank.byLanguage.espanhol.total} q.
+                              {data.questionBank.byLanguage.espanhol.accuracyPct !== null
+                                ? ` · ${data.questionBank.byLanguage.espanhol.accuracyPct}%`
+                                : ''}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                </div>
+              )}
+
+              {/* Hard Questions Evolution */}
+              {data.questionBank.hardEvolution && data.questionBank.hardEvolution.length >= 2 && (
+                <div className="pt-2 border-t border-[var(--border-hairline)]/50 space-y-1.5">
+                  <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Evolução em Questões Difíceis
+                  </div>
+                  <div className="h-32">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={data.questionBank.hardEvolution}>
+                        <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" />
+                        <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--text-tertiary)' }} />
+                        <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: 'var(--text-tertiary)' }} />
+                        <Tooltip />
+                        <Line
+                          type="monotone"
+                          dataKey="accuracyPct"
+                          name="Acerto Difíceis (%)"
+                          stroke="#EF4444"
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
+              {/* Top Topics & Top Weak Topics */}
+              {((data.questionBank.byTopic && data.questionBank.byTopic.length > 0) ||
+                data.questionBank.topWeakTopics.length > 0) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)]/50">
+                  {data.questionBank.byTopic && data.questionBank.byTopic.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Tópicos mais praticados no Banco
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        {data.questionBank.byTopic.slice(0, 4).map((tp) => (
+                          <div
+                            key={tp.syllabus_key}
+                            className="flex items-center justify-between gap-2 bg-[var(--surface-1)]/60 rounded-lg px-2.5 py-1.5"
+                          >
+                            <span className="truncate">{tp.title}</span>
+                            <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)] shrink-0">
+                              {tp.total} q.{tp.accuracyPct !== null ? ` · ${tp.accuracyPct}%` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {data.questionBank.topWeakTopics.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Tópicos com mais erros no Banco
+                      </div>
+                      <div className="space-y-1 text-xs">
+                        {data.questionBank.topWeakTopics.slice(0, 4).map((t) => (
+                          <div key={t.syllabus_key} className="flex items-center justify-between gap-2 bg-[var(--surface-1)]/60 rounded-lg px-2.5 py-1.5">
+                            <span className="truncate">{t.title}</span>
+                            <span className="font-mono-tabular text-[11px] text-red-400 shrink-0">
+                              {t.wrong} erro(s){t.easyWrong > 0 ? ` (${t.easyWrong} base)` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Base Errors */}
+              {data.questionBank.activeBaseErrors && data.questionBank.activeBaseErrors.length > 0 && (
+                <div className="pt-2 border-t border-[var(--border-hairline)]/50 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-red-400">
+                      Erros de Base Ativos (Questões Fáceis Erradas)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/erros')}
+                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline"
+                    >
+                      Abrir Caderno de Erros →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                    {data.questionBank.activeBaseErrors.slice(0, 4).map((be) => (
+                      <button
+                        key={be.id}
+                        type="button"
+                        onClick={() => navigate('/erros')}
+                        className="text-left flex items-center justify-between gap-2 bg-red-500/8 border border-red-500/20 hover:border-red-500/45 rounded-lg px-2.5 py-1.5 transition-colors"
+                      >
+                        <span className="truncate text-[var(--text-primary)]">
+                          {be.question_number ? `Q.${be.question_number} · ` : ''}
+                          {be.topic_title || be.statement.slice(0, 50)}
+                        </span>
+                        <span className="font-mono-tabular text-[10px] text-red-400 shrink-0">
+                          {be.area || 'Base'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
         </section>
       )}

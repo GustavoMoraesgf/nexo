@@ -282,6 +282,42 @@ export function registerYieldRoutes(router: AppRouterLike, db: DbLike, _platform
       scheduleEntries,
     });
 
+    const easyWrongQuestions = db
+      .prepare(
+        `SELECT eq.updated_at
+         FROM exam_questions eq
+         LEFT JOIN exams e ON e.id = eq.exam_id
+         LEFT JOIN exam_sessions es ON es.id = e.session_id
+         WHERE eq.deleted_at IS NULL
+           AND eq.difficulty = 'facil'
+           AND eq.is_correct = 0
+           AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))`
+      )
+      .all() as Array<{ updated_at: number }>;
+
+    if (easyWrongQuestions.length > 0) {
+      const deprivedDates = new Set(
+        payload.trajectory.filter((d) => d.sleepStatus === 'deprived').map((d) => d.date)
+      );
+      let deprivedEasyWrong = 0;
+      for (const row of easyWrongQuestions) {
+        if (!row.updated_at) continue;
+        const day = computeStudyDay(Number(row.updated_at), rolloverHour);
+        if (deprivedDates.has(day)) deprivedEasyWrong += 1;
+      }
+      if (deprivedEasyWrong > 0) {
+        payload.panoramas.push({
+          id: 'question-bank-sleep-easy-errors',
+          kind: 'warning',
+          badge: 'Banco de Questões × Sono',
+          title: `Você errou ${deprivedEasyWrong} questão(ões) fáceis em dias com <6h de sono`,
+          summary: `Das ${easyWrongQuestions.length} questões fáceis erradas no Banco de Questões, ${deprivedEasyWrong} ocorreram em dias classificados como privação de sono.`,
+          metricLeft: `${deprivedEasyWrong} erro(s) fáceis`,
+          metricRight: `${deprivedDates.size} dia(s) com <6h de sono`,
+        });
+      }
+    }
+
     res.json({
       ...payload,
       settings: { ignoreLeisureNightReading },

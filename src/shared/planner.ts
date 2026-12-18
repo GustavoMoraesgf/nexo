@@ -58,8 +58,9 @@ export function computeTopicPriority(input: {
   weights: PlannerWeights;
   areaAccuracyPct?: number | null;
   daysToExam?: number | null;
+  easyWrongCount?: number;
 }): TopicPriorityItem {
-  const { topic, mastery, weights, areaAccuracyPct, daysToExam } = input;
+  const { topic, mastery, weights, areaAccuracyPct, daysToExam, easyWrongCount = 0 } = input;
 
   const topicPct = topic.percent ?? 10;
   // Incidence weight (combine macro topic weight and specific topic percent)
@@ -84,11 +85,15 @@ export function computeTopicPriority(input: {
       ? 1.15
       : 1.0;
 
-  const rawScore =
+  const baseScore =
     incidenceScore * gapFactor * coolingFactor * errorFactor * weightFactor * areaWeaknessFactor * proximityBoost;
-  const priorityScore = Number(rawScore.toFixed(1));
+  const easyWrongBoost = easyWrongCount > 0 ? 8 * Math.min(3, easyWrongCount) : 0;
+  const priorityScore = Number((baseScore + easyWrongBoost).toFixed(1));
 
   const reasons: string[] = [];
+  if (easyWrongCount > 0) {
+    reasons.push(`Erros em questões fáceis no Banco (${easyWrongCount})`);
+  }
   if (topicPct >= 20 || topic.defaultStarred) {
     reasons.push(`Alta incidência (${topic.incidenceLabel})`);
   } else {
@@ -234,20 +239,26 @@ export function generateAdaptiveWeekPlan(input: {
       const topic = topicPool[topicCursor % topicPool.length];
       topicCursor += 1;
       const blockMin = remainingMin >= 95 ? 75 : remainingMin >= 70 ? 60 : remainingMin;
+      const hasBaseErrors = topic.reason.toLowerCase().includes('erro(s) em questões fáceis');
       const kind: PlanBlockKind =
-        topic.masteryScore >= 55 || topic.unresolvedErrors > 0 ? 'practice' : 'topic';
+        hasBaseErrors || topic.masteryScore >= 55 || topic.unresolvedErrors > 0 ? 'practice' : 'topic';
       drafts.push({
         plan_date: planDate,
         week_start: input.weekStart,
         kind,
-        title: `${topic.discipline}: ${topic.title}`,
+        title:
+          kind === 'practice'
+            ? `Treino de questões · ${topic.discipline}: ${topic.title}`
+            : `${topic.discipline}: ${topic.title}`,
         area: topic.area,
         board: topic.board,
         syllabus_key: topic.topicKey,
         subject_id: matchSubjectForAreaAndDiscipline(topic.area, topic.discipline, input.subjects),
         duration_min: blockMin,
-        priority_score: topic.priorityScore,
-        reason: topic.reason,
+        priority_score: hasBaseErrors ? Math.min(100, topic.priorityScore + 5) : topic.priorityScore,
+        reason: hasBaseErrors
+          ? `Treino direcionado no Banco de Questões · ${topic.reason}`
+          : topic.reason,
       });
       remainingMin -= blockMin;
       blocksAddedToday += 1;

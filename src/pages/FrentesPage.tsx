@@ -963,6 +963,22 @@ export function FrentesPage() {
                                     </span>
                                   </>
                                 )}
+                                {(front.questions_bank_count ?? 0) > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="font-mono-tabular text-[var(--accent)]">
+                                      Banco: {front.questions_bank_count} q.
+                                      {front.questions_bank_accuracy_pct !== null && front.questions_bank_accuracy_pct !== undefined
+                                        ? ` (${front.questions_bank_accuracy_pct}%)`
+                                        : ''}
+                                      {front.questions_bank_difficulty && (
+                                        <span className="text-[var(--text-tertiary)] ml-1">
+                                          · {front.questions_bank_difficulty.facil}F/{front.questions_bank_difficulty.media}M/{front.questions_bank_difficulty.dificil}D
+                                        </span>
+                                      )}
+                                    </span>
+                                  </>
+                                )}
                               </div>
                             </div>
 

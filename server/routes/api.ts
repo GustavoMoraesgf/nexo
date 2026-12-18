@@ -38,6 +38,8 @@ import { registerPlannerRoutes } from '../../src/shared/backend/routes/plannerRo
 import { registerWeeklyScheduleRoutes } from '../../src/shared/backend/routes/weeklyScheduleRoutes.ts';
 import { registerMentorRoutes } from '../../src/shared/backend/routes/mentorRoutes.ts';
 import { registerQuestionStreakRoutes } from '../../src/shared/backend/routes/questionStreakRoutes.ts';
+import { registerQuestionBankRoutes } from '../../src/shared/backend/routes/questionBankRoutes.ts';
+import { questionTranscribeQueue } from '../questionTranscribeQueue.ts';
 import { createNodeAuthCrypto } from '../authCrypto.ts';
 import {
   assertSafeDbKey,
@@ -232,6 +234,12 @@ function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string)
       res.setHeader('Content-Disposition', `${disp}; filename="${filename.replace(/"/g, '')}"`);
       res.send(Buffer.from(data));
     },
+    getQuestionTranscriptionStatus({ targetKind, targetId }) {
+      return {
+        job: null,
+        queuePosition: questionTranscribeQueue.getQueuePosition(targetKind, targetId),
+      };
+    },
   };
 }
 
@@ -273,6 +281,7 @@ interface WorkspaceEntry {
   db: Database.Database;
   dbLike: DbLike;
   platform: BackendPlatform;
+  uploadsDir: string;
 }
 
 export function createApiRouter(
@@ -293,7 +302,7 @@ export function createApiRouter(
   const mainPlatform = createNodeBackendPlatform(paths.uploadsDir, paths.defaultBackupDir);
 
   const workspaces = new Map<string, WorkspaceEntry>([
-    ['main', { db: mainDb, dbLike: mainDbLike, platform: mainPlatform }],
+    ['main', { db: mainDb, dbLike: mainDbLike, platform: mainPlatform, uploadsDir: paths.uploadsDir }],
   ]);
 
   const getOrOpenWorkspace = (dbKeyRaw: string, displayName?: string): WorkspaceEntry => {
@@ -305,15 +314,17 @@ export function createApiRouter(
       db,
       dbLike: db as unknown as DbLike,
       platform: createNodeBackendPlatform(wsPaths.uploadsDir, wsPaths.defaultBackupDir),
+      uploadsDir: wsPaths.uploadsDir,
     };
     workspaces.set(dbKey, entry);
     return entry;
   };
 
-  const workspaceStorage = new AsyncLocalStorage<{ db: DbLike; platform: BackendPlatform }>();
+  const workspaceStorage = new AsyncLocalStorage<{ db: DbLike; platform: BackendPlatform; uploadsDir: string }>();
 
   const getActiveDb = (): DbLike => workspaceStorage.getStore()?.db ?? mainDbLike;
   const getActivePlatform = (): BackendPlatform => workspaceStorage.getStore()?.platform ?? mainPlatform;
+  const getActiveUploadsDir = (): string => workspaceStorage.getStore()?.uploadsDir ?? paths.uploadsDir;
 
   const scopedDbProxy: DbLike = {
     prepare(sql: string) {
@@ -397,6 +408,22 @@ export function createApiRouter(
     onTimerChanged: () => {
       void broadcastLiveStudying();
     },
+    startQuestionTranscription: async ({ targetKind, targetId, reprocess, foreignLanguage, onlyNumbers, mode }) => {
+      return questionTranscribeQueue.enqueue({
+        db: getActiveDb(),
+        uploadsDir: getActiveUploadsDir(),
+        targetKind,
+        targetId,
+        reprocess: Boolean(reprocess),
+        foreignLanguage,
+        onlyNumbers,
+        mode,
+      });
+    },
+    getQuestionTranscriptionStatus: ({ targetKind, targetId }) => ({
+      job: null,
+      queuePosition: questionTranscribeQueue.getQueuePosition(targetKind, targetId),
+    }),
   };
 
   const authCrypto = createNodeAuthCrypto(paths.dataDir);
@@ -585,7 +612,7 @@ export function createApiRouter(
 
     try {
       const ws = getOrOpenWorkspace(resolved.user.db_key, resolved.user.display_name);
-      workspaceStorage.run({ db: ws.dbLike, platform: ws.platform }, () => next());
+      workspaceStorage.run({ db: ws.dbLike, platform: ws.platform, uploadsDir: ws.uploadsDir }, () => next());
     } catch (err) {
       next(err);
     }
@@ -604,6 +631,7 @@ export function createApiRouter(
   registerWeeklyScheduleRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerMentorRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerQuestionStreakRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerQuestionBankRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
 
   (api as express.Router & { closeWorkspaces?: () => void }).closeWorkspaces = () => {
     for (const sub of Array.from(liveStudyingSubscribers)) {

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  FileText,
   Flame,
   Minus,
   RotateCcw,
@@ -13,14 +14,16 @@ import {
   Trash2,
   TrendingUp,
   Trophy,
+  Upload,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { SpringModal } from '../components/MotionPrimitives';
+import { QuestionBankPanel } from '../components/QuestionBankPanel';
 import { useAppStore } from '../stores/useAppStore';
 import { formatDateBR, formatMonthShort } from '../shared/rules';
 import { shiftMonthIso } from '../shared/questionStreak';
-import type { QuestionStreakDay, QuestionStreakPayload } from '../shared/types';
+import type { PracticeFile, QuestionStreakDay, QuestionStreakPayload } from '../shared/types';
 
 function formatMonthTitle(monthIso: string): string {
   const [yStr, mStr] = monthIso.split('-');
@@ -65,6 +68,14 @@ export function QuestionStreakPage() {
   const [dayNoteInput, setDayNoteInput] = useState<string>('');
   const [savingDay, setSavingDay] = useState<boolean>(false);
 
+  // Practice files (Questões Avulsas)
+  const [practiceFiles, setPracticeFiles] = useState<PracticeFile[]>([]);
+  const [uploadKind, setUploadKind] = useState<'lista' | 'prova' | 'gabarito'>('lista');
+  const [uploadingFile, setUploadingFile] = useState<boolean>(false);
+  const [autoTranscribeAvulsas, setAutoTranscribeAvulsas] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.localStorage.getItem('eh_qb_autotranscribe_avulsas') === '1' : false
+  );
+
   const loadMonth = useCallback(async (month: string) => {
     try {
       setError(null);
@@ -78,9 +89,126 @@ export function QuestionStreakPage() {
     }
   }, []);
 
+  const loadPracticeFiles = useCallback(async () => {
+    try {
+      const rows = await api.get<PracticeFile[]>('/practice-files');
+      setPracticeFiles(Array.isArray(rows) ? rows : []);
+    } catch {
+      // keep quiet
+    }
+  }, []);
+
   useEffect(() => {
     void loadMonth(selectedMonth);
-  }, [selectedMonth, dataVersion, loadMonth]);
+    void loadPracticeFiles();
+  }, [selectedMonth, dataVersion, loadMonth, loadPracticeFiles]);
+
+  const handleToggleAutoTranscribeAvulsas = (next: boolean) => {
+    setAutoTranscribeAvulsas(next);
+    try {
+      window.localStorage.setItem('eh_qb_autotranscribe_avulsas', next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleUploadPracticeFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || uploadingFile) return;
+    setUploadingFile(true);
+    const fd = new FormData();
+    Array.from(fileList).forEach((f) => fd.append('files', f));
+    fd.append('kind', uploadKind);
+    try {
+      const created = await api.upload<PracticeFile[]>('/practice-files', fd);
+      await loadPracticeFiles();
+      bumpData();
+      pushToast({ message: 'Lista/arquivo anexado às questões avulsas!', tone: 'success' });
+
+      const shouldProcess = Array.isArray(created) && created.length > 0 && (uploadKind === 'gabarito' || autoTranscribeAvulsas);
+      if (shouldProcess) {
+        const queuedIds: number[] = [];
+        for (const pf of created) {
+          if (pf?.id) {
+            try {
+              await api.post(`/question-transcribe/practice_file/${pf.id}`, {});
+              queuedIds.push(pf.id);
+            } catch (transErr) {
+              pushToast({
+                message:
+                  transErr instanceof ApiError
+                    ? transErr.message
+                    : 'Não foi possível iniciar a transcrição com Gemini.',
+                tone: 'error',
+              });
+            }
+          }
+        }
+        if (queuedIds.length > 0) {
+          pushToast({
+            message:
+              uploadKind === 'gabarito'
+                ? 'Extraindo gabarito das questões avulsas com Gemini...'
+                : 'Transcrição com Gemini iniciada.',
+            tone: 'info',
+          });
+
+          void (async () => {
+            const pending = new Set(queuedIds);
+            const errors: string[] = [];
+            for (let attempt = 0; attempt < 90 && pending.size > 0; attempt++) {
+              await new Promise((r) => setTimeout(r, 1500));
+              for (const fid of Array.from(pending)) {
+                try {
+                  const st = await api.get<{ job: { status?: string; error_message?: string | null } | null }>(
+                    `/question-transcribe/status/${fid}?kind=practice_file`
+                  );
+                  if (!st.job || st.job.status === 'done' || st.job.status === 'error') {
+                    if (st.job?.status === 'error') {
+                      errors.push(st.job.error_message || 'Falha na transcrição com Gemini.');
+                    }
+                    pending.delete(fid);
+                  }
+                } catch {
+                  pending.delete(fid);
+                }
+              }
+            }
+            await loadPracticeFiles();
+            bumpData();
+            if (errors.length > 0) {
+              pushToast({ message: errors[0], tone: 'error' });
+            }
+          })();
+        }
+      }
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Falha ao enviar arquivo de prática.',
+        tone: 'error',
+      });
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
+  const handleDeletePracticeFile = async (pf: PracticeFile) => {
+    try {
+      await api.del(`/practice-files/${pf.id}`);
+      await loadPracticeFiles();
+      bumpData();
+      pushToast({
+        message: `Arquivo "${pf.title}" movido para a lixeira.`,
+        durationMs: 5000,
+        undoAction: async () => {
+          await api.post(`/trash/practice_files/${pf.id}/restore`);
+          await loadPracticeFiles();
+          bumpData();
+        },
+      });
+    } catch {
+      pushToast({ message: 'Não foi possível excluir o arquivo.', tone: 'error' });
+    }
+  };
 
   const openDayModal = useCallback((day: QuestionStreakDay) => {
     if (day.isFuture) return;
@@ -560,6 +688,87 @@ export function QuestionStreakPage() {
             })}
           </div>
         ) : null}
+      </section>
+
+      {/* Questões Avulsas · Anexos & Banco de Questões Local */}
+      <section className="space-y-4">
+        <div className="rounded-[24px] liquid-glass p-5 sm:p-6 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-display font-bold flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[var(--accent)]" />
+                Listas & Cadernos de Questões Avulsas
+              </h3>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Anexe listas em PDF ou imagem para transcrever questões localmente, treinar com cronômetro e estimar dificuldade.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Tipo de arquivo avulso"
+                value={uploadKind}
+                onChange={(e) => setUploadKind(e.target.value as 'lista' | 'prova' | 'gabarito')}
+                className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
+              >
+                <option value="lista">Lista de exercícios</option>
+                <option value="prova">Prova avulsa</option>
+                <option value="gabarito">Gabarito</option>
+              </select>
+              <label className="cursor-pointer px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingFile ? 'Enviando...' : 'Anexar PDF/Imagem'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  multiple
+                  disabled={uploadingFile}
+                  onChange={(e) => {
+                    void handleUploadPracticeFiles(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {practiceFiles.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {practiceFiles.map((pf) => (
+                <div
+                  key={pf.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{pf.title || pf.original_name}</div>
+                    <div className="text-[10px] text-[var(--text-tertiary)] font-mono-tabular">
+                      {pf.kind} · {pf.questions_count ?? 0} q.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Excluir ${pf.title}`}
+                    onClick={() => handleDeletePracticeFile(pf)}
+                    className="p-1 text-[var(--text-tertiary)] hover:text-[var(--semantic-error)] shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <QuestionBankPanel
+          practiceFiles={practiceFiles}
+          autoTranscribeEnabled={autoTranscribeAvulsas}
+          onToggleAutoTranscribe={handleToggleAutoTranscribeAvulsas}
+          onQuestionsChanged={() => {
+            void loadPracticeFiles();
+          }}
+          title="Banco de Questões · Avulsas"
+        />
       </section>
 
       {/* Modal: Register/Edit Day Questions */}

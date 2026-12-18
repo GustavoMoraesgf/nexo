@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 26;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -1154,6 +1154,152 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+    `,
+  },
+  {
+    version: 23,
+    sql: `
+      CREATE TABLE IF NOT EXISTS practice_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        date TEXT NOT NULL,
+        subject_id INTEGER REFERENCES subjects(id) ON DELETE SET NULL,
+        syllabus_key TEXT,
+        kind TEXT NOT NULL DEFAULT 'lista',
+        original_name TEXT NOT NULL,
+        mime TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        sha256 TEXT,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_practice_files_date ON practice_files(date);
+      CREATE INDEX IF NOT EXISTS idx_practice_files_syllabus ON practice_files(syllabus_key);
+
+      CREATE TABLE IF NOT EXISTS exam_questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER REFERENCES exams(id) ON DELETE CASCADE,
+        file_id INTEGER REFERENCES exam_files(id) ON DELETE CASCADE,
+        practice_file_id INTEGER REFERENCES practice_files(id) ON DELETE CASCADE,
+        source_kind TEXT NOT NULL DEFAULT 'exam',
+        question_number INTEGER,
+        area TEXT,
+        syllabus_key TEXT,
+        syllabus_confidence REAL NOT NULL DEFAULT 0,
+        syllabus_source TEXT NOT NULL DEFAULT 'auto',
+        statement TEXT NOT NULL,
+        support_text TEXT,
+        alternatives_json TEXT NOT NULL DEFAULT '[]',
+        official_answer TEXT,
+        my_answer TEXT,
+        is_correct INTEGER,
+        is_annulled INTEGER NOT NULL DEFAULT 0,
+        is_guess INTEGER NOT NULL DEFAULT 0,
+        difficulty TEXT NOT NULL DEFAULT 'media',
+        difficulty_score REAL NOT NULL DEFAULT 50,
+        difficulty_source TEXT NOT NULL DEFAULT 'estimada',
+        difficulty_reasons_json TEXT NOT NULL DEFAULT '[]',
+        perceived_difficulty INTEGER,
+        attempts_count INTEGER NOT NULL DEFAULT 0,
+        wrong_count INTEGER NOT NULL DEFAULT 0,
+        avg_time_sec REAL,
+        has_visual INTEGER NOT NULL DEFAULT 0,
+        page_number INTEGER,
+        status TEXT NOT NULL DEFAULT 'ok',
+        raw_text TEXT,
+        error_id INTEGER REFERENCES errors(id) ON DELETE SET NULL,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_exam ON exam_questions(exam_id, question_number);
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_file ON exam_questions(file_id);
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_practice_file ON exam_questions(practice_file_id);
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_syllabus ON exam_questions(syllabus_key);
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_difficulty ON exam_questions(difficulty);
+
+      CREATE TABLE IF NOT EXISTS exam_question_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_kind TEXT NOT NULL,
+        target_id INTEGER NOT NULL,
+        exam_id INTEGER REFERENCES exams(id) ON DELETE CASCADE,
+        file_hash TEXT,
+        status TEXT NOT NULL DEFAULT 'queued',
+        total_pages INTEGER NOT NULL DEFAULT 0,
+        processed_pages INTEGER NOT NULL DEFAULT 0,
+        last_page INTEGER NOT NULL DEFAULT 0,
+        last_question_number INTEGER NOT NULL DEFAULT 0,
+        questions_extracted INTEGER NOT NULL DEFAULT 0,
+        needs_review_count INTEGER NOT NULL DEFAULT 0,
+        ocr_pages INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        started_at INTEGER,
+        finished_at INTEGER,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_question_jobs_target
+        ON exam_question_jobs(target_kind, target_id);
+    `,
+  },
+  {
+    version: 24,
+    sql: `
+      ALTER TABLE exams ADD COLUMN official_answers_json TEXT;
+    `,
+  },
+  {
+    version: 25,
+    sql: `
+      CREATE TABLE IF NOT EXISTS exam_question_supports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exam_id INTEGER REFERENCES exams(id) ON DELETE CASCADE,
+        file_id INTEGER REFERENCES exam_files(id) ON DELETE CASCADE,
+        practice_file_id INTEGER REFERENCES practice_files(id) ON DELETE CASCADE,
+        title TEXT,
+        text TEXT NOT NULL,
+        source_label TEXT,
+        page_number INTEGER,
+        visual_description TEXT,
+        has_visual INTEGER NOT NULL DEFAULT 0,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_question_supports_exam ON exam_question_supports(exam_id);
+      CREATE INDEX IF NOT EXISTS idx_question_supports_file ON exam_question_supports(file_id);
+      CREATE INDEX IF NOT EXISTS idx_question_supports_practice ON exam_question_supports(practice_file_id);
+
+      ALTER TABLE exam_questions ADD COLUMN support_id INTEGER REFERENCES exam_question_supports(id) ON DELETE SET NULL;
+      ALTER TABLE exam_questions ADD COLUMN language TEXT;
+      ALTER TABLE exam_questions ADD COLUMN visual_description TEXT;
+      ALTER TABLE exam_questions ADD COLUMN visual_bbox_json TEXT;
+      ALTER TABLE exam_questions ADD COLUMN difficulty_reason TEXT;
+      ALTER TABLE exam_questions ADD COLUMN confidence REAL NOT NULL DEFAULT 0;
+      ALTER TABLE exam_questions ADD COLUMN edited_manually INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exam_questions ADD COLUMN source_label TEXT;
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_area ON exam_questions(area);
+      CREATE INDEX IF NOT EXISTS idx_exam_questions_support ON exam_question_supports(id);
+
+      ALTER TABLE exam_question_jobs ADD COLUMN prompt_version TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN range_label TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN detected_kind TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN detected_booklet_color TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN detected_day INTEGER;
+      ALTER TABLE exam_question_jobs ADD COLUMN has_foreign_language_choice INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exam_question_jobs ADD COLUMN warnings_json TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN missing_numbers_json TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN gemini_file_uri TEXT;
+      ALTER TABLE exam_question_jobs ADD COLUMN gemini_file_expires_at INTEGER;
+      ALTER TABLE exam_question_jobs ADD COLUMN gemini_calls_count INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 26,
+    sql: `
+      ALTER TABLE exam_question_jobs ADD COLUMN expected_questions INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exam_question_jobs ADD COLUMN progress_pct INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];

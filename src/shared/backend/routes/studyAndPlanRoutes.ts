@@ -34,6 +34,10 @@ import type {
 } from '../../types.ts';
 import { buildReadingStatsData } from './readingAndRepertoireRoutes.ts';
 import { computeWorkspaceGamification } from '../gamificationReader.ts';
+import { ALL_SYLLABUS_TOPICS } from '../../syllabusData.ts';
+import { buildQuestionBankStats } from './questionBankRoutes.ts';
+
+const TOPIC_TITLE_BY_KEY = new Map(ALL_SYLLABUS_TOPICS.map((t) => [t.key, t.title]));
 
 function ok<T>(data: T) {
   return data;
@@ -750,6 +754,74 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       .filter((d) => matchesSearch([d.date, d.note, 'folga', 'dia livre'], qNorm, tokens))
       .slice(0, MAX_PER_GROUP);
 
+    const questionsAll = db
+      .prepare(
+        `SELECT eq.id, eq.exam_id, eq.practice_file_id, eq.question_number, eq.area, eq.syllabus_key,
+                eq.difficulty, eq.difficulty_score, eq.statement, eq.support_text, eq.is_correct,
+                e.name as exam_name, pf.title as practice_file_title
+         FROM exam_questions eq
+         LEFT JOIN exams e ON e.id = eq.exam_id
+         LEFT JOIN exam_sessions es ON es.id = e.session_id
+         LEFT JOIN practice_files pf ON pf.id = eq.practice_file_id
+         WHERE eq.deleted_at IS NULL
+           AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))
+           AND (eq.practice_file_id IS NULL OR pf.deleted_at IS NULL)
+         ORDER BY eq.id DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    const exam_questions = questionsAll
+      .filter((eqRow) => {
+        const topicTitle = eqRow.syllabus_key ? TOPIC_TITLE_BY_KEY.get(String(eqRow.syllabus_key)) : null;
+        return matchesSearch(
+          [
+            eqRow.statement,
+            eqRow.support_text,
+            eqRow.area,
+            eqRow.syllabus_key,
+            topicTitle,
+            eqRow.exam_name,
+            eqRow.practice_file_title,
+            eqRow.question_number ? `q${eqRow.question_number}` : null,
+            eqRow.difficulty,
+          ],
+          qNorm,
+          tokens
+        );
+      })
+      .slice(0, MAX_PER_GROUP)
+      .map((eqRow) => {
+        const sylKey = eqRow.syllabus_key ? String(eqRow.syllabus_key) : null;
+        const topicTitle = sylKey ? TOPIC_TITLE_BY_KEY.get(sylKey) ?? null : null;
+        const stmt = String(eqRow.statement ?? '');
+        return {
+          id: Number(eqRow.id),
+          exam_id: eqRow.exam_id !== null && eqRow.exam_id !== undefined ? Number(eqRow.exam_id) : null,
+          exam_name: eqRow.exam_name ? String(eqRow.exam_name) : null,
+          practice_file_id:
+            eqRow.practice_file_id !== null && eqRow.practice_file_id !== undefined
+              ? Number(eqRow.practice_file_id)
+              : null,
+          practice_file_title: eqRow.practice_file_title ? String(eqRow.practice_file_title) : null,
+          question_number:
+            eqRow.question_number !== null && eqRow.question_number !== undefined
+              ? Number(eqRow.question_number)
+              : null,
+          area: eqRow.area ? String(eqRow.area) : null,
+          syllabus_key: sylKey,
+          topic_title: topicTitle,
+          difficulty: String(eqRow.difficulty || 'media') as 'facil' | 'media' | 'dificil',
+          difficulty_score: Number(eqRow.difficulty_score ?? 50),
+          statement: stmt.slice(0, 220),
+          is_correct: eqRow.is_correct !== null && eqRow.is_correct !== undefined ? Number(eqRow.is_correct) : null,
+          snippet: makeSnippet(
+            [stmt, eqRow.support_text as string | null, topicTitle],
+            matchesSearch([eqRow.question_number, topicTitle, eqRow.exam_name], qNorm, tokens),
+            qNorm,
+            tokens
+          ),
+        };
+      });
+
     res.json({
       subjects,
       essays,
@@ -768,6 +840,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       checkins,
       study_sessions,
       day_offs,
+      exam_questions,
     });
   });
 
@@ -788,6 +861,8 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     errors: { table: 'errors', labelCol: 'topic', typeLabel: 'Erro' },
     practice_log: { table: 'practice_log', labelCol: 'source_label', typeLabel: 'Prática de questões' },
     library_items: { table: 'library_items', labelCol: 'title', typeLabel: 'Biblioteca' },
+    exam_questions: { table: 'exam_questions', labelCol: 'statement', typeLabel: 'Questão transcrita' },
+    practice_files: { table: 'practice_files', labelCol: 'title', typeLabel: 'Lista/arquivo de questões' },
   };
 
   router.get('/trash', (_req, res) => {
@@ -3108,6 +3183,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         paceStats,
         dayOffStats,
         questionStreakSummary: questionStreakPayload.summary,
+        questionBankSummary: buildQuestionBankStats(db),
         errorStats: {
           total: errorRows.length,
           dueToday,

@@ -30,10 +30,12 @@ import {
   detectFuvestEliminations,
   getEnemDefaultDayComposition,
   getExamBlockMeta,
+  getQuestionPedagogicalLabel,
   SUBJECT_COLOR_PALETTE,
 } from '../../rules.ts';
 import { computeSm2Next, DEFAULT_EASE_FACTOR, mapQualityToSrsRating } from '../../srs.ts';
 import { buildExamDiagnostics } from '../../examAnalytics.ts';
+import { ALL_SYLLABUS_TOPICS } from '../../syllabusData.ts';
 import type {
   Axis,
   ErrorFile,
@@ -43,6 +45,7 @@ import type {
   ExamArea,
   ExamBlock,
   ExamBoard,
+  QuestionDifficulty,
   ExamDiscursiveItem,
   FuvestDay2Type,
   FuvestEssayRubric,
@@ -88,9 +91,13 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
             ? (db.prepare('SELECT path, original_name, mime FROM content_review_files WHERE id = ?').get(id) as
                 | { path: string; original_name: string; mime: string }
                 | undefined)
-            : (db.prepare('SELECT path, original_name, mime FROM essay_files WHERE id = ?').get(id) as
-                | { path: string; original_name: string; mime: string }
-                | undefined);
+            : kind === 'practice'
+              ? (db.prepare('SELECT path, original_name, mime FROM practice_files WHERE id = ? AND deleted_at IS NULL').get(id) as
+                  | { path: string; original_name: string; mime: string }
+                  | undefined)
+              : (db.prepare('SELECT path, original_name, mime FROM essay_files WHERE id = ?').get(id) as
+                  | { path: string; original_name: string; mime: string }
+                  | undefined);
 
     if (!row) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Arquivo não encontrado' } });
@@ -919,6 +926,15 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       discursive_items: discursiveItems,
       files,
       splits,
+      official_answers: (() => {
+        if (!exam.official_answers_json || typeof exam.official_answers_json !== 'string') return null;
+        try {
+          const parsed = JSON.parse(exam.official_answers_json);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch {
+          return null;
+        }
+      })(),
       essay_total: essayTotal,
       essay: hydratedEssay,
       total_correct: totalCorrect,
@@ -2477,7 +2493,15 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     return 'ENEM';
   };
 
-  const hydrateErrorRow = (row: Record<string, unknown>, rolloverHour: number, filesMap?: Map<number, ErrorFile[]>) => {
+  const hydrateErrorRow = (
+    row: Record<string, unknown>,
+    rolloverHour: number,
+    filesMap?: Map<number, ErrorFile[]>,
+    linkedQuestionMap?: Map<
+      number,
+      { id: number; difficulty: QuestionDifficulty; difficulty_score: number; is_correct: number | null; is_guess: number }
+    >
+  ) => {
     const id = Number(row.id);
     const area = String(row.area || 'MT');
     const board = deriveBoardFromAreaAndExam(
@@ -2490,6 +2514,14 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const files =
       filesMap?.get(id) ??
       (db.prepare('SELECT * FROM error_files WHERE error_id = ? ORDER BY id ASC').all(id) as ErrorFile[]);
+    const linkedQ = linkedQuestionMap?.get(id) ?? null;
+    const ped = linkedQ
+      ? getQuestionPedagogicalLabel({
+          difficulty: linkedQ.difficulty,
+          isCorrect: linkedQ.is_correct,
+          isGuess: linkedQ.is_guess,
+        })
+      : null;
     return {
       ...row,
       board,
@@ -2510,6 +2542,10 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
         row.mentor_level !== null && row.mentor_level !== undefined ? Number(row.mentor_level) : null,
       why_wrong: row.why_wrong ? String(row.why_wrong) : null,
       key_insight: row.key_insight ? String(row.key_insight) : null,
+      question_id: linkedQ ? linkedQ.id : null,
+      question_difficulty: linkedQ ? linkedQ.difficulty : null,
+      question_difficulty_score: linkedQ ? linkedQ.difficulty_score : null,
+      pedagogical_label: ped?.label ?? null,
       files,
     };
   };
@@ -2528,7 +2564,23 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
          WHERE e.id = ?`
       )
       .get(id) as Record<string, unknown> | undefined;
-    return row ? hydrateErrorRow(row, rollover) : null;
+    if (!row) return null;
+    const qRow = db
+      .prepare(
+        `SELECT id, error_id, difficulty, difficulty_score, is_correct, is_guess
+         FROM exam_questions
+         WHERE error_id = ? AND deleted_at IS NULL
+         ORDER BY id DESC LIMIT 1`
+      )
+      .get(id) as
+      | { id: number; error_id: number; difficulty: QuestionDifficulty; difficulty_score: number; is_correct: number | null; is_guess: number }
+      | undefined;
+    const qMap = new Map<
+      number,
+      { id: number; difficulty: QuestionDifficulty; difficulty_score: number; is_correct: number | null; is_guess: number }
+    >();
+    if (qRow) qMap.set(id, qRow);
+    return hydrateErrorRow(row, rollover, undefined, qMap);
   };
 
   router.get('/errors', (_req, res) => {
@@ -2553,7 +2605,29 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       list.push(f);
       filesMap.set(f.error_id, list);
     }
-    res.json(rows.map((r) => hydrateErrorRow(r, rollover, filesMap)));
+    const qRows = db
+      .prepare(
+        `SELECT id, error_id, difficulty, difficulty_score, is_correct, is_guess
+         FROM exam_questions
+         WHERE deleted_at IS NULL AND error_id IS NOT NULL
+         ORDER BY id ASC`
+      )
+      .all() as Array<{
+      id: number;
+      error_id: number;
+      difficulty: QuestionDifficulty;
+      difficulty_score: number;
+      is_correct: number | null;
+      is_guess: number;
+    }>;
+    const qMap = new Map<
+      number,
+      { id: number; difficulty: QuestionDifficulty; difficulty_score: number; is_correct: number | null; is_guess: number }
+    >();
+    for (const qr of qRows) {
+      qMap.set(Number(qr.error_id), qr);
+    }
+    res.json(rows.map((r) => hydrateErrorRow(r, rollover, filesMap, qMap)));
   });
 
   router.get('/errors/pending-from-exams', (_req, res) => {
@@ -2771,10 +2845,11 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
             questionNumber: z.coerce.number().int().min(1).max(300),
             itemLabel: z.string().max(20).optional(),
             choice: z.string().optional(),
+            question_id: z.coerce.number().int().positive().nullable().optional(),
             topic: z.string().max(200).optional(),
             syllabus_key: z.string().max(160).nullable().optional(),
             reason: z.enum(['desatencao', 'lacuna', 'tempo', 'interpretacao']).optional(),
-            question_note: z.string().max(2000).nullable().optional(),
+            question_note: z.string().max(4000).nullable().optional(),
             action_plan: z.string().max(2000).nullable().optional(),
           })
         )
@@ -2806,39 +2881,128 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const resolvedBoard = deriveBoardFromAreaAndExam(d.area, d.board ?? null, linkedExamBoard);
     const resolvedDate = d.error_date ?? linkedExamDate ?? today;
 
+    const topicLookup = new Map(ALL_SYLLABUS_TOPICS.map((t) => [t.key, t]));
+
     const tx = db.transaction(() => {
       const ins = db.prepare(
         `INSERT INTO errors (
           origin, exam_id, board, area, subject_id, topic, question_number, syllabus_key,
           reason, question_note, action_plan, resolution, error_date, resolved,
-          reviewed, next_review_date, review_interval_days, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, 0, 0, ?, 1, ?, ?)`
+          is_careless_easy, reviewed, next_review_date, review_interval_days, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, 0, ?, 1, ?, ?)`
       );
+      const findQuestionById = db.prepare(
+        'SELECT id, syllabus_key, statement, support_text, alternatives_json, official_answer, difficulty, visual_description, error_id FROM exam_questions WHERE id = ? AND deleted_at IS NULL LIMIT 1'
+      );
+      const findQuestionByExamNum = db.prepare(
+        'SELECT id, syllabus_key, statement, support_text, alternatives_json, official_answer, difficulty, visual_description, error_id FROM exam_questions WHERE exam_id = ? AND question_number = ? AND deleted_at IS NULL LIMIT 1'
+      );
+      const linkQuestionStmt = db.prepare(
+        `UPDATE exam_questions
+         SET error_id = ?,
+             my_answer = COALESCE(my_answer, ?),
+             is_correct = CASE WHEN COALESCE(my_answer, ?) IS NOT NULL AND official_answer IS NOT NULL AND is_annulled = 0
+               THEN CASE WHEN COALESCE(my_answer, ?) = official_answer THEN 1 ELSE 0 END
+               ELSE COALESCE(is_correct, 0) END,
+             updated_at = ?
+         WHERE id = ?`
+      );
+
       for (const item of d.items) {
+        const matchedQ = (
+          item.question_id
+            ? findQuestionById.get(item.question_id)
+            : d.exam_id
+              ? findQuestionByExamNum.get(d.exam_id, item.questionNumber)
+              : undefined
+        ) as
+          | {
+              id: number;
+              syllabus_key: string | null;
+              statement: string;
+              support_text: string | null;
+              alternatives_json: string | null;
+              official_answer: string | null;
+              difficulty: string | null;
+              visual_description: string | null;
+              error_id: number | null;
+            }
+          | undefined;
+
         const qLabel = item.itemLabel?.trim() || `Q.${String(item.questionNumber).padStart(2, '0')}`;
-        const topic = item.topic?.trim()
-          ? (item.topic.includes('Q.') ? item.topic.trim() : `${item.topic.trim()} (${qLabel})`)
+        const resolvedSyllabusKey = item.syllabus_key ?? matchedQ?.syllabus_key ?? null;
+        const resolvedTopicMeta = resolvedSyllabusKey ? topicLookup.get(resolvedSyllabusKey) : undefined;
+        const baseTopic = item.topic?.trim() || resolvedTopicMeta?.title || '';
+        const topic = baseTopic
+          ? baseTopic.includes('Q.')
+            ? baseTopic
+            : `${baseTopic} (${qLabel})`
           : `Questão ${qLabel.replace(/^Q\./, '')} (${getExamBlockMeta(d.area).short})`;
+
+        let autoNote = '';
+        if (matchedQ?.statement) {
+          const parts: string[] = [];
+          if (item.choice || matchedQ.official_answer) {
+            const metaLine = [
+              item.choice ? `Marcada: ${item.choice}` : null,
+              matchedQ.official_answer ? `Gabarito: ${matchedQ.official_answer}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            if (metaLine) parts.push(metaLine);
+          }
+          if (matchedQ.support_text) {
+            parts.push(matchedQ.support_text.trim().slice(0, 600));
+          }
+          if (matchedQ.visual_description) {
+            parts.push(`[Recurso visual] ${matchedQ.visual_description.trim().slice(0, 300)}`);
+          }
+          parts.push(matchedQ.statement.trim().slice(0, 1200));
+          if (matchedQ.alternatives_json) {
+            try {
+              const alts = JSON.parse(matchedQ.alternatives_json) as Array<{ letter: string; text: string }>;
+              if (Array.isArray(alts) && alts.length > 0) {
+                parts.push(alts.map((a) => `${a.letter}) ${a.text}`).join('\n').slice(0, 900));
+              }
+            } catch {
+              // ignore
+            }
+          }
+          autoNote = parts.join('\n\n').slice(0, 3800);
+        }
+
         const note =
           item.question_note?.trim() ||
+          autoNote ||
           (item.choice ? `Alternativa marcada no gabarito: ${item.choice}` : null);
         const actionPlan = item.action_plan?.trim() || d.defaultActionPlan?.trim() || null;
-        ins.run(
+        const isCarelessEasy = matchedQ?.difficulty === 'facil' ? 1 : 0;
+
+        const errInfo = ins.run(
           d.origin,
           d.exam_id ?? null,
           resolvedBoard,
           d.area,
           topic,
           item.questionNumber,
-          item.syllabus_key ?? null,
+          resolvedSyllabusKey,
           item.reason || d.defaultReason || 'lacuna',
           note,
           actionPlan,
           resolvedDate,
+          isCarelessEasy,
           nextReview,
           now,
           now
         );
+
+        const newErrorId = Number(errInfo.lastInsertRowid);
+        if (matchedQ) {
+          const choiceUpper = item.choice ? String(item.choice).toUpperCase() : null;
+          const validChoice =
+            choiceUpper && ['A', 'B', 'C', 'D', 'E'].includes(choiceUpper) ? choiceUpper : null;
+          linkQuestionStmt.run(newErrorId, validChoice, validChoice, validChoice, now, matchedQ.id);
+        }
       }
       logActivity(db, 'error', d.exam_id ?? null, 'create', `${d.items.length} erro(s) enviados do gabarito (${getExamBlockMeta(d.area).short})`);
     });
@@ -3373,6 +3537,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     const tables = [
       'study_sessions', 'reading_session_details', 'running_timer', 'tasks', 'task_occurrences', 'events', 'day_offs', 'study_checkins',
       'essay_repertoires', 'repertoire_reviews', 'repertoires', 'essays', 'essay_files', 'essay_graders',
+      'exam_question_jobs', 'exam_questions', 'exam_question_supports', 'practice_files',
       'exam_discursive_items', 'exams', 'exam_blocks', 'exam_files', 'exam_splits', 'exam_sessions',
       'book_highlights', 'book_progress_events', 'books', 'reading_purposes', 'axis_topics', 'axes',
       'errors', 'syllabus_progress', 'practice_log', 'weekly_schedule_entries', 'weekly_schedule_templates', 'question_streak_days', 'question_streak_goals', 'goals', 'library_items', 'activity_log', 'enem_years_config',
@@ -3416,6 +3581,10 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       'essays',
       'essay_files',
       'essay_graders',
+      'exam_question_jobs',
+      'exam_questions',
+      'exam_question_supports',
+      'practice_files',
       'exam_discursive_items',
       'exams',
       'exam_blocks',

@@ -182,11 +182,24 @@ function getDueReviewsCounts(db: DbLike, todayIso: string) {
     )?.c ?? 0
   );
 
+  const contentReviewsDue = Number(
+    (
+      db
+        .prepare(
+          `SELECT COUNT(*) as c FROM content_reviews
+           WHERE deleted_at IS NULL AND COALESCE(status, 'ativo') = 'ativo'
+             AND (next_review_date IS NULL OR next_review_date <= ?)`
+        )
+        .get(todayIso) as { c: number }
+    )?.c ?? 0
+  );
+
   return {
     total: flashcardsDue + errorsDue + repertoiresDue,
     flashcardsDue,
     errorsDue,
     repertoiresDue,
+    contentReviewsDue,
   };
 }
 
@@ -283,6 +296,22 @@ function computeTopicPrioritiesForConfig(
     RED: config.weight_red,
   };
 
+  const easyWrongRows = db
+    .prepare(
+      `SELECT eq.syllabus_key, COUNT(*) as easy_wrong
+       FROM exam_questions eq
+       LEFT JOIN exams e ON e.id = eq.exam_id
+       LEFT JOIN exam_sessions es ON es.id = e.session_id
+       WHERE eq.deleted_at IS NULL
+         AND eq.syllabus_key IS NOT NULL
+         AND eq.difficulty = 'facil'
+         AND eq.is_correct = 0
+         AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))
+       GROUP BY eq.syllabus_key`
+    )
+    .all() as Array<{ syllabus_key: string; easy_wrong: number }>;
+  const easyWrongMap = new Map(easyWrongRows.map((r) => [String(r.syllabus_key), Number(r.easy_wrong || 0)]));
+
   const boardTopics = ALL_SYLLABUS_TOPICS.filter((t) => t.board === config.board);
   const scored = boardTopics.map((topic) => {
     const mastery = computeTopicMastery({
@@ -306,6 +335,7 @@ function computeTopicPrioritiesForConfig(
       weights,
       areaAccuracyPct,
       daysToExam,
+      easyWrongCount: easyWrongMap.get(topic.key) ?? 0,
     });
   });
 
@@ -517,6 +547,7 @@ export function buildPlannerOverview(db: DbLike, weekStartInput?: string | null)
       flashcardsDue: dueReviewCounts.flashcardsDue,
       errorsDue: dueReviewCounts.errorsDue,
       repertoiresDue: dueReviewCounts.repertoiresDue,
+      contentReviewsDue: dueReviewCounts.contentReviewsDue,
     },
     weekCompliance: {
       totalBlocks: activeBlocks.length,

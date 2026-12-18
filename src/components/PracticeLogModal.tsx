@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckSquare, ChevronDown, ChevronUp, Edit3, History, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, CheckSquare, ChevronDown, ChevronUp, Edit3, History, Plus, Trash2, Upload, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { computeStudyDay, formatDateBR } from '../shared/rules';
-import type { PracticeLog, PracticeSource, Subject } from '../shared/types';
+import type { PracticeFile, PracticeLog, PracticeSource, Subject } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
 import { LiquidDatePicker } from './LiquidDatePicker';
 import { LiquidSelect } from './LiquidSelect';
 import { SegmentedPills, SpringModal } from './MotionPrimitives';
+import { QuestionBankPanel } from './QuestionBankPanel';
 import { TopicSelector, findSyllabusTopic, matchTopicToEnemArea } from './TopicSelector';
 
 const SOURCE_OPTIONS: Array<{ value: PracticeSource; label: string }> = [
@@ -23,9 +24,14 @@ export function PracticeLogModal() {
   const rolloverHour = Number(settings.rolloverHour ?? 5);
 
   const [open, setOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'log' | 'history'>('log');
+  const [activeTab, setActiveTab] = useState<'log' | 'history' | 'bank'>('log');
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [logs, setLogs] = useState<PracticeLog[]>([]);
+  const [practiceFiles, setPracticeFiles] = useState<PracticeFile[]>([]);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [autoTranscribeAvulsas, setAutoTranscribeAvulsas] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.localStorage.getItem('eh_qb_autotranscribe_avulsas') === '1' : false
+  );
   const [loadingLogs, setLoadingLogs] = useState(false);
 
   // Quick capture form
@@ -60,12 +66,14 @@ export function PracticeLogModal() {
   const loadData = async () => {
     setLoadingLogs(true);
     try {
-      const [subs, list] = await Promise.all([
+      const [subs, list, files] = await Promise.all([
         api.get<Subject[]>('/subjects'),
         api.get<PracticeLog[]>('/practice'),
+        api.get<PracticeFile[]>('/practice-files').catch(() => [] as PracticeFile[]),
       ]);
       setSubjects(Array.isArray(subs) ? subs : []);
       setLogs(Array.isArray(list) ? list : []);
+      setPracticeFiles(Array.isArray(files) ? files : []);
     } catch {
       // keep UI calm
     } finally {
@@ -298,6 +306,7 @@ export function PracticeLogModal() {
             options={[
               { value: 'log' as const, label: 'Registrar agora', icon: <Plus className="w-3.5 h-3.5" /> },
               { value: 'history' as const, label: `Histórico (${logs.length})`, icon: <History className="w-3.5 h-3.5" /> },
+              { value: 'bank' as const, label: `Anexos & Banco (${practiceFiles.length})`, icon: <BookOpen className="w-3.5 h-3.5" /> },
             ]}
           />
         </div>
@@ -576,7 +585,7 @@ export function PracticeLogModal() {
               </button>
             </div>
           </form>
-        ) : (
+        ) : activeTab === 'history' ? (
           <div className="space-y-2.5 max-h-[58vh] overflow-y-auto pr-1">
             {loadingLogs ? (
               <p className="py-8 text-center text-xs text-[var(--text-tertiary)]">Carregando histórico...</p>
@@ -691,6 +700,86 @@ export function PracticeLogModal() {
                 );
               })
             )}
+          </div>
+        ) : (
+          <div className="space-y-3 max-h-[62vh] overflow-y-auto pr-1">
+            <div className="rounded-xl bg-[var(--surface-2)]/65 border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-[var(--text-secondary)]">
+                Anexe PDF ou imagem desta bateria de questões para transcrever localmente.
+              </span>
+              <label className="cursor-pointer px-3 py-1.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingFile ? 'Enviando...' : 'Anexar arquivo'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
+                  multiple
+                  disabled={uploadingFile}
+                  onChange={async (e) => {
+                    const fList = e.target.files;
+                    if (!fList || fList.length === 0) return;
+                    setUploadingFile(true);
+                    const fd = new FormData();
+                    Array.from(fList).forEach((f) => fd.append('files', f));
+                    fd.append('kind', 'lista');
+                    if (syllabusKey) fd.append('syllabus_key', syllabusKey);
+                    if (subjectId) fd.append('subject_id', String(subjectId));
+                    try {
+                      const created = await api.upload<PracticeFile[]>('/practice-files', fd);
+                      await loadData();
+                      bumpData();
+                      pushToast({ message: 'Arquivo anexado!', tone: 'success' });
+                      if (autoTranscribeAvulsas && Array.isArray(created)) {
+                        for (const pf of created) {
+                          if (pf?.id) {
+                            try {
+                              await api.post(`/question-transcribe/practice_file/${pf.id}`, {});
+                              pushToast({ message: 'Transcrição com Gemini iniciada!', tone: 'info' });
+                            } catch (transErr) {
+                              pushToast({
+                                message:
+                                  transErr instanceof ApiError
+                                    ? transErr.message
+                                    : 'Não foi possível iniciar a transcrição com Gemini.',
+                                tone: 'error',
+                              });
+                            }
+                          }
+                        }
+                      }
+                    } catch (err) {
+                      pushToast({
+                        message: err instanceof ApiError ? err.message : 'Falha ao enviar arquivo.',
+                        tone: 'error',
+                      });
+                    } finally {
+                      setUploadingFile(false);
+                      e.target.value = '';
+                    }
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <QuestionBankPanel
+              compact
+              practiceFiles={practiceFiles}
+              syllabusKey={syllabusKey ?? undefined}
+              autoTranscribeEnabled={autoTranscribeAvulsas}
+              onToggleAutoTranscribe={(next) => {
+                setAutoTranscribeAvulsas(next);
+                try {
+                  window.localStorage.setItem('eh_qb_autotranscribe_avulsas', next ? '1' : '0');
+                } catch {
+                  // ignore
+                }
+              }}
+              onQuestionsChanged={() => {
+                void loadData();
+              }}
+              title="Questões avulsas transcritas"
+            />
           </div>
         )}
       </div>

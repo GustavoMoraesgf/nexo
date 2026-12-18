@@ -49,7 +49,7 @@ import {
   PolarAngleAxis,
   Radar,
 } from 'recharts';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { ApiFileAnchor, ApiFileIframe, ApiFileImage } from '../lib/localFiles';
 import { ColorPicker } from '../components/ColorPicker';
 import { LiquidDatePicker } from '../components/LiquidDatePicker';
@@ -63,6 +63,7 @@ import { ExamDiagnosticsOverview, ExamPostDiagnosticsCard } from '../components/
 import { FuvestFinalScoreCalculator } from '../components/FuvestFinalScoreCalculator';
 import { FuvestDiscursiveEditor } from '../components/FuvestDiscursiveEditor';
 import { MentorCorrectionCard } from '../components/mentor/MentorCorrectionCard';
+import { QuestionBankPanel } from '../components/QuestionBankPanel';
 import { MentorCorrectionWizard } from '../components/mentor/MentorCorrectionWizard';
 import {
   ALL_EXAM_BLOCK_META,
@@ -91,6 +92,7 @@ import {
   getEnemAccuracyLevel,
   getExamBlockMeta,
   getExamBlockQuestionStart,
+  getQuestionDifficultyMeta,
   summarizeGabarito,
   summarizeUniRvVfGabarito,
 } from '../shared/rules';
@@ -109,6 +111,8 @@ import {
   type ExamDeliveryMode,
   type ExamDiagnosticsPayload,
   type ExamFile,
+  type ExamQuestion,
+  type ExamQuestionJob,
   type ExamSession,
   type ForeignLanguageChoice,
   type FuvestDay2Type,
@@ -117,6 +121,7 @@ import {
   type FuvestPhase,
   type GabaritoChoice,
   type GabaritoMap,
+  type QuestionDifficulty,
   type Repertoire,
   type UfgBookletType,
   type UfgPastEdition,
@@ -143,6 +148,8 @@ interface GabaritoWrongItem {
   syllabus_key?: string | null;
   reason?: ErrorNote['reason'];
   action_plan?: string | null;
+  question_id?: number | null;
+  question_note?: string | null;
 }
 
 interface GabaritoWrongBatchPayload {
@@ -639,11 +646,99 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     Array.from(files).forEach((f) => fd.append('files', f));
     fd.append('kind', kind);
     try {
-      await api.upload(`/exams/${examId}/files`, fd);
+      const inserted = await api.upload<ExamFile[]>(`/exams/${examId}/files`, fd);
       const refreshed = await api.get<Exam>(`/exams/${examId}`);
       if (selectedExam?.id === examId) setSelectedExam(refreshed);
       bumpData();
       pushToast({ message: 'Arquivo anexado à prova!', tone: 'success' });
+
+      const board = (refreshed.exam_board ?? 'ENEM').toUpperCase();
+      const isSupportedBoard = board !== 'UNIRV' && board !== 'UFG' && board !== 'FUVEST';
+      const isPastEnem = Boolean(refreshed.enem_year) || refreshed.session_kind === 'enem_past';
+      const storageKey = isPastEnem ? 'eh_qb_autotranscribe_enem' : 'eh_qb_autotranscribe_simulados';
+      const defaultOn = isPastEnem ? '1' : '0';
+      const autoEnabled =
+        typeof window !== 'undefined'
+          ? (window.localStorage.getItem(storageKey) ?? defaultOn) === '1'
+          : defaultOn === '1';
+
+      // Gabaritos oficiais em provas suportadas são sempre extraídos imediatamente para alimentar o cartão de respostas
+      const shouldProcess =
+        isSupportedBoard &&
+        Array.isArray(inserted) &&
+        inserted.length > 0 &&
+        (kind === 'gabarito' || (autoEnabled && kind === 'prova'));
+
+      if (shouldProcess) {
+        const queuedIds: number[] = [];
+        for (const fRow of inserted) {
+          if (fRow?.id) {
+            try {
+              await api.post(`/question-transcribe/exam_file/${fRow.id}`, {
+                foreign_language: refreshed.foreign_language ?? null,
+              });
+              queuedIds.push(fRow.id);
+            } catch (transErr) {
+              pushToast({
+                message:
+                  transErr instanceof ApiError
+                    ? transErr.message
+                    : 'Não foi possível iniciar a transcrição com Gemini.',
+                tone: 'error',
+              });
+            }
+          }
+        }
+
+        if (queuedIds.length > 0) {
+          bumpData();
+          pushToast({
+            message:
+              kind === 'gabarito'
+                ? 'Extraindo gabarito oficial com Gemini para o cartão de respostas...'
+                : 'Transcrição com Gemini iniciada em segundo plano.',
+            tone: 'info',
+          });
+
+          void (async () => {
+            const pending = new Set(queuedIds);
+            const errors: string[] = [];
+            for (let attempt = 0; attempt < 90 && pending.size > 0; attempt++) {
+              await new Promise((r) => setTimeout(r, 1500));
+              for (const fid of Array.from(pending)) {
+                try {
+                  const st = await api.get<{ job: ExamQuestionJob | null }>(
+                    `/question-transcribe/status/${fid}?kind=exam_file`
+                  );
+                  if (!st.job || st.job.status === 'done' || st.job.status === 'error') {
+                    if (st.job?.status === 'error') {
+                      errors.push(st.job.error_message || 'Falha ao processar anexo com Gemini.');
+                    }
+                    pending.delete(fid);
+                  }
+                } catch {
+                  pending.delete(fid);
+                }
+              }
+            }
+            try {
+              const latest = await api.get<Exam>(`/exams/${examId}`);
+              setSelectedExam((prev) => (prev?.id === examId ? latest : prev));
+              bumpData();
+              if (errors.length > 0) {
+                pushToast({ message: errors[0], tone: 'error' });
+              } else if (kind === 'gabarito') {
+                pushToast({
+                  message: 'Gabarito oficial extraído e aplicado ao cartão de respostas!',
+                  tone: 'success',
+                });
+              }
+            } catch {
+              // ignore silent background refresh
+            }
+          })();
+        }
+      }
     } catch (err) {
       pushToast({ message: (err as Error).message, tone: 'error' });
     }
@@ -3500,9 +3595,26 @@ const QUICK_ERROR_REASON_LABEL: Record<ErrorNote['reason'], string> = {
   tempo: 'Tempo',
 };
 
+function formatQuestionNoteFromExamQuestion(eq: ExamQuestion, markedChoice?: GabaritoChoice): string {
+  const parts: string[] = [];
+  const statusBits: string[] = [];
+  if (markedChoice) statusBits.push(`Marcada: ${markedChoice}`);
+  if (eq.official_answer) statusBits.push(`Gabarito: ${eq.official_answer}`);
+  if (eq.is_annulled) statusBits.push('Anulada');
+  if (statusBits.length > 0) parts.push(statusBits.join(' · '));
+  if (eq.support_text?.trim()) parts.push(eq.support_text.trim());
+  if (eq.visual_description?.trim()) parts.push(`[Figura/Gráfico] ${eq.visual_description.trim()}`);
+  if (eq.statement?.trim()) parts.push(eq.statement.trim());
+  if (eq.alternatives && eq.alternatives.length > 0) {
+    parts.push(eq.alternatives.map((a) => `${a.letter}) ${a.text}`).join('\n'));
+  }
+  return parts.join('\n\n').slice(0, 3900);
+}
+
 function QuickBatchErrorsModal({
   open,
   onClose,
+  examId,
   area,
   board,
   wrongItems,
@@ -3510,6 +3622,7 @@ function QuickBatchErrorsModal({
 }: {
   open: boolean;
   onClose: () => void;
+  examId?: number;
   area: ExamArea;
   board: ExamBoard;
   wrongItems: Array<{ questionNumber: number; itemLabel?: string; choice?: GabaritoChoice }>;
@@ -3520,6 +3633,7 @@ function QuickBatchErrorsModal({
   const datalistId = `quick-err-topics-${area}-${board}`;
   const [defaultReason, setDefaultReason] = useState<ErrorNote['reason']>('lacuna');
   const [defaultActionPlan, setDefaultActionPlan] = useState('');
+  const [expandedNoteKeys, setExpandedNoteKeys] = useState<Record<string, boolean>>({});
   const [rows, setRows] = useState<
     Array<{
       key: string;
@@ -3530,14 +3644,20 @@ function QuickBatchErrorsModal({
       syllabus_key: string | null;
       reason: ErrorNote['reason'] | '';
       action_plan: string;
+      question_id: number | null;
+      question_note: string;
+      official_answer: string | null;
+      hasLinkedStatement: boolean;
     }>
   >([]);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setDefaultReason('lacuna');
     setDefaultActionPlan('');
+    setExpandedNoteKeys({});
     setRows(
       wrongItems.map((w, idx) => ({
         key: `${w.questionNumber}-${w.itemLabel || idx}`,
@@ -3548,9 +3668,56 @@ function QuickBatchErrorsModal({
         syllabus_key: null,
         reason: '',
         action_plan: '',
+        question_id: null,
+        question_note: '',
+        official_answer: null,
+        hasLinkedStatement: false,
       }))
     );
-  }, [open, wrongItems]);
+
+    if (examId) {
+      api
+        .get<{ questions?: ExamQuestion[] } | ExamQuestion[]>(`/exams/${examId}/questions`)
+        .then((res) => {
+          const examQuestions = Array.isArray(res) ? res : (res?.questions ?? []);
+          if (!active || !Array.isArray(examQuestions)) return;
+          const byNumber = new Map<number, ExamQuestion>();
+          for (const eq of examQuestions) {
+            if (typeof eq.question_number === 'number' && !byNumber.has(eq.question_number)) {
+              byNumber.set(eq.question_number, eq);
+            }
+          }
+          setRows((prev) =>
+            prev.map((row) => {
+              const matched = byNumber.get(row.questionNumber);
+              if (!matched) return row;
+              const note = formatQuestionNoteFromExamQuestion(matched, row.choice);
+              return {
+                ...row,
+                question_id: matched.id,
+                topic: row.topic || matched.topic_title || '',
+                syllabus_key: row.syllabus_key || matched.syllabus_key || null,
+                question_note: row.question_note || note,
+                official_answer: matched.official_answer ?? null,
+                hasLinkedStatement: Boolean(matched.statement?.trim() || matched.support_text?.trim()),
+              };
+            })
+          );
+        })
+        .catch(() => {
+          // Bancos não habilitados ou sem prova anexada ignoram silenciosamente
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [open, examId, wrongItems]);
+
+  const linkedCount = useMemo(
+    () => rows.filter((r) => r.hasLinkedStatement || Boolean(r.question_note.trim())).length,
+    [rows]
+  );
 
   const handleTopicChange = (index: number, nextTopic: string) => {
     const matched = suggestions.find((s) => s.title.toLowerCase() === nextTopic.trim().toLowerCase());
@@ -3573,10 +3740,14 @@ function QuickBatchErrorsModal({
       await onSubmit({
         defaultReason,
         defaultActionPlan: defaultActionPlan.trim() || undefined,
-        items: wrongItems.map((w) => ({
-          questionNumber: w.questionNumber,
-          itemLabel: w.itemLabel,
-          choice: w.choice,
+        items: rows.map((r) => ({
+          questionNumber: r.questionNumber,
+          itemLabel: r.itemLabel,
+          choice: r.choice,
+          topic: r.topic.trim() || undefined,
+          syllabus_key: r.syllabus_key,
+          question_id: r.question_id,
+          question_note: r.question_note.trim() || null,
           reason: defaultReason,
           action_plan: defaultActionPlan.trim() || null,
         })),
@@ -3599,6 +3770,8 @@ function QuickBatchErrorsModal({
           choice: r.choice,
           topic: r.topic.trim() || undefined,
           syllabus_key: r.syllabus_key,
+          question_id: r.question_id,
+          question_note: r.question_note.trim() || null,
           reason: r.reason || defaultReason,
           action_plan: r.action_plan.trim() || defaultActionPlan.trim() || null,
         })),
@@ -3618,9 +3791,17 @@ function QuickBatchErrorsModal({
       panelClassName="w-full max-w-3xl rounded-[24px] liquid-modal p-6 space-y-4 max-h-[90vh] overflow-y-auto"
     >
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-display font-bold">
-          Catalogar {wrongItems.length} erro(s) · {areaMeta.short} ({board})
-        </h3>
+        <div>
+          <h3 className="text-base font-display font-bold">
+            Catalogar {wrongItems.length} erro(s) · {areaMeta.short} ({board})
+          </h3>
+          {linkedCount > 0 && (
+            <p className="text-[11px] text-[var(--semantic-success)] font-medium mt-0.5 flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              {linkedCount} de {rows.length} questão(ões) já puxaram enunciado e tópico da prova anexada.
+            </p>
+          )}
+        </div>
         <button
           type="button"
           onClick={onClose}
@@ -3642,7 +3823,7 @@ function QuickBatchErrorsModal({
             <div>
               <p className="text-xs font-semibold text-[var(--text-primary)]">Padrão rápido para todo o bloco</p>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Envie todos em 1 clique ou detalhe o assunto e a causa de cada questão abaixo.
+                Envie todos em 1 clique (já levando enunciado e assunto puxados) ou ajuste cada questão abaixo.
               </p>
             </div>
             <button
@@ -3683,57 +3864,100 @@ function QuickBatchErrorsModal({
         <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
           {rows.map((r, idx) => {
             const label = r.itemLabel || `Q.${String(r.questionNumber).padStart(2, '0')}`;
+            const isNoteExpanded = Boolean(expandedNoteKeys[r.key]);
             return (
               <div
                 key={r.key}
-                className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center text-xs"
+                className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-3 space-y-2 text-xs"
               >
-                <div className="md:col-span-2 flex items-center gap-2 font-mono-tabular">
-                  <span className="font-bold text-[var(--text-primary)]">{label}</span>
-                  {r.choice && (
-                    <span className="text-[11px] text-[var(--text-tertiary)]">({r.choice})</span>
-                  )}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-1.5 font-mono-tabular">
+                    <span className="font-bold text-[var(--text-primary)]">{label}</span>
+                    {r.choice && (
+                      <span className="text-[11px] text-[var(--semantic-error)] font-semibold">
+                        ({r.choice}{r.official_answer ? `→${r.official_answer}` : ''})
+                      </span>
+                    )}
+                  </div>
+                  <div className="md:col-span-4">
+                    <input
+                      type="text"
+                      list={datalistId}
+                      value={r.topic}
+                      onChange={(e) => handleTopicChange(idx, e.target.value)}
+                      placeholder="Assunto (sugestões do edital)"
+                      aria-label={`Assunto da ${label}`}
+                      className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <LiquidSelect
+                      compact
+                      ariaLabel={`Causa da ${label}`}
+                      value={r.reason}
+                      onChange={(nextVal) => {
+                        const val = nextVal as ErrorNote['reason'] | '';
+                        setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, reason: val } : row)));
+                      }}
+                      options={[
+                        { value: '', label: `Usar padrão (${QUICK_ERROR_REASON_LABEL[defaultReason]})` },
+                        ...QUICK_ERROR_REASON_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+                      ]}
+                      className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <input
+                      type="text"
+                      value={r.action_plan}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, action_plan: val } : row)));
+                      }}
+                      placeholder="Plano de melhoria..."
+                      aria-label={`Plano de melhoria da ${label}`}
+                      className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
                 </div>
-                <div className="md:col-span-4">
-                  <input
-                    type="text"
-                    list={datalistId}
-                    value={r.topic}
-                    onChange={(e) => handleTopicChange(idx, e.target.value)}
-                    placeholder="Assunto (sugestões do edital)"
-                    aria-label={`Assunto da ${label}`}
-                    className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div className="md:col-span-3">
-                  <LiquidSelect
-                    compact
-                    ariaLabel={`Causa da ${label}`}
-                    value={r.reason}
-                    onChange={(nextVal) => {
-                      const val = nextVal as ErrorNote['reason'] | '';
-                      setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, reason: val } : row)));
-                    }}
-                    options={[
-                      { value: '', label: `Usar padrão (${QUICK_ERROR_REASON_LABEL[defaultReason]})` },
-                      ...QUICK_ERROR_REASON_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
-                    ]}
-                    className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-                <div className="md:col-span-3">
-                  <input
-                    type="text"
-                    value={r.action_plan}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, action_plan: val } : row)));
-                    }}
-                    placeholder="Plano de melhoria..."
-                    aria-label={`Plano de melhoria da ${label}`}
-                    className="w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-1.5 text-xs"
-                  />
-                </div>
+
+                {(r.hasLinkedStatement || r.question_note.trim() || isNoteExpanded) && (
+                  <div className="pt-1 border-t border-[var(--border-hairline)]/60">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedNoteKeys((prev) => ({ ...prev, [r.key]: !prev[r.key] }))
+                      }
+                      className="text-[11px] font-medium text-[var(--accent)] hover:underline inline-flex items-center gap-1"
+                    >
+                      <FileText className="w-3 h-3" />
+                      {isNoteExpanded
+                        ? 'Ocultar enunciado puxado'
+                        : r.hasLinkedStatement
+                          ? 'Enunciado puxado da prova (ver / editar)'
+                          : 'Editar anotação da questão'}
+                    </button>
+                    {!isNoteExpanded && r.question_note.trim() && (
+                      <p className="text-[11px] text-[var(--text-tertiary)] line-clamp-1 mt-0.5">
+                        {r.question_note.replace(/\s+/g, ' ')}
+                      </p>
+                    )}
+                    {isNoteExpanded && (
+                      <textarea
+                        rows={4}
+                        value={r.question_note}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setRows((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, question_note: val } : row))
+                          );
+                        }}
+                        aria-label={`Enunciado da ${label}`}
+                        className="mt-1.5 w-full rounded-xl bg-[var(--surface-1)] border border-[var(--border-hairline)] px-2.5 py-2 text-[11px] leading-relaxed"
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -3875,10 +4099,13 @@ function ExamLinkedErrorsCard({ examId }: { examId: number }) {
 }
 
 // ---------------- INTERACTIVE GABARITO SHEET (OPTIONAL PER AREA, WITH FULLSCREEN & MARK MODES) ----------------
-type GabaritoMarkMode = 'correct' | 'wrong' | 'default';
+type GabaritoMarkMode = 'official' | 'correct' | 'wrong' | 'default';
 type GabaritoFilterMode = 'all' | 'blank' | 'wrong' | 'correct' | 'annulled';
 
 function GabaritoSheet({
+  examId,
+  officialAnswers,
+  questionsMetaMap,
   block,
   startQuestion,
   area,
@@ -3886,6 +4113,9 @@ function GabaritoSheet({
   onChange,
   onSendWrongToErrors,
 }: {
+  examId?: number;
+  officialAnswers?: Exam['official_answers'];
+  questionsMetaMap?: Record<number, { id: number; difficulty: QuestionDifficulty; topic_title?: string | null }>;
   block: ExamBlock;
   startQuestion: number;
   area?: ExamArea;
@@ -3893,14 +4123,30 @@ function GabaritoSheet({
   onChange: (nextAnswers: GabaritoMap) => void;
   onSendWrongToErrors?: (payload: GabaritoWrongBatchPayload) => Promise<void>;
 }) {
+  const endQuestion = startQuestion + block.questions - 1;
+  const hasOfficialForBlock = useMemo(() => {
+    if (!officialAnswers) return false;
+    for (let q = startQuestion; q <= endQuestion; q++) {
+      if (officialAnswers[String(q)]) return true;
+    }
+    return false;
+  }, [officialAnswers, startQuestion, endQuestion]);
+
   const [open, setOpen] = useState(() => Boolean(block.answers && Object.keys(block.answers).length > 0));
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
-  const [markMode, setMarkMode] = useState<GabaritoMarkMode>('correct');
+  const [markMode, setMarkMode] = useState<GabaritoMarkMode>(() => (hasOfficialForBlock ? 'official' : 'correct'));
+  const userPickedMarkModeRef = React.useRef(false);
   const [filterMode, setFilterMode] = useState<GabaritoFilterMode>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const clickTimersRef = React.useRef<Record<string, number>>({});
   const answers: GabaritoMap = block.answers ?? {};
   const areaMeta = getExamBlockMeta(area ?? block.area);
+
+  useEffect(() => {
+    if (hasOfficialForBlock && !userPickedMarkModeRef.current) {
+      setMarkMode('official');
+    }
+  }, [hasOfficialForBlock]);
 
   const summary = useMemo(
     () => summarizeGabarito(answers, block.questions, startQuestion, block.annulled ?? 0),
@@ -3927,8 +4173,34 @@ function GabaritoSheet({
     }
   };
 
+  const handleSelectMarkMode = (next: GabaritoMarkMode) => {
+    userPickedMarkModeRef.current = true;
+    setMarkMode(next);
+  };
+
   const handleBubbleClick = (qNum: number, choice: GabaritoChoice) => {
     const entry = answers[String(qNum)];
+    if (markMode === 'official') {
+      clearPendingTimer(qNum);
+      const off = officialAnswers?.[String(qNum)];
+      if (off?.is_annulled) {
+        onChange(applyGabaritoAction(answers, qNum, null, 'annul'));
+        return;
+      }
+      if (off?.official_answer) {
+        if (entry?.choice === choice && entry?.status !== 'annulled') {
+          onChange(applyGabaritoAction(answers, qNum, null, 'clear'));
+        } else if (choice === off.official_answer) {
+          onChange(applyGabaritoAction(answers, qNum, choice, 'double'));
+        } else {
+          onChange(applyGabaritoAction(answers, qNum, choice, 'single'));
+        }
+        return;
+      }
+      // Questão sem gabarito oficial ainda: 1 clique = erro
+      onChange(applyGabaritoAction(answers, qNum, choice, 'single'));
+      return;
+    }
     if (markMode === 'correct') {
       clearPendingTimer(qNum);
       if (entry?.status === 'correct' && entry.choice === choice) {
@@ -3953,7 +4225,8 @@ function GabaritoSheet({
 
   const handleBubbleDoubleClick = (qNum: number, choice: GabaritoChoice) => {
     clearPendingTimer(qNum);
-    if (markMode === 'default') {
+    const off = officialAnswers?.[String(qNum)];
+    if (markMode === 'default' || (markMode === 'official' && !off?.official_answer)) {
       onChange(applyGabaritoAction(answers, qNum, choice, 'double'));
     }
   };
@@ -3973,7 +4246,34 @@ function GabaritoSheet({
     onChange(applyGabaritoAction(answers, qNum, null, 'annul'));
   };
 
-  const endQuestion = startQuestion + block.questions - 1;
+  const handleApplyOfficialToBlock = () => {
+    if (!officialAnswers) return;
+    const next: GabaritoMap = { ...answers };
+    for (let q = startQuestion; q <= endQuestion; q++) {
+      const off = officialAnswers[String(q)];
+      if (!off) continue;
+      if (off.is_annulled) {
+        next[String(q)] = { status: 'annulled' };
+        continue;
+      }
+      const offLetter = off.official_answer as GabaritoChoice | null;
+      if (!offLetter) continue;
+      const existing = next[String(q)];
+      if (existing?.choice) {
+        next[String(q)] = {
+          choice: existing.choice,
+          status: existing.choice === offLetter ? 'correct' : 'wrong',
+        };
+      } else if (!existing || !existing.status) {
+        next[String(q)] = {
+          choice: offLetter,
+          status: 'correct',
+        };
+      }
+    }
+    onChange(next);
+  };
+
   const allQuestions = useMemo(
     () => Array.from({ length: block.questions }, (_, i) => startQuestion + i),
     [block.questions, startQuestion]
@@ -3992,10 +4292,24 @@ function GabaritoSheet({
 
   const renderMarkModeBar = () => (
     <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[11px]">
+      {hasOfficialForBlock && (
+        <button
+          type="button"
+          onClick={() => handleSelectMarkMode('official')}
+          title="Compara a sua marcação com o gabarito oficial importado"
+          className={`px-2.5 py-1 rounded-full font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+            markMode === 'official'
+              ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          Corrigir c/ Gabarito
+        </button>
+      )}
       <button
         type="button"
-        onClick={() => setMarkMode('correct')}
-        className={`px-2.5 py-1 rounded-full font-semibold transition-all flex items-center gap-1.5 ${
+        onClick={() => handleSelectMarkMode('correct')}
+        className={`px-2.5 py-1 rounded-full font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
           markMode === 'correct'
             ? 'bg-[#16A34A] text-white shadow-sm'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -4006,8 +4320,8 @@ function GabaritoSheet({
       </button>
       <button
         type="button"
-        onClick={() => setMarkMode('wrong')}
-        className={`px-2.5 py-1 rounded-full font-semibold transition-all flex items-center gap-1.5 ${
+        onClick={() => handleSelectMarkMode('wrong')}
+        className={`px-2.5 py-1 rounded-full font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
           markMode === 'wrong'
             ? 'bg-[#DC2626] text-white shadow-sm'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -4018,9 +4332,9 @@ function GabaritoSheet({
       </button>
       <button
         type="button"
-        onClick={() => setMarkMode('default')}
+        onClick={() => handleSelectMarkMode('default')}
         title="1 clique = Errei · 2 cliques = Acertei"
-        className={`px-2.5 py-1 rounded-full font-semibold transition-all ${
+        className={`px-2.5 py-1 rounded-full font-semibold transition-all whitespace-nowrap ${
           markMode === 'default'
             ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
             : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -4033,6 +4347,7 @@ function GabaritoSheet({
 
   const renderQuestionRow = (qNum: number, spacious: boolean) => {
     const entry = answers[String(qNum)];
+    const off = officialAnswers?.[String(qNum)];
     const isAnnulled = entry?.status === 'annulled';
     const isCorrectRow = entry?.status === 'correct';
     const isWrongRow = entry?.status === 'wrong';
@@ -4060,14 +4375,36 @@ function GabaritoSheet({
           spacious ? 'rounded-2xl px-3.5 py-2.5 gap-3' : 'rounded-xl px-2.5 py-1.5 gap-2'
         } ${cardSurface}`}
       >
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span
-            className={`font-mono-tabular font-bold shrink-0 inline-flex items-center justify-center rounded-xl ${
-              spacious ? 'w-10 h-8 text-xs' : 'w-7 h-6 text-[11px]'
+            title={
+              questionsMetaMap?.[qNum]
+                ? `${getQuestionDifficultyMeta(questionsMetaMap[qNum].difficulty).label}${
+                    questionsMetaMap[qNum].topic_title ? ` · ${questionsMetaMap[qNum].topic_title}` : ''
+                  }`
+                : undefined
+            }
+            className={`font-mono-tabular font-bold shrink-0 inline-flex items-center justify-center gap-1 rounded-xl ${
+              spacious ? 'w-11 h-8 text-xs' : 'w-8 h-6 text-[11px]'
             } ${badgeSurface} ${isAnnulled ? 'line-through' : ''}`}
           >
+            {questionsMetaMap?.[qNum] && (
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  getQuestionDifficultyMeta(questionsMetaMap[qNum].difficulty).dotClass
+                }`}
+              />
+            )}
             {String(qNum).padStart(2, '0')}
           </span>
+          {off && (
+            <span
+              className="font-mono-tabular text-[10px] font-semibold text-[var(--text-tertiary)] shrink-0"
+              title={off.is_annulled ? 'Questão anulada no gabarito oficial' : `Gabarito oficial: ${off.official_answer}`}
+            >
+              {off.is_annulled ? 'Anul.' : off.official_answer ? `Gab:${off.official_answer}` : ''}
+            </span>
+          )}
         </div>
 
         <div className={`flex items-center justify-center flex-1 min-w-0 ${spacious ? 'gap-1.5' : 'gap-1'}`}>
@@ -4075,6 +4412,7 @@ function GabaritoSheet({
             const isSelected = !isAnnulled && entry?.choice === choice;
             const isCorrect = isSelected && entry?.status === 'correct';
             const isWrong = isSelected && entry?.status === 'wrong';
+            const isOfficialHint = !isAnnulled && !isCorrect && off?.official_answer === choice;
             return (
               <button
                 key={choice}
@@ -4082,11 +4420,15 @@ function GabaritoSheet({
                 disabled={isAnnulled}
                 aria-label={`Questão ${qNum} alternativa ${choice}`}
                 title={
-                  markMode === 'default'
-                    ? '1 clique = Errei · 2 cliques = Acertei'
-                    : markMode === 'correct'
-                      ? 'Clique = Acertei · Clique direito = Errei'
-                      : 'Clique = Errei · Clique direito = Acertei'
+                  markMode === 'official'
+                    ? off?.official_answer
+                      ? `Gabarito oficial: ${off.official_answer} · Clique na alternativa que você marcou`
+                      : 'Sem gabarito oficial nesta questão · 1 clique = Errei · Clique direito = Acertei'
+                    : markMode === 'default'
+                      ? '1 clique = Errei · 2 cliques = Acertei'
+                      : markMode === 'correct'
+                        ? 'Clique = Acertei · Clique direito = Errei'
+                        : 'Clique = Errei · Clique direito = Acertei'
                 }
                 onClick={() => handleBubbleClick(qNum, choice)}
                 onDoubleClick={(e) => {
@@ -4103,7 +4445,9 @@ function GabaritoSheet({
                       ? 'bg-[#16A34A] text-white border-[#16A34A] ring-2 ring-[#16A34A]/35 scale-105 shadow-sm'
                       : isWrong
                         ? 'bg-[#DC2626] text-white border-[#DC2626] ring-2 ring-[#DC2626]/35 scale-105 shadow-sm'
-                        : 'bg-[var(--surface-2)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
+                        : isOfficialHint
+                          ? 'bg-[var(--surface-2)] text-[var(--text-primary)] border-[#16A34A]/55 hover:border-[var(--accent)]'
+                          : 'bg-[var(--surface-2)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:border-[var(--accent)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {choice}
@@ -4140,7 +4484,7 @@ function GabaritoSheet({
             type="button"
             onClick={() => setOpen((v) => !v)}
             aria-expanded={open}
-            className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>Gabarito (Q.{startQuestion}–{endQuestion})</span>
@@ -4150,7 +4494,7 @@ function GabaritoSheet({
             type="button"
             onClick={() => setFullscreenOpen(true)}
             aria-label={`Expandir gabarito ${areaMeta.short} em tela cheia`}
-            className="px-3 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             <span>Tela cheia</span>
@@ -4183,6 +4527,17 @@ function GabaritoSheet({
             {renderMarkModeBar()}
 
             <div className="flex flex-wrap items-center gap-2">
+              {hasOfficialForBlock && (
+                <button
+                  type="button"
+                  onClick={handleApplyOfficialToBlock}
+                  title="Reavalia marcações existentes pelo gabarito oficial e preenche as em branco com o gabarito."
+                  className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[#16A34A]/45 text-[11px] font-semibold text-[#16A34A] hover:bg-[#16A34A] hover:text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  Preencher c/ Gabarito
+                </button>
+              )}
+
               {wrongItems.length > 0 && onSendWrongToErrors && (
                 <button
                   type="button"
@@ -4198,7 +4553,7 @@ function GabaritoSheet({
                 <button
                   type="button"
                   onClick={() => onChange({})}
-                  className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--semantic-error)] flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--semantic-error)] flex items-center gap-1 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" /> Limpar
                 </button>
@@ -4341,6 +4696,16 @@ function GabaritoSheet({
 
         <div className="shrink-0 px-5 sm:px-6 py-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2.5 bg-[var(--surface-1)]/60">
           <div className="flex flex-wrap items-center gap-2">
+            {hasOfficialForBlock && (
+              <button
+                type="button"
+                onClick={handleApplyOfficialToBlock}
+                title="Reavalia marcações existentes pelo gabarito oficial e preenche as em branco com o gabarito."
+                className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[#16A34A]/45 text-xs font-semibold text-[#16A34A] hover:bg-[#16A34A] hover:text-white transition-colors whitespace-nowrap"
+              >
+                Preencher c/ Gabarito
+              </button>
+            )}
             {wrongItems.length > 0 && onSendWrongToErrors && (
               <button
                 type="button"
@@ -4375,6 +4740,7 @@ function GabaritoSheet({
         <QuickBatchErrorsModal
           open={modalOpen}
           onClose={() => setModalOpen(false)}
+          examId={examId}
           area={area ?? block.area}
           board={board}
           wrongItems={wrongItems}
@@ -4885,6 +5251,32 @@ function CustomExamDetailView({
   }, [exam]);
 
   const examBoard: ExamBoard = exam.exam_board ?? 'ENEM';
+  const [autoTranscribeSim, setAutoTranscribeSim] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.localStorage.getItem('eh_qb_autotranscribe_simulados') === '1' : false
+  );
+  const handleToggleAutoTranscribeSim = (next: boolean) => {
+    setAutoTranscribeSim(next);
+    try {
+      window.localStorage.setItem('eh_qb_autotranscribe_simulados', next ? '1' : '0');
+    } catch {
+      // ignore storage failures
+    }
+  };
+  const [simBankQuestions, setSimBankQuestions] = useState<ExamQuestion[]>([]);
+  const simQuestionsMetaMap = useMemo(() => {
+    const map: Record<number, { id: number; difficulty: QuestionDifficulty; topic_title?: string | null }> = {};
+    for (const q of simBankQuestions) {
+      if (q.question_number && !map[q.question_number]) {
+        map[q.question_number] = {
+          id: q.id,
+          difficulty: q.difficulty,
+          topic_title: q.topic_title ?? null,
+        };
+      }
+    }
+    return map;
+  }, [simBankQuestions]);
+  const isQuestionBankSupported = examBoard !== 'UNIRV' && examBoard !== 'UFG' && examBoard !== 'FUVEST';
   const isFuvestDiscursive =
     examBoard === 'FUVEST' && (exam.fuvest_phase === 'fase2_dia1' || exam.fuvest_phase === 'fase2_dia2');
   const isFuvestCe = examBoard === 'FUVEST' && exam.fuvest_phase === 'competencias_especificas';
@@ -5255,6 +5647,9 @@ function CustomExamDetailView({
                       />
                     ) : (
                       <GabaritoSheet
+                        examId={exam.id}
+                        officialAnswers={exam.official_answers}
+                        questionsMetaMap={isQuestionBankSupported ? simQuestionsMetaMap : undefined}
                         block={b}
                         startQuestion={startQ}
                         area={b.area}
@@ -5339,7 +5734,7 @@ function CustomExamDetailView({
             />
           )}
 
-          <div className="rounded-[20px] liquid-glass p-4 space-y-3">
+          <div id="simulado-attachments-box" className="rounded-[20px] liquid-glass p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold">Anexos da prova</span>
               <div className="flex items-center gap-1.5">
@@ -5379,6 +5774,26 @@ function CustomExamDetailView({
                 ))}
               </div>
             )}
+
+            {isQuestionBankSupported && (
+              <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  Navegue pelas questões transcritas logo abaixo
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    document.getElementById('simulado-question-bank-section')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    })
+                  }
+                  className="px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ir para Navegador de Questões
+                </button>
+              </div>
+            )}
           </div>
 
           <ExamPostDiagnosticsCard
@@ -5391,6 +5806,30 @@ function CustomExamDetailView({
           <ExamLinkedErrorsCard examId={exam.id} />
         </div>
       </div>
+
+      {isQuestionBankSupported && (
+        <QuestionBankPanel
+          sectionId="simulado-question-bank-section"
+          examId={exam.id}
+          examBoard={examBoard}
+          sessionKind={exam.session_kind ?? 'custom'}
+          files={exam.files ?? []}
+          officialAnswers={exam.official_answers}
+          foreignLanguage={exam.foreign_language ?? null}
+          bookletColor={exam.booklet_color ?? null}
+          autoTranscribeEnabled={autoTranscribeSim}
+          onToggleAutoTranscribe={handleToggleAutoTranscribeSim}
+          onQuestionsLoaded={setSimBankQuestions}
+          onRequestAttachGabarito={() => {
+            setUploadKind('gabarito');
+            document.getElementById('simulado-attachments-box')?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            });
+          }}
+          title="Banco de Questões deste Simulado"
+        />
+      )}
 
       {examEssayModal}
     </div>
@@ -5436,6 +5875,32 @@ function EnemYearDetailView({
   const currentExam = activeDay === 1 ? yearData.day1 : yearData.day2;
   const [blocks, setBlocks] = useState(currentExam?.blocks ?? []);
   useEffect(() => setBlocks(currentExam?.blocks ?? []), [currentExam]);
+  const [enemFileKind, setEnemFileKind] = useState<'prova' | 'gabarito'>('prova');
+  const [autoTranscribeEnem, setAutoTranscribeEnem] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? (window.localStorage.getItem('eh_qb_autotranscribe_enem') ?? '1') === '1' : true
+  );
+  const handleToggleAutoTranscribeEnem = (next: boolean) => {
+    setAutoTranscribeEnem(next);
+    try {
+      window.localStorage.setItem('eh_qb_autotranscribe_enem', next ? '1' : '0');
+    } catch {
+      // ignore storage failures
+    }
+  };
+  const [enemBankQuestions, setEnemBankQuestions] = useState<ExamQuestion[]>([]);
+  const enemQuestionsMetaMap = useMemo(() => {
+    const map: Record<number, { id: number; difficulty: QuestionDifficulty; topic_title?: string | null }> = {};
+    for (const q of enemBankQuestions) {
+      if (q.question_number && !map[q.question_number]) {
+        map[q.question_number] = {
+          id: q.id,
+          difficulty: q.difficulty,
+          topic_title: q.topic_title ?? null,
+        };
+      }
+    }
+    return map;
+  }, [enemBankQuestions]);
 
   const variantLabel = getEnemVariantLabel(yearData);
   const editionTitle = formatEnemEditionTitle(yearData);
@@ -5754,6 +6219,9 @@ function EnemYearDetailView({
                   </div>
 
                   <GabaritoSheet
+                    examId={currentExam.id}
+                    officialAnswers={currentExam.official_answers}
+                    questionsMetaMap={enemQuestionsMetaMap}
                     block={b}
                     startQuestion={startQ}
                     area={b.area}
@@ -5805,19 +6273,30 @@ function EnemYearDetailView({
               />
             )}
 
-            <div className="rounded-[20px] liquid-glass p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            <div id="enem-attachments-box" className="rounded-[20px] liquid-glass p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-semibold">Caderno de prova & gabarito</span>
-                <label className="cursor-pointer px-3 py-1 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium flex items-center gap-1 shrink-0">
-                  <Upload className="w-3.5 h-3.5" /> Anexar PDF
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    multiple
-                    onChange={(e) => onUploadFile(currentExam.id, e.target.files, 'prova')}
-                    className="hidden"
-                  />
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="Tipo de anexo ENEM"
+                    value={enemFileKind}
+                    onChange={(e) => setEnemFileKind(e.target.value as 'prova' | 'gabarito')}
+                    className="rounded-lg bg-[var(--surface-2)] border border-[var(--border-hairline)] px-2 py-1 text-[11px]"
+                  >
+                    <option value="prova">Caderno (Prova)</option>
+                    <option value="gabarito">Gabarito</option>
+                  </select>
+                  <label className="cursor-pointer px-3 py-1 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium flex items-center gap-1 shrink-0">
+                    <Upload className="w-3.5 h-3.5" /> Anexar PDF
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      multiple
+                      onChange={(e) => onUploadFile(currentExam.id, e.target.files, enemFileKind)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
               {(currentExam.files ?? []).length === 0 ? (
                 <p className="text-xs text-[var(--text-tertiary)]">Nenhum caderno ou gabarito anexado para este dia.</p>
@@ -5828,6 +6307,7 @@ function EnemYearDetailView({
                       <ApiFileAnchor apiPath={`/api/files/exam/${f.id}`} className="flex items-center gap-2 min-w-0 hover:underline">
                         <FileText className="w-4 h-4 text-[var(--accent)] shrink-0" />
                         <span className="truncate">{f.original_name}</span>
+                        <span className="text-[10px] text-[var(--text-tertiary)] shrink-0">({f.kind})</span>
                       </ApiFileAnchor>
                       <button
                         type="button"
@@ -5841,6 +6321,24 @@ function EnemYearDetailView({
                   ))}
                 </div>
               )}
+
+              <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  Navegue pelas questões 1, 2, 3... no painel abaixo
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    document.getElementById('enem-question-bank-section')?.scrollIntoView({
+                      behavior: 'smooth',
+                      block: 'start',
+                    })
+                  }
+                  className="px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] transition-colors whitespace-nowrap shrink-0"
+                >
+                  Ir para Navegador de Questões
+                </button>
+              </div>
             </div>
 
             <MentorCorrectionCard exam={currentExam} />
@@ -5848,6 +6346,28 @@ function EnemYearDetailView({
             <ExamLinkedErrorsCard examId={currentExam.id} />
           </div>
           </div>
+
+          <QuestionBankPanel
+            sectionId="enem-question-bank-section"
+            examId={currentExam.id}
+            examBoard="ENEM"
+            sessionKind="enem_past"
+            files={currentExam.files ?? []}
+            officialAnswers={currentExam.official_answers}
+            foreignLanguage={currentExam.foreign_language ?? null}
+            bookletColor={currentExam.booklet_color ?? null}
+            autoTranscribeEnabled={autoTranscribeEnem}
+            onToggleAutoTranscribe={handleToggleAutoTranscribeEnem}
+            onQuestionsLoaded={setEnemBankQuestions}
+            onRequestAttachGabarito={() => {
+              setEnemFileKind('gabarito');
+              document.getElementById('enem-attachments-box')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center',
+              });
+            }}
+            title={`Banco de Questões · ${editionTitle} · Dia ${activeDay}`}
+          />
           </motion.div>
         )}
       </AnimatePresence>

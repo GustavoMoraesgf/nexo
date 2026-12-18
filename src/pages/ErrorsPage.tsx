@@ -60,6 +60,7 @@ import {
   formatDateBR,
   formatShortDayTitle,
   getExamBlockMeta,
+  getQuestionDifficultyMeta,
 } from '../shared/rules';
 import {
   DEFAULT_ERROR_FILTERS,
@@ -1197,8 +1198,8 @@ export function ErrorsPage() {
               </div>
             )}
 
-            {/* Row 2: Área, Matéria, Motivo, Situação, Plano */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+            {/* Row 2: Área, Matéria, Motivo, Dificuldade, Situação, Plano */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               <div>
                 <label className="block text-[11px] text-[var(--text-tertiary)] mb-1">Área / Disciplina</label>
                 <LiquidSelect
@@ -1248,6 +1249,26 @@ export function ErrorsPage() {
                       label: REASON_META[r].label,
                       dotColor: REASON_META[r].color,
                     })),
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-[var(--text-tertiary)] mb-1">Dificuldade (Banco)</label>
+                <LiquidSelect
+                  ariaLabel="Filtrar por dificuldade"
+                  compact
+                  className="w-full text-xs"
+                  value={filters.difficulty}
+                  onChange={(v) =>
+                    updateFilter('difficulty', v as '' | 'facil' | 'media' | 'dificil' | 'erro_base')
+                  }
+                  options={[
+                    { value: '', label: 'Todas dificuldades' },
+                    { value: 'erro_base', label: 'Erro de base (Fácil)', dotColor: '#EF4444' },
+                    { value: 'facil', label: 'Fácil', dotColor: '#22C55E' },
+                    { value: 'media', label: 'Média', dotColor: '#F59E0B' },
+                    { value: 'dificil', label: 'Difícil', dotColor: '#EF4444' },
                   ]}
                 />
               </div>
@@ -1803,7 +1824,29 @@ export function ErrorsPage() {
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {err.question_difficulty && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums ${
+                              getQuestionDifficultyMeta(err.question_difficulty).badgeClass
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                getQuestionDifficultyMeta(err.question_difficulty).dotClass
+                              }`}
+                            />
+                            {getQuestionDifficultyMeta(err.question_difficulty).label}
+                            {err.question_difficulty_score != null
+                              ? ` · ${Math.round(err.question_difficulty_score)}`
+                              : ''}
+                          </span>
+                        )}
+                        {err.pedagogical_label && (
+                          <span className="text-[11px] font-semibold text-red-400">
+                            {err.pedagogical_label}
+                          </span>
+                        )}
                         {Number(err.is_careless_easy ?? 0) === 1 && (
                           <span className="text-[11px] font-semibold text-[#F59E0B]">Questão fácil / fadiga</span>
                         )}

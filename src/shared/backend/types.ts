@@ -72,4 +72,17 @@ export interface BackendPlatform {
   sendBinary(res: AppResponse, data: Uint8Array, mime: string, filename: string, asDownload: boolean): void;
   // Real-time live studying presence hook
   onTimerChanged?: () => void;
+  // Question Bank Gemini AI transcription queue hooks (Node engine)
+  startQuestionTranscription?: (params: {
+    targetKind: 'exam_file' | 'practice_file';
+    targetId: number;
+    reprocess?: boolean;
+    foreignLanguage?: string | null;
+    onlyNumbers?: number[] | null;
+    mode?: 'auto' | 'prova' | 'gabarito';
+  }) => Promise<{ jobId: number; status: string; skippedCache?: boolean }>;
+  getQuestionTranscriptionStatus?: (params: {
+    targetKind: 'exam_file' | 'practice_file';
+    targetId: number;
+  }) => { job: Record<string, unknown> | null; queuePosition: number | null };
 }

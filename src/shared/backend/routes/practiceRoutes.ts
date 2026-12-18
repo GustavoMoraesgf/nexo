@@ -20,6 +20,7 @@ import type {
 import { getSettingValue } from '../backup.ts';
 import { logActivity } from '../schema.ts';
 import type { AppRouterLike, BackendPlatform, DbLike } from '../types.ts';
+import { hydrateQuestionRow } from './questionBankRoutes.ts';
 
 const TOPIC_BY_KEY = new Map(ALL_SYLLABUS_TOPICS.map((t) => [t.key, t]));
 
@@ -840,6 +841,22 @@ export function registerPracticeRoutes(router: AppRouterLike, db: DbLike, _platf
         })),
     ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
+    const topicQuestionRows = db
+      .prepare(
+        `SELECT eq.*, e.name as exam_name, e.exam_board as exam_board, es.kind as session_kind,
+                ef.original_name as file_name, pf.title as practice_file_title
+         FROM exam_questions eq
+         LEFT JOIN exams e ON e.id = eq.exam_id
+         LEFT JOIN exam_sessions es ON es.id = e.session_id
+         LEFT JOIN exam_files ef ON ef.id = eq.file_id
+         LEFT JOIN practice_files pf ON pf.id = eq.practice_file_id
+         WHERE eq.deleted_at IS NULL AND eq.syllabus_key = ?
+           AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))
+           AND (eq.practice_file_id IS NULL OR pf.deleted_at IS NULL)
+         ORDER BY CASE eq.difficulty WHEN 'facil' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, COALESCE(eq.question_number, eq.id) ASC`
+      )
+      .all(key) as Array<Record<string, unknown>>;
+
     const payload: TopicDetailPayload = {
       topic,
       progress,
@@ -850,6 +867,7 @@ export function registerPracticeRoutes(router: AppRouterLike, db: DbLike, _platf
       errors,
       upcomingReviews,
       flashcards,
+      questions: topicQuestionRows.map(hydrateQuestionRow),
       suggestedNextStep: mastery.suggestedNextStep,
     };
 

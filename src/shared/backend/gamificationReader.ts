@@ -260,6 +260,27 @@ export function computeWorkspaceGamification(db: DbLike, refTodayIso?: string): 
   );
   const todayHasCheckin = Boolean(db.prepare('SELECT 1 FROM study_checkins WHERE date = ?').get(todayIso));
 
+  const solvedBankRows = db
+    .prepare(
+      `SELECT eq.attempts_count, eq.updated_at
+       FROM exam_questions eq
+       LEFT JOIN exams e ON e.id = eq.exam_id
+       LEFT JOIN exam_sessions es ON es.id = e.session_id
+       WHERE eq.deleted_at IS NULL
+         AND eq.attempts_count > 0
+         AND (eq.exam_id IS NULL OR (e.deleted_at IS NULL AND COALESCE(e.exam_board, 'ENEM') NOT IN ('UNIRV', 'UFG', 'FUVEST') AND COALESCE(es.kind, 'custom') NOT IN ('unirv_past', 'ufg_past', 'fuvest_past')))`
+    )
+    .all() as Array<{ attempts_count: number; updated_at: number }>;
+
+  let questionsBankSolvedCount = 0;
+  let todayQuestionsBankSolved = 0;
+  for (const r of solvedBankRows) {
+    questionsBankSolvedCount += Math.max(1, Number(r.attempts_count || 1));
+    if (r.updated_at && computeStudyDay(Number(r.updated_at), rollover) === todayIso) {
+      todayQuestionsBankSolved += 1;
+    }
+  }
+
   return computeGamificationSummary({
     totalStudySec: ms.totalStudySec,
     todayStudySec,
@@ -294,5 +315,7 @@ export function computeWorkspaceGamification(db: DbLike, refTodayIso?: string): 
     goalsAvgPct: 0,
     checkinsCount,
     todayHasCheckin,
+    questionsBankSolvedCount,
+    todayQuestionsBankSolved,
   });
 }

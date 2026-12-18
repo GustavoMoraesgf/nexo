@@ -36,6 +36,7 @@ export type SearchTypeFilter =
   | 'essays'
   | 'exams'
   | 'exam_sessions'
+  | 'exam_questions'
   | 'tasks'
   | 'events'
   | 'ddays'

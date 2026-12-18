@@ -164,6 +164,7 @@ const FILTER_LABELS: Partial<Record<SearchTypeFilter, string>> = {
   essays: 'Redações',
   exams: 'Simulados',
   exam_sessions: 'Pastas',
+  exam_questions: 'Questões',
   tasks: 'Tarefas',
   events: 'Eventos',
   books: 'Livros',
@@ -406,6 +407,36 @@ export function buildSearchModel(
           dotColor: es.color,
           icon: <FolderPlus className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
         })),
+      });
+    }
+    if (results.exam_questions?.length > 0) {
+      entitySections.push({
+        key: 'exam_questions',
+        title: 'Banco de Questões',
+        items: results.exam_questions.map((eq) => {
+          const destRoute = eq.exam_id
+            ? `/simulados/${eq.exam_id}`
+            : '/ofensiva';
+          const qPrefix = eq.question_number ? `Q.${eq.question_number}` : `Questão #${eq.id}`;
+          const diffText =
+            eq.difficulty === 'facil' ? 'Fácil' : eq.difficulty === 'dificil' ? 'Difícil' : 'Média';
+          const diffDotColor =
+            eq.difficulty === 'facil' ? '#22C55E' : eq.difficulty === 'dificil' ? '#EF4444' : '#F59E0B';
+          return {
+            flatOption: {
+              flatId: `eq-${eq.id}`,
+              kind: 'navigate',
+              route: destRoute,
+              label: `${qPrefix} — ${eq.statement.slice(0, 60)}`,
+            },
+            title: `${qPrefix}${eq.topic_title ? ` · ${eq.topic_title}` : ''}`,
+            subtitle: eq.snippet || eq.statement.slice(0, 120),
+            badge: diffText,
+            dotColor: diffDotColor,
+            rightMeta: eq.exam_name || eq.practice_file_title || eq.area || undefined,
+            icon: <BookOpen className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
+          };
+        }),
       });
     }
     if (results.tasks.length > 0) {

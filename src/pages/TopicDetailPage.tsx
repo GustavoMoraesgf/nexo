@@ -16,9 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
-import { formatDateBR, formatHM, getExamBlockMeta } from '../shared/rules';
+import { formatDateBR, formatHM, getExamBlockMeta, getQuestionDifficultyMeta } from '../shared/rules';
 import { SpringModal } from '../components/MotionPrimitives';
 import { MentorProtocolCard } from '../components/mentor/MentorProtocolCard';
+import { QuestionTrainModal } from '../components/QuestionTrainModal';
 import { matchTopicToEnemArea, findSyllabusTopic } from '../components/TopicSelector';
 import type { FlashcardDeck, MentorTopicProtocolPayload, Subject, SyllabusMastery, TopicDetailPayload } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
@@ -52,6 +53,8 @@ export function TopicDetailPage({ topicKey }: { topicKey: string }) {
   const [flashFront, setFlashFront] = useState('');
   const [flashBack, setFlashBack] = useState('');
   const [savingFlash, setSavingFlash] = useState(false);
+  const [trainOpen, setTrainOpen] = useState(false);
+  const [trainInitialId, setTrainInitialId] = useState<number | null>(null);
 
   const loadTopic = () => {
     setLoading(true);
@@ -674,6 +677,88 @@ export function TopicDetailPage({ topicKey }: { topicKey: string }) {
           )}
         </div>
       </div>
+
+      {(detail.questions?.length ?? 0) > 0 && (
+        <div className="rounded-[22px] liquid-glass p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-display font-bold flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-[var(--accent)]" />
+                Questões do Banco neste tópico ({detail.questions!.length})
+              </h3>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Fáceis: {detail.questions!.filter((q) => q.difficulty === 'facil').length} · Médias:{' '}
+                {detail.questions!.filter((q) => q.difficulty === 'media').length} · Difíceis:{' '}
+                {detail.questions!.filter((q) => q.difficulty === 'dificil').length}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTrainInitialId(null);
+                setTrainOpen(true);
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Play className="w-3.5 h-3.5" /> Treinar tópico
+            </button>
+          </div>
+
+          <div className="space-y-2.5">
+            {detail.questions!.slice(0, 12).map((q) => {
+              const dMeta = getQuestionDifficultyMeta(q.difficulty);
+              return (
+                <div
+                  key={q.id}
+                  className="rounded-xl bg-[var(--surface-2)]/55 border border-[var(--border-hairline)] p-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-tabular font-bold">
+                        {q.question_number ? `Q.${q.question_number}` : `#${q.id}`}
+                      </span>
+                      {q.exam_name && <span className="text-[var(--text-secondary)]">{q.exam_name}</span>}
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums ${dMeta.badgeClass}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${dMeta.dotClass}`} />
+                        {dMeta.label} · {Math.round(q.difficulty_score)}
+                      </span>
+                      {q.pedagogical_label && (
+                        <span className="text-[11px] font-semibold text-amber-400">
+                          {q.pedagogical_label}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[var(--text-secondary)] line-clamp-2">{q.statement}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrainInitialId(q.id);
+                      setTrainOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] font-semibold shrink-0 flex items-center gap-1"
+                  >
+                    <Play className="w-3 h-3" /> Resolver
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <QuestionTrainModal
+        open={trainOpen}
+        onClose={() => setTrainOpen(false)}
+        questions={detail.questions ?? []}
+        initialQuestionId={trainInitialId}
+        title={`Treino · ${topic.title}`}
+        onAnswered={() => {
+          loadTopic();
+        }}
+      />
 
       {/* Topic Flashcard Quick Create Modal */}
       <SpringModal

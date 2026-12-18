@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Circle, ClipboardCheck, Layers, Repeat, AlertCircle } from 'lucide-react';
+import { ArrowRight, BookOpen, CheckCircle2, Circle, ClipboardCheck, Layers, Repeat, AlertCircle } from 'lucide-react';
 
 interface DailyBaseline {
   errors: number;
   mentor: number;
+  contentReviews: number;
   reviews: number;
 }
 
@@ -11,13 +12,14 @@ export interface DailyReviewChecklistProps {
   todayIso: string;
   errorsDue: number;
   mentorRetestsDue: number;
+  contentReviewsDue?: number;
   reviewsDue: number;
   onNavigate: (path: string) => void;
 }
 
 const STORAGE_PREFIX = 'nexo_daily_review_v1_';
 
-function readBaselineForDay(todayIso: string): DailyBaseline | null {
+function readBaselineForDay(todayIso: string): Partial<DailyBaseline> | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${todayIso}`);
@@ -31,6 +33,10 @@ function readBaselineForDay(todayIso: string): DailyBaseline | null {
       return {
         errors: Math.max(0, Math.floor(parsed.errors)),
         mentor: Math.max(0, Math.floor(parsed.mentor)),
+        contentReviews:
+          typeof parsed.contentReviews === 'number'
+            ? Math.max(0, Math.floor(parsed.contentReviews))
+            : undefined,
         reviews: Math.max(0, Math.floor(parsed.reviews)),
       };
     }
@@ -64,25 +70,29 @@ export function DailyReviewChecklist({
   todayIso,
   errorsDue,
   mentorRetestsDue,
+  contentReviewsDue = 0,
   reviewsDue,
   onNavigate,
 }: DailyReviewChecklistProps) {
   const safeErrors = Math.max(0, Math.floor(errorsDue));
   const safeMentor = Math.max(0, Math.floor(mentorRetestsDue));
+  const safeContentReviews = Math.max(0, Math.floor(contentReviewsDue));
   const safeReviews = Math.max(0, Math.floor(reviewsDue));
 
   const [baseline, setBaseline] = useState<DailyBaseline>(() => {
     const stored = readBaselineForDay(todayIso);
     if (stored) {
       return {
-        errors: Math.max(stored.errors, safeErrors),
-        mentor: Math.max(stored.mentor, safeMentor),
-        reviews: Math.max(stored.reviews, safeReviews),
+        errors: Math.max(stored.errors ?? 0, safeErrors),
+        mentor: Math.max(stored.mentor ?? 0, safeMentor),
+        contentReviews: Math.max(stored.contentReviews ?? safeContentReviews, safeContentReviews),
+        reviews: Math.max(stored.reviews ?? 0, safeReviews),
       };
     }
     return {
       errors: safeErrors,
       mentor: safeMentor,
+      contentReviews: safeContentReviews,
       reviews: safeReviews,
     };
   });
@@ -91,13 +101,15 @@ export function DailyReviewChecklist({
     const stored = readBaselineForDay(todayIso);
     const next: DailyBaseline = stored
       ? {
-          errors: Math.max(stored.errors, safeErrors),
-          mentor: Math.max(stored.mentor, safeMentor),
-          reviews: Math.max(stored.reviews, safeReviews),
+          errors: Math.max(stored.errors ?? 0, safeErrors),
+          mentor: Math.max(stored.mentor ?? 0, safeMentor),
+          contentReviews: Math.max(stored.contentReviews ?? safeContentReviews, safeContentReviews),
+          reviews: Math.max(stored.reviews ?? 0, safeReviews),
         }
       : {
           errors: safeErrors,
           mentor: safeMentor,
+          contentReviews: safeContentReviews,
           reviews: safeReviews,
         };
 
@@ -105,17 +117,21 @@ export function DailyReviewChecklist({
       !stored ||
       stored.errors !== next.errors ||
       stored.mentor !== next.mentor ||
+      stored.contentReviews !== next.contentReviews ||
       stored.reviews !== next.reviews;
 
     if (changed) {
       writeBaselineForDay(todayIso, next);
     }
     setBaseline((prev) =>
-      prev.errors === next.errors && prev.mentor === next.mentor && prev.reviews === next.reviews
+      prev.errors === next.errors &&
+      prev.mentor === next.mentor &&
+      prev.contentReviews === next.contentReviews &&
+      prev.reviews === next.reviews
         ? prev
         : next
     );
-  }, [todayIso, safeErrors, safeMentor, safeReviews]);
+  }, [todayIso, safeErrors, safeMentor, safeContentReviews, safeReviews]);
 
   const { items, allDone, doneItemsCount, totalItemsSum, doneItemsSum, progressPct } = useMemo(() => {
     const list = [
@@ -136,6 +152,15 @@ export function DailyReviewChecklist({
         pending: safeMentor,
         total: Math.max(baseline.mentor, safeMentor),
         icon: Repeat,
+      },
+      {
+        id: 'contentReviews',
+        label: 'Revisão de conteúdo de hoje/atrasada',
+        sublabel: 'Revisão de conteúdo',
+        route: '/revisao-conteudos',
+        pending: safeContentReviews,
+        total: Math.max(baseline.contentReviews, safeContentReviews),
+        icon: BookOpen,
       },
       {
         id: 'reviews',
@@ -174,7 +199,7 @@ export function DailyReviewChecklist({
       doneItemsSum: sumDone,
       progressPct: pct,
     };
-  }, [baseline, safeErrors, safeMentor, safeReviews]);
+  }, [baseline, safeErrors, safeMentor, safeContentReviews, safeReviews]);
 
   return (
     <section
@@ -209,7 +234,7 @@ export function DailyReviewChecklist({
         </div>
 
         <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] font-mono-tabular shrink-0">
-          <span>{doneItemsCount}/3 frentes</span>
+          <span>{doneItemsCount}/{items.length} frentes</span>
           <span aria-hidden="true">·</span>
           <span className={allDone ? 'text-[var(--semantic-success)] font-semibold' : 'text-[var(--accent)] font-semibold'}>
             {totalItemsSum > 0 ? `${doneItemsSum}/${totalItemsSum} itens (${progressPct}%)` : `${progressPct}%`}
@@ -233,7 +258,7 @@ export function DailyReviewChecklist({
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         {items.map((item) => {
           const ItemIcon = item.icon;
           return (

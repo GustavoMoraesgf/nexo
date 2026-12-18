@@ -34,7 +34,7 @@ import { ColorPicker } from '../components/ColorPicker';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { SegmentedPills, SpringModal } from '../components/MotionPrimitives';
 import { TopicSelector } from '../components/TopicSelector';
-import { ALL_EXAM_AREA_CODES, formatDateBR, getExamBlockMeta } from '../shared/rules';
+import { ALL_EXAM_AREA_CODES, formatDateBR, getExamBlockMeta, getQuestionDifficultyMeta } from '../shared/rules';
 import { formatIntervalPtBR } from '../shared/srs';
 import type {
   ExamBoard,
@@ -684,6 +684,38 @@ export function ReviewsPage() {
                   <span className="font-mono-tabular">
                     Ciclo atual: {currentItem.intervalDays > 0 ? formatIntervalPtBR(currentItem.intervalDays) : 'Novo'}
                   </span>
+                  {currentItem.difficulty && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums ${
+                          getQuestionDifficultyMeta(currentItem.difficulty).badgeClass
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            getQuestionDifficultyMeta(currentItem.difficulty).dotClass
+                          }`}
+                        />
+                        {getQuestionDifficultyMeta(currentItem.difficulty).label}
+                      </span>
+                    </>
+                  )}
+                  {currentItem.pedagogicalLabel && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 ${
+                          currentItem.pedagogicalLabel.toLowerCase().includes('base')
+                            ? 'bg-red-500/15 border-red-500/35 text-red-400'
+                            : 'bg-amber-500/15 border-amber-500/35 text-amber-400'
+                        }`}
+                      >
+                        <AlertCircle className="w-3 h-3 shrink-0" />
+                        {currentItem.pedagogicalLabel}
+                      </span>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 text-xs text-[var(--text-tertiary)] font-mono-tabular">

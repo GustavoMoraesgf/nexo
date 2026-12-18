@@ -43,6 +43,7 @@ export interface ErrorFilterCriteria {
   area: string; // '' = todas, ou ExamArea
   subjectId: string; // '' = todas, 'none' = sem matéria, ou String(subject.id)
   reason: string; // '' = todos, ou ErrorNote['reason']
+  difficulty: '' | 'facil' | 'media' | 'dificil' | 'erro_base';
   status: ErrorStatusFilter;
   planFilter: ErrorPlanFilter;
   search: string;
@@ -79,6 +80,7 @@ export const DEFAULT_ERROR_FILTERS: ErrorFilterCriteria = {
   area: '',
   subjectId: '',
   reason: '',
+  difficulty: '',
   status: 'all',
   planFilter: 'all',
   search: '',
@@ -295,6 +297,7 @@ export function countActiveErrorFilters(
   if (filters.area) count += 1;
   if (filters.subjectId) count += 1;
   if (filters.reason) count += 1;
+  if (filters.difficulty) count += 1;
   if (filters.status !== 'all') count += 1;
   if (filters.planFilter !== 'all') count += 1;
   if (filters.search.trim()) count += 1;
@@ -352,6 +355,12 @@ export function applyErrorFilters(
     }
 
     if (filters.reason && e.reason !== filters.reason) return false;
+
+    if (filters.difficulty === 'erro_base') {
+      if (e.question_difficulty !== 'facil' && !e.is_careless_easy) return false;
+    } else if (filters.difficulty) {
+      if (e.question_difficulty !== filters.difficulty) return false;
+    }
 
     if (filters.status === 'active' && e.resolved) return false;
     if (filters.status === 'resolved' && !e.resolved) return false;

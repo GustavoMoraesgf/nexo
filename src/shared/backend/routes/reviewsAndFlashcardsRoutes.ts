@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addDaysISO, computeStudyDay, getExamBlockMeta } from '../../rules.ts';
+import { addDaysISO, computeStudyDay, getExamBlockMeta, getQuestionPedagogicalLabel } from '../../rules.ts';
 import {
   computeRetentionPercent,
   computeSm2Next,
@@ -13,6 +13,7 @@ import { ALL_SYLLABUS_TOPICS } from '../../syllabusData.ts';
 import type {
   Flashcard,
   FlashcardDeck,
+  QuestionDifficulty,
   ReviewsQueuePayload,
   ReviewsStatsPayload,
   SrsRating,
@@ -763,6 +764,27 @@ export function registerReviewsAndFlashcardsRoutes(
       )
       .all() as Array<Record<string, unknown>>;
 
+    const questionByErrorId = new Map<
+      number,
+      { difficulty: QuestionDifficulty; difficulty_score: number; is_correct: number | null; is_guess: number }
+    >();
+    const linkedQRows = db
+      .prepare(
+        `SELECT error_id, difficulty, difficulty_score, is_correct, is_guess
+         FROM exam_questions
+         WHERE deleted_at IS NULL AND error_id IS NOT NULL`
+      )
+      .all() as Array<{
+      error_id: number;
+      difficulty: QuestionDifficulty;
+      difficulty_score: number;
+      is_correct: number | null;
+      is_guess: number;
+    }>;
+    for (const qRow of linkedQRows) {
+      questionByErrorId.set(Number(qRow.error_id), qRow);
+    }
+
     const dueItems: UnifiedReviewItem[] = [];
     const upcoming: ReviewsQueuePayload['upcoming'] = [];
 
@@ -787,6 +809,14 @@ export function registerReviewsAndFlashcardsRoutes(
           const repetitions = Number(c.repetitions ?? 0);
           const lapses = Number(c.lapses ?? 0);
           const previews = previewSrsIntervals({ easeFactor, intervalDays, repetitions, lapses }, todayIso);
+          const linkedQ = c.source_error_id ? questionByErrorId.get(Number(c.source_error_id)) : undefined;
+          const ped = linkedQ
+            ? getQuestionPedagogicalLabel({
+                difficulty: linkedQ.difficulty,
+                isCorrect: linkedQ.is_correct,
+                isGuess: linkedQ.is_guess,
+              })
+            : null;
           dueItems.push({
             kind: 'flashcard',
             id: Number(c.id),
@@ -808,6 +838,9 @@ export function registerReviewsAndFlashcardsRoutes(
             repetitions,
             lapses,
             previews,
+            difficulty: linkedQ ? linkedQ.difficulty : null,
+            difficultyScore: linkedQ ? Number(linkedQ.difficulty_score) : null,
+            pedagogicalLabel: ped?.label ?? null,
           });
         }
       } else if (dueDate) {
@@ -843,6 +876,14 @@ export function registerReviewsAndFlashcardsRoutes(
             const answerText =
               answerParts.join('\n\n') ||
               'Refaça mentalmente a questão e verifique o motivo do erro antes de avançar.';
+            const linkedQ = questionByErrorId.get(Number(e.id));
+            const ped = linkedQ
+              ? getQuestionPedagogicalLabel({
+                  difficulty: linkedQ.difficulty,
+                  isCorrect: linkedQ.is_correct,
+                  isGuess: linkedQ.is_guess,
+                })
+              : null;
             dueItems.push({
               kind: 'error',
               id: Number(e.id),
@@ -862,6 +903,9 @@ export function registerReviewsAndFlashcardsRoutes(
               repetitions,
               lapses,
               previews: previewSrsIntervals({ easeFactor, intervalDays, repetitions, lapses }, todayIso),
+              difficulty: linkedQ ? linkedQ.difficulty : null,
+              difficultyScore: linkedQ ? Number(linkedQ.difficulty_score) : null,
+              pedagogicalLabel: ped?.label ?? null,
             });
           }
         } else if (dueDate) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Database from 'better-sqlite3';
 import { registerExamsEssaysBackupRoutes } from './routes/examsEssaysBackupRoutes.ts';
+import { registerPlannerRoutes } from './routes/plannerRoutes.ts';
 import { registerPracticeRoutes } from './routes/practiceRoutes.ts';
 import { registerStudyAndPlanRoutes } from './routes/studyAndPlanRoutes.ts';
 import { addDaysISO } from '../rules.ts';
@@ -79,6 +80,7 @@ function createTestHarness() {
   registerStudyAndPlanRoutes(router, dbLike, platform);
   registerPracticeRoutes(router, dbLike, platform);
   registerExamsEssaysBackupRoutes(router, dbLike, platform);
+  registerPlannerRoutes(router, dbLike, platform);
 
   async function call(method: string, rawPath: string, body?: unknown) {
     const [pathname, qs] = rawPath.split('?');
@@ -388,6 +390,15 @@ test('POST /practice atomically creates up to 10 errors and schedules/updates SR
     .prepare('SELECT COUNT(*) as c FROM content_reviews WHERE syllabus_key = ? AND deleted_at IS NULL')
     .get('enem:mt:basica:razao_proporcao') as { c: number };
   assert.equal(highAccReviews.c, 0);
+
+  // Planner dueReviewsBreakdown exposes contentReviewsDue without breaking existing totals
+  db.prepare(
+    "UPDATE content_reviews SET next_review_date = '2020-01-01' WHERE syllabus_key = ?"
+  ).run(topicKey);
+  const plannerRes = await call('GET', '/planner');
+  assert.equal(plannerRes.status, 200);
+  const plannerBreakdown = (plannerRes.data as { dueReviewsBreakdown?: { contentReviewsDue?: number } }).dueReviewsBreakdown;
+  assert.equal(plannerBreakdown?.contentReviewsDue, 1);
 
   db.close();
 });

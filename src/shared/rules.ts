@@ -19,6 +19,7 @@ import type {
   GabaritoChoice,
   GabaritoMap,
   PomodoroConfig,
+  QuestionDifficulty,
   QuickDockItem,
   ReadingMedium,
   RepeatRule,
@@ -1670,6 +1671,7 @@ export const DEFAULT_DASHBOARD_WIDGETS: DashboardWidgetConfig[] = [
   { id: 'mentor', label: 'Mentor & Retestes', visible: true, size: 'small' },
   { id: 'cooling', label: 'Conteúdos Esfriando', visible: true, size: 'small' },
   { id: 'planner', label: 'Plano Adaptativo & Nota de Corte', visible: true, size: 'medium' },
+  { id: 'questions', label: 'Banco de Questões', visible: true, size: 'small' },
   { id: 'insights', label: 'Atividade & Consistência', visible: true, size: 'large' },
 ];
 
@@ -2297,6 +2299,115 @@ export function classifyEssayAxisDeterministic(
     matchedKeywords: bestMatches,
   };
 }
+
+// ---------- BANCO DE QUESTÕES: DIFICULDADE & CLASSIFICAÇÃO PEDAGÓGICA ----------
+
+export const ENEM_FOREIGN_LANGUAGES = ['Inglês', 'Espanhol'] as const;
+
+export function difficultyFromScore(score: number): QuestionDifficulty {
+  if (score <= 33) return 'facil';
+  if (score >= 67) return 'dificil';
+  return 'media';
+}
+
+export function getQuestionDifficultyMeta(difficulty: QuestionDifficulty | string | null | undefined): {
+  key: QuestionDifficulty;
+  label: string;
+  shortLabel: string;
+  colorHex: string;
+  badgeClass: string;
+  dotClass: string;
+  rangeHint: string;
+} {
+  if (difficulty === 'facil') {
+    return {
+      key: 'facil',
+      label: 'Fácil',
+      shortLabel: 'Fácil',
+      colorHex: '#22C55E',
+      badgeClass: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/35',
+      dotClass: 'bg-emerald-400',
+      rangeHint: '0–33 pts · Base / alta incidência',
+    };
+  }
+  if (difficulty === 'dificil') {
+    return {
+      key: 'dificil',
+      label: 'Difícil',
+      shortLabel: 'Difícil',
+      colorHex: '#EF4444',
+      badgeClass: 'bg-red-500/12 text-red-400 border-red-500/35',
+      dotClass: 'bg-red-400',
+      rangeHint: '67–100 pts · Alta complexidade',
+    };
+  }
+  return {
+    key: 'media',
+    label: 'Média',
+    shortLabel: 'Média',
+    colorHex: '#F59E0B',
+    badgeClass: 'bg-amber-500/12 text-amber-400 border-amber-500/35',
+    dotClass: 'bg-amber-400',
+    rangeHint: '34–66 pts · Nível intermediário',
+  };
+}
+
+export type PedagogicalLabel = 'Erro de base' | 'Erro esperado' | 'Acerto frágil' | 'Ponto forte' | null;
+
+export function getQuestionPedagogicalLabel(input: {
+  difficulty?: QuestionDifficulty | string | null;
+  isCorrect?: number | boolean | null;
+  isGuess?: number | boolean | null;
+}): {
+  label: PedagogicalLabel;
+  tone: 'error' | 'warning' | 'success' | 'info' | 'neutral';
+  hint: string;
+} {
+  const diff = input.difficulty ?? 'media';
+  const hasResult = input.isCorrect !== null && input.isCorrect !== undefined;
+  if (!hasResult) {
+    return { label: null, tone: 'neutral', hint: '' };
+  }
+  const correct = input.isCorrect === true || input.isCorrect === 1;
+  const guess = input.isGuess === true || input.isGuess === 1;
+
+  if (!correct) {
+    if (diff === 'facil') {
+      return {
+        label: 'Erro de base',
+        tone: 'error',
+        hint: 'Questão classificada como Fácil: prioridade máxima de revisão conceitual e atenção.',
+      };
+    }
+    if (diff === 'dificil') {
+      return {
+        label: 'Erro esperado',
+        tone: 'info',
+        hint: 'Questão Difícil: erro compatível com o nível de exigência da prova.',
+      };
+    }
+    return { label: null, tone: 'neutral', hint: 'Questão de nível médio.' };
+  }
+
+  if (guess) {
+    return {
+      label: 'Acerto frágil',
+      tone: 'warning',
+      hint: 'Acertou marcando dúvida ou chute — revise o tópico para consolidar.',
+    };
+  }
+
+  if (diff === 'dificil') {
+    return {
+      label: 'Ponto forte',
+      tone: 'success',
+      hint: 'Domínio confirmado em questão de alta complexidade.',
+    };
+  }
+
+  return { label: null, tone: 'success', hint: '' };
+}
+
 
 
 

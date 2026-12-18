@@ -683,6 +683,7 @@ export interface Exam {
   blocks?: ExamBlock[];
   files?: ExamFile[];
   splits?: ExamSplit[];
+  official_answers?: Record<string, { official_answer: 'A' | 'B' | 'C' | 'D' | 'E' | null; is_annulled: boolean }> | null;
   total_correct?: number;
   total_questions?: number;
   total_annulled?: number;
@@ -813,6 +814,10 @@ export interface ErrorNote {
   repetitions?: number;
   lapses?: number;
   last_reviewed_at?: number | null;
+  question_id?: number | null;
+  question_difficulty?: QuestionDifficulty | null;
+  question_difficulty_score?: number | null;
+  pedagogical_label?: string | null;
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
@@ -1384,6 +1389,7 @@ export interface TopicDetailPayload {
     intervalDays: number;
   }>;
   flashcards: Flashcard[];
+  questions?: ExamQuestion[];
   suggestedNextStep: TopicMasteryNextStep;
 }
 
@@ -1454,6 +1460,9 @@ export interface UnifiedReviewItem {
   repetitions: number;
   lapses: number;
   previews: Record<SrsRating, { intervalDays: number; nextReviewDate: string; label: string }>;
+  difficulty?: QuestionDifficulty | null;
+  difficultyScore?: number | null;
+  pedagogicalLabel?: string | null;
 }
 
 export interface ReviewsQueuePayload {
@@ -1644,6 +1653,22 @@ export interface SearchResult {
     note: string;
   }>;
   day_offs: Array<{ date: string; note: string | null }>;
+  exam_questions: Array<{
+    id: number;
+    exam_id: number | null;
+    exam_name?: string | null;
+    practice_file_id: number | null;
+    practice_file_title?: string | null;
+    question_number: number | null;
+    area: string | null;
+    syllabus_key: string | null;
+    topic_title?: string | null;
+    difficulty: QuestionDifficulty;
+    difficulty_score: number;
+    statement: string;
+    is_correct: number | null;
+    snippet?: string | null;
+  }>;
 }
 
 export type WeekdayShortKey = 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab' | 'dom';
@@ -1742,6 +1767,7 @@ export interface PlannerOverviewPayload {
     flashcardsDue: number;
     errorsDue: number;
     repertoiresDue: number;
+    contentReviewsDue?: number;
   };
   weekCompliance: {
     totalBlocks: number;
@@ -2787,6 +2813,13 @@ export interface StudyFrontRecord {
   questions_done_total: number;
   questions_correct_total: number;
   questions_accuracy_pct: number | null;
+  questions_bank_count?: number;
+  questions_bank_accuracy_pct?: number | null;
+  questions_bank_difficulty?: {
+    facil: number;
+    media: number;
+    dificil: number;
+  };
   created_at: number;
   updated_at: number;
 }
@@ -3148,6 +3181,231 @@ export interface QuestionStreakPayload {
   days: QuestionStreakDay[];
   summary: QuestionStreakSummary;
 }
+
+// ==================== BANCO DE QUESTÕES (GEMINI AI) ====================
+
+export type QuestionDifficulty = 'facil' | 'media' | 'dificil';
+export type QuestionDifficultySource = 'estimada' | 'ia' | 'historico' | 'manual';
+export type QuestionTranscriptionStatus = 'pending' | 'ok' | 'needs_review' | 'conferida';
+export type QuestionTranscriptionJobStatus = 'queued' | 'processing' | 'paused' | 'done' | 'error';
+export type QuestionLanguage = 'ingles' | 'espanhol';
+export type VisualBbox = [number, number, number, number]; // [ymin, xmin, ymax, xmax] normalizado 0..1000
+
+export interface QuestionAlternative {
+  letter: 'A' | 'B' | 'C' | 'D' | 'E';
+  text: string;
+}
+
+export interface ExamQuestionSupport {
+  id: number;
+  exam_id: number | null;
+  file_id: number | null;
+  practice_file_id: number | null;
+  title: string | null;
+  text: string;
+  source_label: string | null;
+  page_number: number | null;
+  visual_description: string | null;
+  has_visual: number;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PracticeFile {
+  id: number;
+  title: string;
+  date: string;
+  subject_id: number | null;
+  subject_name?: string | null;
+  subject_color?: string | null;
+  syllabus_key: string | null;
+  topic_title?: string | null;
+  kind: 'prova' | 'gabarito' | 'lista';
+  original_name: string;
+  mime: string;
+  size: number;
+  path: string;
+  sha256: string | null;
+  questions_count?: number;
+  job?: ExamQuestionJob | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ExamQuestion {
+  id: number;
+  exam_id: number | null;
+  exam_name?: string | null;
+  exam_board?: ExamBoard | string | null;
+  session_kind?: string | null;
+  file_id: number | null;
+  file_name?: string | null;
+  file_mime?: string | null;
+  practice_file_id: number | null;
+  practice_file_title?: string | null;
+  practice_file_mime?: string | null;
+  source_kind: 'exam' | 'practice';
+  question_number: number | null;
+  area: string | null;
+  syllabus_key: string | null;
+  topic_title?: string | null;
+  topic_discipline?: string | null;
+  topic_incidence_label?: string | null;
+  topic_percent?: number | null;
+  syllabus_confidence: number;
+  syllabus_source: 'auto' | 'manual';
+  support_id: number | null;
+  support_title?: string | null;
+  support_source_label?: string | null;
+  statement: string;
+  support_text: string | null;
+  source_label: string | null;
+  language: QuestionLanguage | null;
+  alternatives: QuestionAlternative[];
+  alternatives_json?: string;
+  official_answer: 'A' | 'B' | 'C' | 'D' | 'E' | null;
+  my_answer: 'A' | 'B' | 'C' | 'D' | 'E' | null;
+  is_correct: number | null;
+  is_annulled: number;
+  is_guess: number;
+  difficulty: QuestionDifficulty;
+  difficulty_score: number;
+  difficulty_source: QuestionDifficultySource;
+  difficulty_reason: string | null;
+  difficulty_reasons?: string[];
+  confidence: number;
+  edited_manually: number;
+  perceived_difficulty: number | null;
+  attempts_count: number;
+  wrong_count: number;
+  avg_time_sec: number | null;
+  has_visual: number;
+  visual_description: string | null;
+  visual_bbox: VisualBbox | null;
+  page_number: number | null;
+  status: QuestionTranscriptionStatus;
+  raw_text: string | null;
+  error_id: number | null;
+  pedagogical_label?: string | null;
+  deleted_at: number | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ExamQuestionJob {
+  id: number;
+  target_kind: 'exam_file' | 'practice_file';
+  target_id: number;
+  exam_id: number | null;
+  file_hash: string | null;
+  status: QuestionTranscriptionJobStatus;
+  total_pages: number;
+  processed_pages: number;
+  last_page: number;
+  last_question_number: number;
+  questions_extracted: number;
+  needs_review_count: number;
+  ocr_pages: number;
+  error_message: string | null;
+  prompt_version?: string | null;
+  range_label?: string | null;
+  detected_kind?: string | null;
+  detected_booklet_color?: string | null;
+  detected_day?: number | null;
+  has_foreign_language_choice?: number;
+  warnings?: string[];
+  missing_numbers?: number[];
+  gemini_calls_count?: number;
+  expected_questions?: number;
+  progress_pct?: number;
+  started_at: number | null;
+  finished_at: number | null;
+  updated_at: number;
+}
+
+export interface QuestionBankStats {
+  total: number;
+  answered: number;
+  correct: number;
+  wrong: number;
+  accuracyPct: number | null;
+  needsReviewCount: number;
+  conferidaCount?: number;
+  withGabaritoCount: number;
+  dailyGeminiCalls?: number;
+  byDifficulty: {
+    facil: { total: number; answered: number; correct: number; wrong: number; accuracyPct: number | null; avgTimeSec?: number | null };
+    media: { total: number; answered: number; correct: number; wrong: number; accuracyPct: number | null; avgTimeSec?: number | null };
+    dificil: { total: number; answered: number; correct: number; wrong: number; accuracyPct: number | null; avgTimeSec?: number | null };
+  };
+  byArea?: Array<{
+    area: string;
+    total: number;
+    answered: number;
+    correct: number;
+    wrong: number;
+    accuracyPct: number | null;
+  }>;
+  byTopic?: Array<{
+    syllabus_key: string;
+    title: string;
+    area: string | null;
+    total: number;
+    answered: number;
+    correct: number;
+    wrong: number;
+    accuracyPct: number | null;
+  }>;
+  byLanguage?: {
+    ingles: { total: number; answered: number; correct: number; accuracyPct: number | null };
+    espanhol: { total: number; answered: number; correct: number; accuracyPct: number | null };
+  };
+  avgTimeByDifficulty?: {
+    facil: number | null;
+    media: number | null;
+    dificil: number | null;
+  };
+  hardEvolution?: Array<{
+    label: string;
+    date: string;
+    answered: number;
+    correct: number;
+    accuracyPct: number;
+  }>;
+  activeBaseErrors?: Array<{
+    id: number;
+    question_number: number | null;
+    area: string | null;
+    topic_title: string | null;
+    statement: string;
+    exam_name: string | null;
+    error_id: number | null;
+  }>;
+  baseErrorsCount: number;
+  fragileHitsCount: number;
+  topWeakTopics: Array<{
+    syllabus_key: string;
+    title: string;
+    area: string | null;
+    total: number;
+    wrong: number;
+    accuracyPct: number | null;
+    easyWrong: number;
+  }>;
+}
+
+export interface QuestionTrainAnswerResult {
+  question: ExamQuestion;
+  is_correct: boolean | null;
+  pedagogical_label: string | null;
+  created_error_id: number | null;
+  created_fragile_hit_id: number | null;
+  practice_log_id: number | null;
+  streak_updated: boolean;
+}
+
 
 
 

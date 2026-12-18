@@ -60,6 +60,10 @@ export const BACKUP_TABLES = [
   'weekly_tempo_entries',
   'question_streak_goals',
   'question_streak_days',
+  'practice_files',
+  'exam_question_supports',
+  'exam_questions',
+  'exam_question_jobs',
   'goals',
   'library_items',
   'activity_log',
@@ -176,13 +180,17 @@ export function buildCounts(db: DbLike): Record<string, number> {
     weekly_tempo_entries: countTable('weekly_tempo_entries'),
     question_streak_goals: countTable('question_streak_goals', false),
     question_streak_days: countTable('question_streak_days', false),
+    practice_files: countTable('practice_files'),
+    exam_question_supports: countTable('exam_question_supports'),
+    exam_questions: countTable('exam_questions'),
     goals: countTable('goals'),
     library_items: countTable('library_items'),
     files:
       Number((db.prepare('SELECT COUNT(*) as c FROM essay_files').get() as { c: number }).c) +
       Number((db.prepare('SELECT COUNT(*) as c FROM exam_files').get() as { c: number }).c) +
       Number((db.prepare('SELECT COUNT(*) as c FROM error_files').get() as { c: number }).c) +
-      Number((db.prepare("SELECT COUNT(*) as c FROM content_review_files WHERE path != ''").get() as { c: number }).c),
+      Number((db.prepare("SELECT COUNT(*) as c FROM content_review_files WHERE path != ''").get() as { c: number }).c) +
+      Number((db.prepare('SELECT COUNT(*) as c FROM practice_files WHERE deleted_at IS NULL').get() as { c: number }).c),
     backups: Number((db.prepare('SELECT COUNT(*) as c FROM backups').get() as { c: number }).c),
   };
 }
