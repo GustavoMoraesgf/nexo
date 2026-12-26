@@ -22,6 +22,8 @@ export type CategoriaCritica =
   | 'ddayHoje'
   | 'ddayAmanha'
   | 'marcoNovo'
+  | 'anoNovo'
+  | 'dataEspecial'
   | 'sumido';
 
 export type CategoriaPonderada =
@@ -73,6 +75,7 @@ export interface StorageLike {
 }
 
 export interface GreetingInputContext {
+  userId?: number | string | null;
   studentName?: string | null;
   todayIso?: string | null;
   ddays?: DDay[] | null;
@@ -120,6 +123,7 @@ const KEY_LAST = 'eh_greeting_last';
 const KEY_LAST_VISIT = 'eh_greeting_lastVisit';
 const KEY_LAST_CATEGORY = 'eh_greeting_lastCategory';
 const KEY_SEEN_MILESTONES = 'eh_greeting_seenMilestones';
+const PREFIX_SEEN_NEW_YEAR = 'eh_greeting_seenNewYear_';
 const PREFIX_QUEUE = 'eh_greeting_queue_';
 const PREFIX_KNOWN = 'eh_greeting_known_';
 const PREFIX_RECENT = 'eh_greeting_recent_';
@@ -311,6 +315,15 @@ export const FRASES: Record<FraseChave, readonly string[]> = {
   marcoNovo: [
     'Marco desbloqueado: "{marcoNovo}", {nome}',
     '{nome}, você desbloqueou "{marcoNovo}"',
+  ],
+  anoNovo: [
+    'Feliz Ano Novo, {nome}! Novo ciclo, grandes conquistas',
+    'Feliz Ano Novo, {nome}! Que seja um ano incrível',
+    'Feliz Ano Novo, {nome}! Vamos com tudo neste ano',
+  ],
+  dataEspecial: [
+    'Bom feriado, {nome}! Aproveite o dia',
+    'Hoje é dia especial, {nome}. Aproveite com equilíbrio',
   ],
   streakRisco: [
     'Sequência de {streak} em risco, {nome}. Faltam {minFalta}',
@@ -670,6 +683,269 @@ function marcarMarcoVisto(id: string, storage: StorageLike | null): void {
   }
 }
 
+export interface EventoCalendarioBrasileiro {
+  id: string;
+  label: string;
+  frases: readonly string[];
+  oncePerUser?: boolean;
+}
+
+/** Calcula a data da Páscoa gregoriana (algoritmo de Meeus/Jones/Butcher). */
+function calcularPascoa(ano: number): Date {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(ano, mes - 1, dia, 0, 0, 0, 0);
+}
+
+function isoMesDia(d: Date): string {
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function nEsimoDomingoDoMes(ano: number, mesIndex0: number, ordem: number): number {
+  const primeiroDia = new Date(ano, mesIndex0, 1).getDay();
+  const primeiroDomingo = 1 + ((7 - primeiroDia) % 7);
+  return primeiroDomingo + (ordem - 1) * 7;
+}
+
+function chaveAnoNovoVisto(ano: number, userId?: number | string | null): string {
+  const escopo = userId !== null && userId !== undefined && String(userId).trim() !== '' ? String(userId) : 'anon';
+  return `${PREFIX_SEEN_NEW_YEAR}${ano}_${escopo}`;
+}
+
+export function obterEventoCalendarioBrasileiro(
+  todayIso: string,
+  storage: StorageLike | null,
+  userId?: number | string | null
+): EventoCalendarioBrasileiro | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(todayIso.trim());
+  if (!match) return null;
+  const ano = Number(match[1]);
+  const mes = Number(match[2]);
+  const dia = Number(match[3]);
+  const mmdd = `${match[2]}-${match[3]}`;
+
+  // Ano Novo (1º a 15 de janeiro): exibe uma única vez por usuário (mesmo se entrar só dia 8 ou 13).
+  if (mes === 1 && dia >= 1 && dia <= 15) {
+    const key = chaveAnoNovoVisto(ano, userId);
+    if (!safeGet(storage, key)) {
+      return {
+        id: `ano_novo_${ano}`,
+        label: `Ano Novo ${ano}`,
+        oncePerUser: true,
+        frases: [
+          `Feliz Ano Novo, {nome}! Que ${ano} seja o seu ano`,
+          `Feliz ${ano}, {nome}! Novo ciclo, foco renovado`,
+          `Feliz Ano Novo, {nome}! Grandes conquistas vêm aí`,
+        ],
+      };
+    }
+  }
+
+  // Datas do ENEM e SiSU
+  if (mmdd === '01-18') {
+    return {
+      id: 'enem_notas',
+      label: 'Notas do ENEM',
+      frases: [
+        'As notas do ENEM saem hoje, {nome}. Respire fundo',
+        'Chegou o dia! Notas do ENEM liberadas hoje, {nome}',
+        'Hoje saem as notas do ENEM, {nome}. Confie no seu caminho',
+      ],
+    };
+  }
+  if (mmdd === '01-19') {
+    return {
+      id: 'sisu_parciais',
+      label: 'SiSU',
+      frases: [
+        'Primeiras parciais e inscrições do SiSU hoje, {nome}',
+        'Dia de SiSU, {nome}! Acompanhe as primeiras parciais',
+        'Inscrições do SiSU abertas hoje, {nome}. Boa estratégia',
+      ],
+    };
+  }
+
+  // Feriados móveis baseados na Páscoa
+  const pascoa = calcularPascoa(ano);
+  const carnavalDom = new Date(pascoa.getTime() - 49 * MS_POR_DIA);
+  const carnavalSeg = new Date(pascoa.getTime() - 48 * MS_POR_DIA);
+  const carnavalTer = new Date(pascoa.getTime() - 47 * MS_POR_DIA);
+  const sextaSanta = new Date(pascoa.getTime() - 2 * MS_POR_DIA);
+  const corpusChristi = new Date(pascoa.getTime() + 60 * MS_POR_DIA);
+
+  if (mmdd === isoMesDia(carnavalDom) || mmdd === isoMesDia(carnavalSeg) || mmdd === isoMesDia(carnavalTer)) {
+    return {
+      id: 'carnaval',
+      label: 'Carnaval',
+      frases: [
+        'Bom Carnaval, {nome}! Descanse e aproveite com equilíbrio',
+        'Clima de Carnaval, {nome}. Recarregue as energias',
+      ],
+    };
+  }
+  if (mmdd === isoMesDia(sextaSanta)) {
+    return {
+      id: 'sexta_santa',
+      label: 'Sexta-feira Santa',
+      frases: [
+        'Uma Sexta-feira Santa de paz, {nome}',
+        'Bom feriado de Sexta-feira Santa, {nome}',
+      ],
+    };
+  }
+  if (mmdd === isoMesDia(pascoa)) {
+    return {
+      id: 'pascoa',
+      label: 'Páscoa',
+      frases: [
+        'Feliz Páscoa, {nome}! Dia de renovação e paz',
+        'Feliz Páscoa, {nome}! Aproveite o domingo',
+      ],
+    };
+  }
+  if (mmdd === isoMesDia(corpusChristi)) {
+    return {
+      id: 'corpus_christi',
+      label: 'Corpus Christi',
+      frases: [
+        'Bom feriado de Corpus Christi, {nome}',
+        'Feriado de Corpus Christi, {nome}. Aproveite o descanso',
+      ],
+    };
+  }
+
+  // Dia das Mães (2º domingo de maio) e Dia dos Pais (2º domingo de agosto)
+  if (mes === 5 && dia === nEsimoDomingoDoMes(ano, 4, 2)) {
+    return {
+      id: 'dia_das_maes',
+      label: 'Dia das Mães',
+      frases: [
+        'Feliz Dia das Mães, {nome}! Aproveite quem você ama',
+        'Domingo de Dia das Mães, {nome}. Bom descanso',
+      ],
+    };
+  }
+  if (mes === 8 && dia === nEsimoDomingoDoMes(ano, 7, 2)) {
+    return {
+      id: 'dia_dos_pais',
+      label: 'Dia dos Pais',
+      frases: [
+        'Feliz Dia dos Pais, {nome}! Aproveite o domingo',
+        'Domingo de Dia dos Pais, {nome}. Bom feriado',
+      ],
+    };
+  }
+
+  // Feriados fixos e datas comemorativas brasileiras
+  const fixos: Record<string, EventoCalendarioBrasileiro> = {
+    '04-21': {
+      id: 'tiradentes',
+      label: 'Tiradentes',
+      frases: ['Bom feriado de Tiradentes, {nome}'],
+    },
+    '05-01': {
+      id: 'dia_do_trabalho',
+      label: 'Dia do Trabalho',
+      frases: ['Feliz Dia do Trabalho, {nome}! Todo esforço conta'],
+    },
+    '06-12': {
+      id: 'dia_dos_namorados',
+      label: 'Dia dos Namorados',
+      frases: ['Feliz Dia dos Namorados, {nome}!'],
+    },
+    '06-24': {
+      id: 'sao_joao',
+      label: 'São João',
+      frases: ['Feliz São João, {nome}! Viva a festa junina'],
+    },
+    '08-11': {
+      id: 'dia_do_estudante',
+      label: 'Dia do Estudante',
+      frases: ['Feliz Dia do Estudante, {nome}! Sua dedicação vale ouro'],
+    },
+    '09-07': {
+      id: 'independencia',
+      label: 'Independência',
+      frases: ['Bom feriado de 7 de Setembro, {nome}'],
+    },
+    '10-12': {
+      id: 'dia_das_criancas',
+      label: 'Dia das Crianças',
+      frases: ['Feliz Dia das Crianças e bom feriado, {nome}'],
+    },
+    '10-15': {
+      id: 'dia_do_professor',
+      label: 'Dia do Professor',
+      frases: ['Feliz Dia do Professor! Gratidão a quem ensina, {nome}'],
+    },
+    '10-31': {
+      id: 'halloween',
+      label: 'Halloween',
+      frases: [
+        'Feliz Halloween, {nome}! Noite de bruxas e foco',
+        'Noite de Halloween, {nome}! Sem sustos nos estudos',
+      ],
+    },
+    '11-02': {
+      id: 'finados',
+      label: 'Finados',
+      frases: ['Um feriado sereno de Finados, {nome}'],
+    },
+    '11-15': {
+      id: 'proclamacao_republica',
+      label: 'Proclamação da República',
+      frases: ['Bom feriado de 15 de Novembro, {nome}'],
+    },
+    '11-20': {
+      id: 'consciencia_negra',
+      label: 'Consciência Negra',
+      frases: ['Dia da Consciência Negra, {nome}. Respeito e reflexão'],
+    },
+    '12-24': {
+      id: 'vespera_natal',
+      label: 'Véspera de Natal',
+      frases: [
+        'Feliz véspera de Natal, {nome}! Descanse com quem você ama',
+        'Clima de Natal chegando, {nome}. Boa véspera',
+      ],
+    },
+    '12-25': {
+      id: 'natal',
+      label: 'Natal',
+      frases: [
+        'Feliz Natal, {nome}! Que seja um dia de paz e alegria',
+        'Feliz Natal, {nome}! Aproveite cada momento hoje',
+      ],
+    },
+    '12-31': {
+      id: 'reveillon',
+      label: 'Réveillon',
+      frases: [
+        'Boa virada de ano, {nome}! Que venha um novo ciclo incrível',
+        'Feliz Réveillon, {nome}! Tudo pronto para o próximo ano?',
+      ],
+    },
+  };
+
+  return fixos[mmdd] ?? null;
+}
+
+function marcarAnoNovoVisto(ano: number, storage: StorageLike | null, userId?: number | string | null): void {
+  safeSet(storage, chaveAnoNovoVisto(ano, userId), new Date().toISOString());
+}
+
 function formatCompetencyLabel(comp: { code: string; avg: number } | null | undefined): string | null {
   if (!comp || !comp.code) return null;
   const normalized = comp.code.toUpperCase();
@@ -894,7 +1170,8 @@ export function formatarPlaceholders(
 function frasesParaCategoria(
   categoria: CategoriaSaudacao,
   ctx: GreetingInputContext,
-  agora: Date
+  agora: Date,
+  storage: StorageLike | null = null
 ): {
   chaveFila: string;
   lista: readonly string[];
@@ -908,6 +1185,13 @@ function frasesParaCategoria(
     const dia = diaSemanaParaIso(todayIso, agora);
     return { chaveFila: dia, lista: FRASES[dia] };
   }
+  if (categoria === 'anoNovo' || categoria === 'dataEspecial') {
+    const todayIso = resolverTodayIso(ctx, agora);
+    const ev = obterEventoCalendarioBrasileiro(todayIso, storage, ctx.userId);
+    if (ev && ev.frases.length > 0) {
+      return { chaveFila: `evento_${ev.id}`, lista: ev.frases };
+    }
+  }
   return { chaveFila: categoria, lista: FRASES[categoria] };
 }
 
@@ -917,7 +1201,7 @@ function categoriaTemFraseResolvivel(
   agora: Date,
   storage: StorageLike | null
 ): boolean {
-  const { lista } = frasesParaCategoria(categoria, ctx, agora);
+  const { lista } = frasesParaCategoria(categoria, ctx, agora, storage);
   return lista.some((frase) => formatarPlaceholders(frase, ctx, categoria, agora, storage) !== null);
 }
 
@@ -1031,6 +1315,14 @@ export function escolherCategoria(
   const novoMarco = obterNovoMarcoNaoVisto(ctx, resolvedStorage);
   if (novoMarco && categoriaTemFraseResolvivel('marcoNovo', ctx, agora, resolvedStorage)) {
     return 'marcoNovo';
+  }
+
+  const eventoCalendario = obterEventoCalendarioBrasileiro(todayIso, resolvedStorage, ctx.userId);
+  if (eventoCalendario) {
+    if (eventoCalendario.oncePerUser) {
+      return 'anoNovo';
+    }
+    return 'dataEspecial';
   }
 
   const lastVisit = safeGet(resolvedStorage, KEY_LAST_VISIT);
@@ -1170,7 +1462,7 @@ function tentarFraseDaCategoria(
   storage: StorageLike | null,
   random: () => number
 ): string | null {
-  const { chaveFila, lista } = frasesParaCategoria(categoria, ctx, agora);
+  const { chaveFila, lista } = frasesParaCategoria(categoria, ctx, agora, storage);
   if (!lista || lista.length === 0) return null;
 
   const maxTentativas = lista.length * 2;
@@ -1244,6 +1536,13 @@ export function saudacao(
     const marco = obterNovoMarcoNaoVisto(ctx, storage);
     if (marco) {
       marcarMarcoVisto(marco.id, storage);
+    }
+  }
+
+  if (categoria === 'anoNovo') {
+    const anoNum = Number(todayIso.slice(0, 4));
+    if (Number.isFinite(anoNum) && anoNum > 0) {
+      marcarAnoNovoVisto(anoNum, storage, ctx.userId);
     }
   }
 

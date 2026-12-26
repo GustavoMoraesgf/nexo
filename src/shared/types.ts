@@ -1,5 +1,5 @@
 export type EnemArea = 'LC' | 'CH' | 'CN' | 'MT' | 'RED' | 'OUTRA';
-export type ExamBoard = 'ENEM' | 'UNIRV' | 'UFG' | 'FUVEST';
+export type ExamBoard = 'ENEM' | 'UNIRV' | 'UFG' | 'FUVEST' | 'CUSTOM';
 export type UfgShift = 'completo' | 'matutino' | 'vespertino';
 export type UfgBookletType = 'Tipo A' | 'Tipo B';
 export type ForeignLanguageChoice = 'Inglês' | 'Espanhol' | 'Francês';
@@ -298,7 +298,19 @@ export interface RunningTimer {
   mode: 'stopwatch' | 'pomodoro';
   pomodoro_state: string | null;
   continuous_base_sec?: number;
+  last_heartbeat_at?: number | null;
+  disconnected_at?: number | null;
   updated_at: number;
+}
+
+export type TimerAutoStopReason = 'paused_rollover' | 'disconnect' | 'stale' | 'logout';
+
+export interface TimerAutoStopNotice {
+  reason: TimerAutoStopReason;
+  subjectName: string;
+  totalSec: number;
+  discarded: boolean;
+  savedAt: number;
 }
 
 export interface ContinuousGraceState {
@@ -498,8 +510,11 @@ export interface Essay {
   comment: string | null;
   tags: string[];
   time_spent_sec: number | null;
-  origin: 'free' | 'exam' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'course';
+  origin: 'free' | 'exam' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'custom_exam' | 'custom_past' | 'course';
   exam_id: number | null;
+  custom_template_id?: number | null;
+  custom_essay_slot_id?: string | null;
+  is_ai_estimate?: number;
   exam_name?: string | null;
   axis_id?: number | null;
   axis_topic_id?: number | null;
@@ -518,7 +533,7 @@ export interface ExamSession {
   color: string;
   icon: string | null;
   position: number;
-  kind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past';
+  kind: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'custom_exams' | 'custom_past';
   is_system: number;
   archived: number;
   exam_count?: number;
@@ -604,6 +619,11 @@ export interface ExamBlock {
   time_sec: number;
   answers_json?: string | null;
   answers?: GabaritoMap | null;
+  custom_section_id?: string | null;
+  wrong_count?: number;
+  score_obtained?: number | null;
+  score_max?: number | null;
+  section_meta_json?: string | null;
 }
 
 export interface ExamDiscursiveItem {
@@ -645,8 +665,16 @@ export interface Exam {
   id: number;
   session_id: number;
   session_name?: string;
-  session_kind?: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past';
+  session_kind?: 'custom' | 'enem_past' | 'unirv_past' | 'ufg_past' | 'fuvest_past' | 'custom_exams' | 'custom_past';
   exam_board?: ExamBoard;
+  custom_template_id?: number | null;
+  custom_template_version?: number | null;
+  custom_snapshot_json?: string | null;
+  custom_phase_key?: string | null;
+  custom_official_stage?: 'prelim' | 'final' | string | null;
+  custom_prelim_answers_json?: string | null;
+  custom_score_json?: string | null;
+  custom_goal_json?: string | null;
   exam_edition?: string | null;
   shift_kind?: UfgShift | string | null;
   foreign_language?: ForeignLanguageChoice | string | null;
@@ -791,6 +819,9 @@ export interface ErrorNote {
   topic: string;
   question_number?: number | null;
   syllabus_key?: string | null;
+  custom_template_id?: number | null;
+  custom_section_id?: string | null;
+  custom_topic_id?: string | null;
   reason: 'desatencao' | 'lacuna' | 'tempo' | 'interpretacao';
   sub_reason?: string | null;
   redo_result?: 'acertei_sozinho' | 'acertei_com_dica' | 'nao_consegui' | null;
@@ -1568,6 +1599,15 @@ export interface SearchResult {
     snippet?: string | null;
   }>;
   exam_sessions: Array<{ id: number; name: string; color: string; kind: string; snippet?: string | null }>;
+  custom_templates?: Array<{
+    id: number;
+    name: string;
+    board_name?: string | null;
+    institution?: string | null;
+    color: string;
+    icon: string;
+    total_questions: number;
+  }>;
   tasks: Array<{
     id: number;
     subject_id?: number;
@@ -2123,6 +2163,7 @@ export interface UserProfilePublic {
   has_seen_onboarding?: boolean;
   last_login_at: number | null;
   created_at: number;
+  is_demo?: number;
 }
 
 export interface AuthSessionInfo {
@@ -2167,6 +2208,30 @@ export interface AdminUserWorkspaceStats {
   examsCount: number;
   essaysCount: number;
   tasksCount: number;
+  completedTasksCount?: number;
+  questionsTotal?: number;
+  errorsCount?: number;
+  flashcardsCount?: number;
+  reviewsCount?: number;
+  avgEssayScore?: number | null;
+  lastEssayDate?: string | null;
+  lastStudyDay?: string | null;
+  lastActivityAt?: number | null;
+  recentStudyHours?: number;
+  recentSessionsCount?: number;
+  recentExamsCount?: number;
+  recentEssaysCount?: number;
+  recentQuestionsCount?: number;
+}
+
+export type AdminStatsPeriod = '7d' | '30d' | 'all';
+
+export interface AdminUserDailyPresencePoint {
+  date_iso: string;
+  open_count: number;
+  site_time_sec: number;
+  desktop_time_sec: number;
+  mobile_time_sec: number;
 }
 
 export interface AdminUserRecord {
@@ -2189,12 +2254,22 @@ export interface AdminUserRecord {
   desktop_access_count?: number;
   mobile_access_count?: number;
   total_site_time_sec?: number;
+  period_open_count?: number;
+  period_desktop_open_count?: number;
+  period_mobile_open_count?: number;
+  period_site_time_sec?: number;
+  period_active_days?: number;
   last_seen_at?: number | null;
   last_device_type?: 'desktop' | 'mobile' | null;
   is_online?: boolean;
   online_device_types?: Array<'desktop' | 'mobile'>;
+  disabled_at?: number | null;
+  disabled_reason?: string | null;
+  inactive_days?: number | null;
+  daily_presence?: AdminUserDailyPresencePoint[];
   sessions: AuthSessionInfo[];
   stats: AdminUserWorkspaceStats;
+  is_demo?: number;
 }
 
 export interface AdminOnlineUserItem {
@@ -2224,16 +2299,62 @@ export interface AdminTopVisitorItem {
   access_count: number;
   desktop_access_count: number;
   mobile_access_count: number;
+  open_count?: number;
+  desktop_open_count?: number;
+  mobile_open_count?: number;
   total_site_time_sec?: number;
+  desktop_time_sec?: number;
+  mobile_time_sec?: number;
+  active_days?: number;
   last_seen_at: number | null;
   last_device_type: 'desktop' | 'mobile' | null;
   is_online: boolean;
+}
+
+export interface AdminRecentActivityItem {
+  id: string;
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  avatar_url?: string | null;
+  kind: 'essay' | 'exam' | 'session' | 'feedback';
+  title: string;
+  detail: string;
+  timestamp: number;
+}
+
+export interface AdminAuditLogItem {
+  id: number;
+  admin_user_id: number | null;
+  admin_display_name: string | null;
+  target_user_id: number | null;
+  target_display_name: string | null;
+  action: string;
+  details: string | null;
+  created_at: number;
 }
 
 export interface AdminUsersPayload {
   users: AdminUserRecord[];
   onlineNow?: AdminOnlineUserItem[];
   topVisitors?: AdminTopVisitorItem[];
+  recentActivity?: AdminRecentActivityItem[];
+  auditLogs?: AdminAuditLogItem[];
+  period?: AdminStatsPeriod;
+  summary?: {
+    activeUsersCount: number;
+    disabledUsersCount: number;
+    inactive30dCount: number;
+    onlineCount: number;
+    periodSiteTimeSec: number;
+    periodOpenCount: number;
+    totalStudyHours: number;
+    recentStudyHours: number;
+    recentEssaysCount: number;
+    recentExamsCount: number;
+    recentQuestionsCount: number;
+  };
 }
 
 export type RankingPeriod = 'today' | 'week' | '30d' | 'month' | 'year' | 'all';
@@ -3405,6 +3526,275 @@ export interface QuestionTrainAnswerResult {
   practice_log_id: number | null;
   streak_updated: boolean;
 }
+
+export type RecapTone = 'strong' | 'steady' | 'gentle';
+
+export interface RecapSlideSubjectItem {
+  subjectId: number;
+  name: string;
+  color: string;
+  area: string;
+  seconds: number;
+  pct: number;
+}
+
+export interface RecapWeeklyQuestionsPoint {
+  label: string;
+  from: string;
+  to: string;
+  total: number;
+  correct: number;
+  accuracyPct: number;
+}
+
+export interface RecapExamAreaStat {
+  area: string;
+  label: string;
+  questions: number;
+  correct: number;
+  accuracyPct: number;
+  avgTri: number | null;
+}
+
+export interface RecapCompetencyStat {
+  key: 'c1' | 'c2' | 'c3' | 'c4' | 'c5';
+  label: string;
+  avg: number;
+  prevAvg: number | null;
+  delta: number | null;
+}
+
+export interface RecapMilestoneItem {
+  id: string;
+  title: string;
+  badgeName: string;
+  hoursThreshold: number;
+  colorHex: string;
+  tier: string;
+}
+
+export interface RecapSuperlative {
+  id: string;
+  title: string;
+  subtitle: string;
+  value: string;
+  accentHex: string;
+  iconKey: string;
+}
+
+export interface RecapPersonality {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  accentHex: string;
+}
+
+export interface RecapNextMonthGoal {
+  headline: string;
+  targetHours: number;
+  targetQuestions: number;
+  focusSubjectName: string | null;
+  focusArea: string | null;
+  actionTip: string;
+  reason: string;
+}
+
+export interface MonthlyRecapPayload {
+  month: string; // YYYY-MM
+  year: number;
+  monthNumber: number;
+  monthNamePt: string;
+  monthLabelPt: string;
+  from: string; // YYYY-MM-DD
+  to: string; // YYYY-MM-DD
+  daysInMonth: number;
+  prevMonth: string;
+  generatedAt: number;
+  seenAt: number | null;
+  completedAt: number | null;
+  isOfficialClosed: boolean;
+  hasActivity: boolean;
+  tone: RecapTone;
+  user: {
+    id: number;
+    displayName: string;
+    username: string;
+    avatarColor: string;
+    avatarUrl: string | null;
+  };
+  cover: {
+    greeting: string;
+    headline: string;
+    subline: string;
+  };
+  studyTime: {
+    totalSec: number;
+    prevMonthSec: number;
+    deltaPct: number | null;
+    sessionsCount: number;
+    avgPerStudiedDaySec: number;
+    longestSessionSec: number;
+    longestSessionSubject: string | null;
+    longestSessionDay: string | null;
+    topWeekdayIndex: number | null;
+    topWeekdayLabel: string | null;
+    topPeriodId: 'madrugada' | 'manha' | 'tarde' | 'noite' | null;
+    topPeriodLabel: string | null;
+    periodDistribution: Array<{ id: string; label: string; seconds: number; pct: number }>;
+    copy: string;
+  };
+  consistency: {
+    daysStudied: number;
+    daysInMonth: number;
+    bestStreakInMonth: number;
+    currentStreakDays: number;
+    mostProductiveDay: string | null;
+    mostProductiveDaySec: number;
+    heatmap: Array<{ date: string; day: number; seconds: number; level: 0 | 1 | 2 | 3 | 4; isDayOff: boolean }>;
+    copy: string;
+  };
+  subjects: {
+    totalActiveSubjects: number;
+    ranking: RecapSlideSubjectItem[];
+    topSubject: RecapSlideSubjectItem | null;
+    forgottenSubject: { name: string; color: string; daysSinceLast: number | null } | null;
+    copy: string;
+  };
+  questions: {
+    total: number;
+    correct: number;
+    accuracyPct: number;
+    prevMonthTotal: number;
+    prevMonthAccuracyPct: number | null;
+    deltaTotalPct: number | null;
+    deltaAccuracyPts: number | null;
+    bestSubject: { name: string; accuracyPct: number; total: number } | null;
+    mostImprovedSubject: { name: string; deltaPts: number; accuracyPct: number } | null;
+    weeklySeries: RecapWeeklyQuestionsPoint[];
+    copy: string;
+  };
+  exams: {
+    count: number;
+    totalQuestions: number;
+    totalCorrect: number;
+    avgAccuracyPct: number | null;
+    bestExamName: string | null;
+    bestExamAccuracyPct: number | null;
+    bestExamScoreLabel: string | null;
+    prevMonthAvgAccuracyPct: number | null;
+    evolutionPts: number | null;
+    areaStats: RecapExamAreaStat[];
+    copy: string;
+  };
+  essays: {
+    count: number;
+    gradedCount: number;
+    avgScore: number | null;
+    bestScore: number | null;
+    bestTheme: string | null;
+    prevMonthAvgScore: number | null;
+    deltaScore: number | null;
+    competencies: RecapCompetencyStat[];
+    strongestComp: RecapCompetencyStat | null;
+    weakestComp: RecapCompetencyStat | null;
+    copy: string;
+  };
+  reviews: {
+    contentReviewsDone: number;
+    flashcardReviewsDone: number;
+    recallRatePct: number | null;
+    masteredCount: number;
+    copy: string;
+  };
+  errors: {
+    registered: number;
+    resolved: number;
+    resolutionPct: number | null;
+    topReason: string | null;
+    topReasonLabel: string | null;
+    topReasonCount: number;
+    copy: string;
+  };
+  reading: {
+    booksActive: number;
+    booksFinished: number;
+    pagesRead: number;
+    highlightsAdded: number;
+    repertoiresAdded: number;
+    copy: string;
+  };
+  gamification: {
+    level: number;
+    rankTitle: string;
+    totalXp: number;
+    monthXpEstimated: number;
+    milestonesUnlocked: RecapMilestoneItem[];
+    rankingPosition: number | null;
+    rankingTotalUsers: number | null;
+    rankingDelta: number | null;
+    copy: string;
+  };
+  planning: {
+    tasksTotal: number;
+    tasksDone: number;
+    tasksPct: number | null;
+    scheduleEntriesTotal: number;
+    scheduleEntriesDone: number;
+    scheduleAdherencePct: number | null;
+    goalsCompleted: number;
+    goalsActive: number;
+    copy: string;
+  };
+  superlatives: RecapSuperlative[];
+  personality: RecapPersonality;
+  nextMonthGoal: RecapNextMonthGoal;
+  availableSlideIds: string[];
+}
+
+export interface MonthlyRecapSummaryCard {
+  month: string;
+  year: number;
+  monthNumber: number;
+  monthNamePt: string;
+  monthLabelPt: string;
+  hasActivity: boolean;
+  totalHours: number;
+  daysStudied: number;
+  questionsTotal: number;
+  personalityTitle: string;
+  personalityAccentHex: string;
+  seenAt: number | null;
+  completedAt: number | null;
+  isOfficialClosed: boolean;
+}
+
+export interface MonthlyRecapAvailability {
+  todaySaoPaulo: string;
+  currentMonth: string;
+  latestReleasedMonth: string;
+  forceLaunchMonth: string | null;
+  showBanner: boolean;
+  bannerMonth: string | null;
+  bannerMonthNamePt: string | null;
+  bannerHeadline: string | null;
+  months: MonthlyRecapSummaryCard[];
+}
+
+export interface RecapAdminStatusPayload {
+  currentMonth: string;
+  latestReleasedMonth: string;
+  forceLaunchMonth: string | null;
+  testMonths: Array<{ month: string; label: string; hasCache: boolean; seenAt: number | null }>;
+  demoUser: {
+    id: number;
+    username: string;
+    displayName: string;
+    exists: boolean;
+    sessionsCount: number;
+  } | null;
+}
+
 
 
 

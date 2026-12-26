@@ -10,11 +10,9 @@ import {
   Moon,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
   Filter,
   HelpCircle,
   Smartphone,
-  SlidersHorizontal,
   X,
   HardDrive,
   Play,
@@ -33,11 +31,23 @@ import {
   Info,
   CheckCheck,
   Ghost,
+  SquarePen,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { FeedbackNotificationRecord, FeedbackStatus, Subject } from '../shared/types';
+import type {
+  FeedbackNotificationRecord,
+  FeedbackStatus,
+  MonthlyRecapAvailability,
+  Subject,
+} from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
+import { useNoiseStore } from '../stores/useNoiseStore';
 import { UserAvatar } from './UserAvatar';
+import { RecapBanner } from './RecapBanner';
+
+const RecapStoriesModal = React.lazy(() =>
+  import('./RecapStoriesModal').then((m) => ({ default: m.RecapStoriesModal }))
+);
 import {
   ALL_APP_ROUTES_META,
   MAX_QUICK_DOCK_ITEMS,
@@ -48,16 +58,42 @@ import {
   normalizeDockScrollMode,
   normalizeQuickDock,
 } from '../shared/rules';
-import { DayDetailDrawer } from './DayDetailDrawer';
-import { GlobalSearchModal } from './GlobalSearchModal';
-import { PracticeLogModal } from './PracticeLogModal';
-import { BackupReminderModal } from './BackupReminderModal';
-import { UpdatesModal } from './UpdatesModal';
-import { OnboardingGuideModal } from './OnboardingGuideModal';
-import { DOCK_ICON_MAP, DockCustomizerModal } from './DockCustomizerModal';
-import { OfflineIndicator, PWAInstallButton, PWAInstallModal } from './PWAInstallUI';
+import { DOCK_ICON_MAP } from './dockIcons';
+import { OfflineIndicator } from './OfflineIndicator';
+import { NexoIsland } from './NexoIsland';
+import { NoiseTriggerButton } from './NoiseTriggerButton';
+import { preloadRoute } from '../lib/routePreloader';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { StudiconDisplay } from './StudiconDisplay';
 import { MilestoneBadgeArt } from './MilestoneBadgeArt';
+
+const DayDetailDrawer = React.lazy(() =>
+  import('./DayDetailDrawer').then((m) => ({ default: m.DayDetailDrawer }))
+);
+const GlobalSearchModal = React.lazy(() =>
+  import('./GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
+const PracticeLogModal = React.lazy(() =>
+  import('./PracticeLogModal').then((m) => ({ default: m.PracticeLogModal }))
+);
+const BackupReminderModal = React.lazy(() =>
+  import('./BackupReminderModal').then((m) => ({ default: m.BackupReminderModal }))
+);
+const UpdatesModal = React.lazy(() =>
+  import('./UpdatesModal').then((m) => ({ default: m.UpdatesModal }))
+);
+const OnboardingGuideModal = React.lazy(() =>
+  import('./OnboardingGuideModal').then((m) => ({ default: m.OnboardingGuideModal }))
+);
+const DockCustomizerModal = React.lazy(() =>
+  import('./DockCustomizerModal').then((m) => ({ default: m.DockCustomizerModal }))
+);
+const PWAInstallModal = React.lazy(() =>
+  import('./PWAInstallUI').then((m) => ({ default: m.PWAInstallModal }))
+);
+const NoiseQuickModal = React.lazy(() =>
+  import('./NoiseQuickModal').then((m) => ({ default: m.NoiseQuickModal }))
+);
 import { StopActionIcon, TactileBackButton } from './MotionPrimitives';
 import {
   type DockScrollTracker,
@@ -74,6 +110,62 @@ import {
   expandDockManually,
   updateDockScrollTracker,
 } from './motionConfig';
+
+/** iOS App Library-style 2x2 rounded squares icon (replaces clunky ellipsis). */
+function IosAppLibraryIcon({ className = 'w-[18px] h-[18px]' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="2.25" y="2.25" width="6.5" height="6.5" rx="2.1" fill="currentColor" />
+      <rect x="11.25" y="2.25" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.48" />
+      <rect x="2.25" y="11.25" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.48" />
+      <rect x="11.25" y="11.25" width="6.5" height="6.5" rx="2.1" fill="currentColor" fillOpacity="0.78" />
+    </svg>
+  );
+}
+
+interface DockRecentRouteMeta {
+  id: string;
+  path: string;
+  label: string;
+  iconKey: string;
+}
+
+const EXTRA_RECENT_ROUTES: DockRecentRouteMeta[] = [
+  { id: 'ranking', path: '/ranking', label: 'Ranking', iconKey: 'Trophy' },
+  { id: 'feedbacks', path: '/feedbacks', label: 'Feedbacks', iconKey: 'MessageSquarePlus' },
+  { id: 'admin', path: '/admin', label: 'Admin', iconKey: 'ShieldCheck' },
+];
+
+function getRecentDockStorageKey(userId?: number | null): string {
+  return `nexo:recent_dock_paths:${userId ?? 'anon'}`;
+}
+
+function readRecentDockPaths(userId?: number | null): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getRecentDockStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((p): p is string => typeof p === 'string' && p.startsWith('/'));
+  } catch {
+    return [];
+  }
+}
+
+function writeRecentDockPaths(userId: number | null | undefined, paths: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(getRecentDockStorageKey(userId), JSON.stringify(paths.slice(0, 12)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const {
@@ -114,10 +206,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
     clientDevice,
     logout,
     updatesPayload,
+    updatesModalOpen,
     setUpdatesModalOpen,
+    onboardingModalOpen,
+    searchOpen,
+    dayDrawerDate,
     feedbackNotificationsPayload,
     markFeedbackNotificationsRead,
   } = useAppStore();
+  const { quickModalOpen: noiseQuickModalOpen } = useNoiseStore();
+  const { isInstallable: pwaInstallable, isInstalled: pwaInstalled, isIOS: pwaIsIOS, install: pwaInstall } = usePWAInstall();
 
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [newMenuPos, setNewMenuPos] = useState<PopoverPositionResult | null>(null);
@@ -132,6 +230,85 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [pwaModalOpen, setPwaModalOpen] = useState(false);
   const [focusPureMode, setFocusPureMode] = useState(false);
   const [focusSubjects, setFocusSubjects] = useState<Subject[]>([]);
+  const [recapAvailability, setRecapAvailability] = useState<MonthlyRecapAvailability | null>(null);
+  const [openRecapMonth, setOpenRecapMonth] = useState<string | null>(null);
+
+  // Latch flags so heavy global modals download only on first use while preserving exit animations
+  const [dockModalMounted, setDockModalMounted] = useState(false);
+  const [pwaModalMounted, setPwaModalMounted] = useState(false);
+  const [searchModalMounted, setSearchModalMounted] = useState(false);
+  const [dayDrawerMounted, setDayDrawerMounted] = useState(false);
+  const [onboardingModalMounted, setOnboardingModalMounted] = useState(false);
+  const [updatesModalMounted, setUpdatesModalMounted] = useState(false);
+  const [practiceModalMounted, setPracticeModalMounted] = useState(false);
+  const pendingPracticeEventRef = useRef<{ name: string; detail: unknown } | null>(null);
+
+  React.useEffect(() => {
+    if (dockCustomizerOpen) setDockModalMounted(true);
+  }, [dockCustomizerOpen]);
+  React.useEffect(() => {
+    if (pwaModalOpen) setPwaModalMounted(true);
+  }, [pwaModalOpen]);
+  React.useEffect(() => {
+    if (searchOpen) setSearchModalMounted(true);
+  }, [searchOpen]);
+  React.useEffect(() => {
+    if (dayDrawerDate) setDayDrawerMounted(true);
+  }, [dayDrawerDate]);
+  React.useEffect(() => {
+    if (onboardingModalOpen) setOnboardingModalMounted(true);
+  }, [onboardingModalOpen]);
+  React.useEffect(() => {
+    if (updatesModalOpen) setUpdatesModalMounted(true);
+  }, [updatesModalOpen]);
+
+  React.useEffect(() => {
+    if (practiceModalMounted) {
+      if (pendingPracticeEventRef.current) {
+        const pending = pendingPracticeEventRef.current;
+        pendingPracticeEventRef.current = null;
+        window.setTimeout(() => {
+          window.dispatchEvent(new CustomEvent(pending.name, { detail: pending.detail }));
+        }, 0);
+      }
+      return;
+    }
+    const onOpenPractice = (ev: Event) => {
+      pendingPracticeEventRef.current = {
+        name: ev.type,
+        detail: (ev as CustomEvent).detail,
+      };
+      setPracticeModalMounted(true);
+    };
+    window.addEventListener('nexo:open-practice-log', onOpenPractice);
+    window.addEventListener('enemhub:open-practice-log', onOpenPractice);
+    return () => {
+      window.removeEventListener('nexo:open-practice-log', onOpenPractice);
+      window.removeEventListener('enemhub:open-practice-log', onOpenPractice);
+    };
+  }, [practiceModalMounted]);
+
+  const loadRecapAvailability = React.useCallback(async () => {
+    if (!currentUser) {
+      setRecapAvailability(null);
+      return;
+    }
+    try {
+      const data = await api.get<MonthlyRecapAvailability>('/recap/available');
+      setRecapAvailability(data);
+    } catch {
+      // Keep UI quiet if recap fetch fails transiently
+    }
+  }, [currentUser]);
+
+  React.useEffect(() => {
+    void loadRecapAvailability();
+    const handler = () => {
+      void loadRecapAvailability();
+    };
+    window.addEventListener('nexo:recap-updated', handler);
+    return () => window.removeEventListener('nexo:recap-updated', handler);
+  }, [loadRecapAvailability]);
 
   const feedbackUnreadCount = feedbackNotificationsPayload?.unreadCount ?? 0;
   const feedbackUnreadAdminCount = feedbackNotificationsPayload?.unreadAdminCount ?? 0;
@@ -197,6 +374,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const isVerticalDock = dockOrientation === 'vertical';
   const isVerticalTopBar = topBarOrientation === 'vertical';
   const popoverSide = isVerticalTopBar ? 'left' : 'vertical';
+
+  const recentRouteCatalog = useMemo<DockRecentRouteMeta[]>(() => {
+    const base: DockRecentRouteMeta[] = ALL_APP_ROUTES_META.map((m) => ({
+      id: m.id,
+      path: m.path,
+      label: m.label,
+      iconKey: m.iconKey,
+    }));
+    const extras = EXTRA_RECENT_ROUTES.filter((r) => r.path !== '/admin' || currentUser?.role === 'admin');
+    return [...base, ...extras];
+  }, [currentUser?.role]);
+
+  const [recentPaths, setRecentPaths] = useState<string[]>(() => readRecentDockPaths(currentUser?.id));
+
+  React.useEffect(() => {
+    setRecentPaths(readRecentDockPaths(currentUser?.id));
+  }, [currentUser?.id]);
 
   const toggleNewMenu = () => {
     setFeedbackMenuOpen(false);
@@ -401,6 +595,35 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const isActive = (p: string) => (p === '/' ? currentPath === '/' : currentPath.startsWith(p));
 
+  // Track visited modules for the macOS-style Recent section in the Dock
+  React.useEffect(() => {
+    if (!currentPath || currentPath === '/' || currentPath.startsWith('/auth')) return;
+    const matched = recentRouteCatalog.find((m) => m.path !== '/' && currentPath.startsWith(m.path));
+    if (!matched) return;
+    setRecentPaths((prev) => {
+      if (prev[0] === matched.path) return prev;
+      const next = [matched.path, ...prev.filter((p) => p !== matched.path)].slice(0, 12);
+      writeRecentDockPaths(currentUser?.id, next);
+      return next;
+    });
+  }, [currentPath, recentRouteCatalog, currentUser?.id]);
+
+  const pinnedPathSet = useMemo(() => new Set(dockItems.map((d) => d.path)), [dockItems]);
+
+  const recentNonPinnedCandidates = useMemo<DockRecentRouteMeta[]>(() => {
+    const out: DockRecentRouteMeta[] = [];
+    for (const p of recentPaths) {
+      if (pinnedPathSet.has(p)) continue;
+      const meta = recentRouteCatalog.find((m) => m.path === p);
+      if (!meta) continue;
+      if (!out.some((x) => x.path === meta.path)) {
+        out.push(meta);
+      }
+      if (out.length >= 2) break;
+    }
+    return out;
+  }, [recentPaths, pinnedPathSet, recentRouteCatalog]);
+
   const dockForceExpanded =
     dockCustomizerOpen || moreSheetOpen || focusModeOpen || newMenuOpen || accountMenuOpen || feedbackMenuOpen;
 
@@ -461,6 +684,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [isSmViewport, setIsSmViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
   );
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
 
   const topExpandedInnerRef = useRef<HTMLDivElement | null>(null);
   const topCompactMirrorRef = useRef<HTMLDivElement | null>(null);
@@ -490,6 +717,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       const vh = window.innerHeight;
       const sm = vw >= 640;
       setIsSmViewport(sm);
+      setViewportSize((prev) => (prev.w === vw && prev.h === vh ? prev : { w: vw, h: vh }));
 
       const nextTopCompact = topCompactMirrorRef.current?.offsetWidth ?? 0;
       const nextTopExpandedRaw = topExpandedInnerRef.current
@@ -523,23 +751,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
       const rightW = bottomRightControlsRef.current?.offsetWidth ?? 0;
       const itemsH = bottomItemsContentRef.current?.offsetHeight ?? 0;
       const rightH = bottomRightControlsRef.current?.offsetHeight ?? 0;
-      // Container horizontal padding (px-1.5 sm:px-2.5 => 12/20) + gap-1 (4) + 2px hairline border
-      const chromePad = sm ? 26 : 18;
+      // Generous concentric padding + gap + hairline border buffer so hovered active pills never clip
+      const chromePad = sm ? 38 : 30;
       const nextBottomExpandedRaw = itemsW > 0 ? itemsW + rightW + chromePad : 0;
-      const maxNavW = vw - (sm ? 92 : 68);
+      const maxNavW = Math.max(200, vw - (sm ? 104 : 74));
       const nextBottomExpanded = nextBottomExpandedRaw > 0 ? Math.min(nextBottomExpandedRaw, maxNavW) : 0;
 
-      const vChromePad = sm ? 22 : 18;
+      const vChromePad = sm ? 32 : 24;
       const nextBottomExpandedHRaw = itemsH > 0 ? itemsH + rightH + vChromePad : 0;
-      const maxNavH = Math.max(160, vh - (sm ? 104 : 88));
+      const maxNavH = Math.max(180, vh - (sm ? 112 : 92));
       const nextBottomExpandedH = nextBottomExpandedHRaw > 0 ? Math.min(nextBottomExpandedHRaw, maxNavH) : 0;
 
       if (nextBottomCompact > 0 || nextBottomExpanded > 0 || nextBottomExpandedH > 0) {
         setBottomDims((prev) => {
-          const compactW = isVerticalDock ? (sm ? 48 : 44) : nextBottomCompact || prev.compactW;
-          const expandedW = isVerticalDock ? (sm ? 70 : 62) : nextBottomExpanded || prev.expandedW;
+          const compactW = isVerticalDock ? (sm ? 52 : 46) : nextBottomCompact || prev.compactW;
+          const expandedW = isVerticalDock ? (sm ? 76 : 66) : nextBottomExpanded || prev.expandedW;
           const compactH = isVerticalDock ? (sm ? 80 : 72) : sm ? 48 : 44;
-          const expandedH = isVerticalDock ? nextBottomExpandedH || prev.expandedH : sm ? 60 : 56;
+          const expandedH = isVerticalDock ? nextBottomExpandedH || prev.expandedH : sm ? 64 : 58;
           if (
             prev.compactW === compactW &&
             prev.expandedW === expandedW &&
@@ -578,6 +806,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     activeDockMeta.label,
     isHomePage,
     isGhost,
+    recentPaths,
     currentUser?.display_name,
     currentUser?.role,
     currentUser?.avatar_color,
@@ -725,16 +954,51 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const hasContextButton = contextButton !== null;
 
   const dockCount = dockItems.length;
+
+  // Smart macOS-style space budgeting for Recent non-pinned dock apps (max 2).
+  // Respects user screen size, dock orientation, pinned item count, and optional context button.
+  const recentDockItems = useMemo<DockRecentRouteMeta[]>(() => {
+    if (recentNonPinnedCandidates.length === 0) return [];
+    const contextReserve = hasContextButton ? (isSmViewport ? 72 : 60) : 0;
+    const rightControlsReserve = isVerticalDock ? (isSmViewport ? 116 : 96) : (isSmViewport ? 148 : 96);
+    const outerMarginsReserve = isVerticalDock ? (isSmViewport ? 120 : 96) : (isSmViewport ? 110 : 78);
+
+    if (isVerticalDock) {
+      const slotH = isSmViewport ? 56 : 50;
+      const availableH = viewportSize.h - outerMarginsReserve - contextReserve - rightControlsReserve;
+      const maxSlots = Math.floor(availableH / slotH);
+      const freeSlots = Math.max(0, maxSlots - dockCount);
+      return recentNonPinnedCandidates.slice(0, Math.min(2, freeSlots));
+    }
+
+    const estPinnedSlotW = viewportSize.w >= 1024 ? 104 : isSmViewport ? 66 : 58;
+    const recentSlotW = viewportSize.w >= 1024 ? 106 : isSmViewport ? 64 : 56;
+    const dividerW = 18;
+    const availableW = viewportSize.w - outerMarginsReserve - contextReserve - rightControlsReserve;
+    const remainingW = availableW - dockCount * estPinnedSlotW - dividerW;
+    if (remainingW >= recentSlotW * 2) return recentNonPinnedCandidates.slice(0, 2);
+    if (remainingW >= recentSlotW) return recentNonPinnedCandidates.slice(0, 1);
+    return [];
+  }, [recentNonPinnedCandidates, hasContextButton, isSmViewport, isVerticalDock, viewportSize.w, viewportSize.h, dockCount]);
+
+  const totalDockItemsCount = dockCount + recentDockItems.length;
   const dockTabPaddingClass =
-    dockCount <= 1
+    totalDockItemsCount <= 1
       ? 'px-4 sm:px-6 py-1.5 sm:py-2'
-      : dockCount <= 3
+      : totalDockItemsCount <= 3
         ? 'px-3 sm:px-4 py-1.5 sm:py-2'
-        : dockCount <= 6
-          ? 'px-2 sm:px-3.5 py-1.5 sm:py-2'
-          : dockCount <= 10
-            ? 'px-1.5 sm:px-2.5 py-1.5 sm:py-2'
+        : totalDockItemsCount <= 6
+          ? 'px-2.5 sm:px-3.5 py-1.5 sm:py-2'
+          : totalDockItemsCount <= 10
+            ? 'px-2 sm:px-2.5 py-1.5 sm:py-2'
             : 'px-1.5 sm:px-2 py-1.5 sm:py-2';
+
+  const resolveDockIcon = (iconKey: string): React.ComponentType<{ className?: string }> => {
+    if (iconKey === 'Trophy') return Trophy;
+    if (iconKey === 'MessageSquarePlus') return MessageSquarePlus;
+    if (iconKey === 'ShieldCheck') return ShieldCheck;
+    return DOCK_ICON_MAP[iconKey] ?? LayoutDashboard;
+  };
 
   return (
     <div className="min-h-screen text-[var(--text-primary)] flex flex-col">
@@ -779,17 +1043,25 @@ export function Layout({ children }: { children: React.ReactNode }) {
           }
           transition={isHiddenDock ? IOS_DOCK_HIDE_EXIT : IOS_DOCK_HIDE_SPRING}
           style={{ transformOrigin: 'top right' }}
-          className={`no-print fixed top-3 z-30 pointer-events-none ${
+          className={`no-print fixed top-3 z-40 pointer-events-none ${
             isVerticalTopBar ? 'right-2.5 sm:right-4 flex justify-end' : 'inset-x-0'
           } ${isHiddenDock ? 'select-none' : ''}`}
         >
           <div
             className={
               isVerticalTopBar
-                ? 'flex flex-col items-end'
-                : 'w-full max-w-[1320px] mx-auto px-4 lg:px-8 flex justify-end'
+                ? 'flex flex-col items-end gap-2'
+                : 'w-full max-w-[1320px] mx-auto px-4 lg:px-8 flex items-center justify-end gap-2.5'
             }
           >
+            {!isVerticalTopBar && (
+              <NexoIsland
+                embeddedInTopBar
+                hasHorizontalTopBar
+                isVerticalDock={isVerticalDock}
+                dockVisualState={dockTracker.visualState}
+              />
+            )}
             <motion.div
               initial={false}
               animate={{
@@ -900,22 +1172,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   </motion.button>
                 )}
 
-                <PWAInstallButton compact onOpenModal={() => setPwaModalOpen(true)} />
-
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={IOS_ICON_SPRING}
-                  onClick={() => navigate('/backup')}
-                  aria-label={`Backup: ${backupStatusText}`}
-                  title={`Backup: ${backupStatusText}`}
-                  className="flex relative p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
-                >
-                  <HardDrive className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className={`absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-1.5 h-1.5 rounded-full ${backupDotColor}`} />
-                </motion.button>
-
                 <motion.button
                   type="button"
                   aria-label="Alternar tema"
@@ -951,32 +1207,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       </motion.span>
                     )}
                   </AnimatePresence>
-                </motion.button>
-
-                <motion.button
-                  type="button"
-                  aria-label="Novidades e pesquisas"
-                  title={(() => {
-                    const unread = updatesPayload?.unreadCount ?? 0;
-                    const pending = updatesPayload?.pendingSurveysCount ?? 0;
-                    if (pending > 0 && unread === 0) {
-                      return `Pesquisa pendente (${pending})`;
-                    }
-                    if (unread + pending > 0) {
-                      return `Novidades (${unread + pending})`;
-                    }
-                    return 'Novidades e pesquisas';
-                  })()}
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={IOS_ICON_SPRING}
-                  onClick={() => setUpdatesModalOpen(true)}
-                  className="relative flex p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
-                >
-                  <Info className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  {((updatesPayload?.unreadCount ?? 0) + (updatesPayload?.pendingSurveysCount ?? 0)) > 0 && (
-                    <span className="absolute top-1 right-1 sm:top-1.5 sm:right-1.5 w-2 h-2 rounded-full bg-[var(--accent)] ring-2 ring-[var(--surface-1)]" />
-                  )}
                 </motion.button>
 
                 <div className="relative shrink-0">
@@ -1165,19 +1395,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     )}
                 </div>
 
-                <motion.button
-                  type="button"
-                  aria-label="Ajustes"
-                  title="Ajustes"
-                  whileHover={{ scale: 1.08 }}
-                  whileTap={{ scale: 0.9 }}
-                  transition={IOS_ICON_SPRING}
-                  onClick={() => navigate('/ajustes')}
-                  className="group flex p-1.5 sm:p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]/60 transition-colors shrink-0"
-                >
-                  <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:rotate-45" />
-                </motion.button>
-
                 {currentUser && isGhost && (
                   <button
                     type="button"
@@ -1222,12 +1439,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         isVerticalTopBar ? 'p-1' : 'gap-1.5 pl-1 pr-2 py-1'
                       }`}
                     >
-                      <UserAvatar
-                        displayName={currentUser.display_name}
-                        color={currentUser.avatar_color}
-                        avatarUrl={currentUser.avatar_url}
-                        size="xs"
-                      />
+                      <span className="relative inline-flex shrink-0">
+                        <UserAvatar
+                          displayName={currentUser.display_name}
+                          color={currentUser.avatar_color}
+                          avatarUrl={currentUser.avatar_url}
+                          size="xs"
+                        />
+                        {((updatesPayload?.unreadCount ?? 0) + (updatesPayload?.pendingSurveysCount ?? 0) > 0 ||
+                          (backupStatus && backupStatus.level !== 'ok')) && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-[var(--surface-1)] ${
+                              backupStatus?.level === 'overdue'
+                                ? 'bg-[var(--semantic-error)]'
+                                : backupStatus?.level === 'warning'
+                                  ? 'bg-[var(--semantic-warning)]'
+                                  : 'bg-[var(--accent)]'
+                            }`}
+                          />
+                        )}
+                      </span>
                       {!isVerticalTopBar && (
                         <span className="hidden sm:inline text-xs font-semibold text-[var(--text-primary)] max-w-[90px] truncate">
                           {currentUser.display_name.split(/\s+/)[0]}
@@ -1345,6 +1577,80 @@ export function Layout({ children }: { children: React.ReactNode }) {
                                 <span>Meu perfil e dispositivos</span>
                               </button>
 
+                              <div className="pt-1 mt-1 border-t border-[var(--border-hairline)]/45 space-y-0.5">
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    setUpdatesModalOpen(true);
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center justify-between gap-2"
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <Info className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                                    <span className="truncate">Novidades e pesquisas</span>
+                                  </span>
+                                  {((updatesPayload?.unreadCount ?? 0) + (updatesPayload?.pendingSurveysCount ?? 0)) > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-mono-tabular font-bold shrink-0">
+                                      {(updatesPayload?.unreadCount ?? 0) + (updatesPayload?.pendingSurveysCount ?? 0)}
+                                    </span>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    navigate('/backup');
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center justify-between gap-2"
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <HardDrive className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                                    <span className="truncate">Backup</span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--text-tertiary)] shrink-0">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${backupDotColor}`} />
+                                    {backupStatusText}
+                                  </span>
+                                </button>
+
+                                {!pwaInstalled && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={async () => {
+                                      setAccountMenuOpen(false);
+                                      if (pwaInstallable && !pwaIsIOS) {
+                                        const ok = await pwaInstall();
+                                        if (!ok) setPwaModalOpen(true);
+                                        return;
+                                      }
+                                      setPwaModalOpen(true);
+                                    }}
+                                    className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
+                                  >
+                                    <Smartphone className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                                    <span>{pwaInstallable ? 'Instalar app' : 'Instalar no celular'}</span>
+                                  </button>
+                                )}
+
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setAccountMenuOpen(false);
+                                    navigate('/ajustes');
+                                  }}
+                                  className="w-full text-left px-2.5 py-2 text-xs rounded-xl hover:bg-[var(--surface-2)]/80 transition-colors flex items-center gap-2"
+                                >
+                                  <Settings className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                                  <span>Ajustes</span>
+                                </button>
+                              </div>
+
                               {currentUser.role === 'admin' && (
                                 <>
                                   <button
@@ -1428,8 +1734,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <span
                   className={
                     isVerticalTopBar
-                      ? 'w-5 h-px bg-[var(--border-hairline)]/60 my-0.5 shrink-0'
-                      : 'h-4 w-px bg-[var(--border-hairline)]/60 mx-0.5 shrink-0'
+                      ? 'w-5 h-px bg-[var(--border-hairline)]/45 my-0.5 shrink-0'
+                      : 'h-4 w-px bg-[var(--border-hairline)]/45 mx-0.5 shrink-0'
                   }
                 />
 
@@ -1529,6 +1835,14 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 )}
               </AnimatePresence>
             </motion.div>
+            {isVerticalTopBar && (
+              <NexoIsland
+                embeddedInTopBar
+                hasHorizontalTopBar={false}
+                isVerticalDock={isVerticalDock}
+                dockVisualState={dockTracker.visualState}
+              />
+            )}
           </div>
         </motion.header>
 
@@ -1561,96 +1875,37 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
+          {/* Retrospectiva Mensal entry banner (hides permanently after user opens it for that month) */}
+          {recapAvailability && currentUser && currentPath !== '/retrospectivas' && (
+            <RecapBanner
+              availability={recapAvailability}
+              userId={currentUser.id}
+              onOpenRecap={(month) => setOpenRecapMonth(month)}
+            />
+          )}
+
           {children}
         </main>
+        {openRecapMonth && (
+          <React.Suspense fallback={null}>
+            <RecapStoriesModal
+              month={openRecapMonth}
+              onClose={() => {
+                setOpenRecapMonth(null);
+                void loadRecapAvailability();
+              }}
+              onErrorToast={(msg) => pushToast({ message: msg, tone: 'error' })}
+            />
+          </React.Suspense>
+        )}
       </div>
 
-      {/* Global Mini Player */}
-      <AnimatePresence>
-        {runningTimer && !focusModeOpen && (
-          <motion.div
-            key="global-mini-player"
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
-            animate={{
-              opacity: 1,
-              y:
-                !isVerticalDock && dockTracker.visualState === 'hidden'
-                  ? 68
-                  : !isVerticalDock && dockTracker.visualState === 'compact'
-                    ? 8
-                    : 0,
-              scale: 1,
-            }}
-            exit={{ opacity: 0, y: 20, scale: 0.94 }}
-            transition={IOS_SHEET_SPRING}
-            className={`no-print fixed z-40 right-4 sm:right-6 sm:w-80 rounded-2xl liquid-popover px-4 py-3 flex items-center justify-between gap-3 ${
-              isVerticalDock ? 'bottom-5 left-[78px] sm:left-auto' : 'bottom-24 left-4 sm:left-auto'
-            }`}
-          >
-            <button type="button" onClick={() => setFocusModeOpen(true)} className="flex items-center gap-3 min-w-0 text-left flex-1">
-              <span className="relative flex items-center justify-center shrink-0">
-                {!runningTimer.paused_at && (
-                  <span
-                    className="absolute inset-0 rounded-full ios-pulse-ring"
-                    style={{ backgroundColor: runningTimer.subject_color || '#FF7A1F' }}
-                  />
-                )}
-                <span className="relative w-3 h-3 rounded-full block" style={{ backgroundColor: runningTimer.subject_color || '#FF7A1F' }} />
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold truncate flex items-center gap-1.5">
-                  <span className="truncate">
-                    {runningTimer.book_title ? `${runningTimer.subject_name} · ${runningTimer.book_title}` : runningTimer.subject_name}
-                  </span>
-                  {pomState && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px]">
-                      {pomState.phaseLabel} {pomState.cycleIndex}/{pomState.totalCycles}
-                    </span>
-                  )}
-                </div>
-                <div className="text-sm font-mono-tabular font-semibold text-[var(--accent)]">
-                  {pomState ? formatHMS(pomState.phaseRemainingSec) : formatHMS(elapsedSec)}
-                </div>
-              </div>
-            </button>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.06 }}
-                whileTap={{ scale: 0.9 }}
-                transition={IOS_ICON_SPRING}
-                aria-label={runningTimer.paused_at ? 'Retomar timer' : 'Pausar timer'}
-                onClick={() => (runningTimer.paused_at ? resumeTimer() : pauseTimer())}
-                className="p-2 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
-              >
-                {runningTimer.paused_at ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-              </motion.button>
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.08 }}
-                whileTap={{ scale: 0.88 }}
-                transition={IOS_ICON_SPRING}
-                aria-label="Parar timer"
-                onClick={() => stopTimer()}
-                className="p-2 rounded-full bg-[var(--surface-2)] hover:text-[var(--semantic-error)]"
-              >
-                <StopActionIcon className="w-4 h-4" />
-              </motion.button>
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.08 }}
-                whileTap={{ scale: 0.88 }}
-                transition={IOS_ICON_SPRING}
-                aria-label="Modo foco"
-                onClick={() => setFocusModeOpen(true)}
-                className="p-2 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
-              >
-                <Maximize2 className="w-4 h-4" />
-              </motion.button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Fallback simple mini control only when Ilha do Nexo is disabled in Settings */}
+      {noiseQuickModalOpen && (
+        <React.Suspense fallback={null}>
+          <NoiseQuickModal />
+        </React.Suspense>
+      )}
 
       {/* Focus Mode Overlay (Tela Cheia Minimalista + Bloqueio de Notificações) */}
       {typeof document !== 'undefined' &&
@@ -1702,6 +1957,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         {suppressedNotificationsCount > 0 ? ` (${suppressedNotificationsCount})` : ''}
                       </span>
                     </span>
+
+                    <NoiseTriggerButton darkSurface label="Ruídos" />
 
                     {runningTimer && (
                       <button
@@ -1886,12 +2143,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 : {}),
               ...(bottomDims.expandedH > 0 && bottomDims.compactH > 0
                 ? { height: isCompactDock ? bottomDims.compactH : bottomDims.expandedH }
-                : { height: isCompactDock ? (isSmViewport ? 48 : 44) : isSmViewport ? 60 : 56 }),
+                : { height: isCompactDock ? (isSmViewport ? 48 : 44) : isSmViewport ? 64 : 58 }),
             }}
             transition={IOS_DOCK_MORPH_SPRING}
             className={`liquid-dock relative overflow-hidden inline-flex items-center justify-center ${
               isVerticalDock
-                ? 'max-h-[calc(100vh-28px)] rounded-full flex-col'
+                ? 'max-h-[calc(100vh-28px)] rounded-[24px] sm:rounded-[28px] flex-col'
                 : 'max-w-[calc(100vw-68px)] sm:max-w-[calc(100vw-92px)] rounded-full'
             }`}
           >
@@ -1958,16 +2215,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   transition={IOS_DOCK_MORPH_SPRING}
                   className={
                     isVerticalDock
-                      ? 'w-full h-full py-2 px-1 flex flex-col items-center gap-1'
-                      : 'w-full h-full px-1.5 sm:px-2.5 inline-flex items-center gap-1'
+                      ? 'w-full h-full p-1.5 sm:p-2 flex flex-col items-center gap-1.5'
+                      : 'w-full h-full px-2 py-1.5 sm:px-2.5 sm:py-1.5 inline-flex items-center gap-1.5'
                   }
                 >
                   <div
                     ref={bottomScrollRowRef}
                     className={
                       isVerticalDock
-                        ? 'flex flex-col items-center min-h-0 flex-1 w-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-                        : 'flex items-center min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                        ? 'flex flex-col items-center min-h-0 flex-1 w-full overflow-y-auto px-0.5 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                        : 'flex items-center min-w-0 flex-1 overflow-x-auto py-1 px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
                     }
                   >
                     <div
@@ -1979,7 +2236,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                       }
                     >
                     {dockItems.map((item) => {
-                      const Icon = DOCK_ICON_MAP[item.iconKey] ?? LayoutDashboard;
+                      const Icon = resolveDockIcon(item.iconKey);
                       const active = isActive(item.path);
                       const isCalendar = item.path === '/calendario';
                       const isTimerCountingHere = item.path === '/timer' && Boolean(runningTimer && !runningTimer.paused_at);
@@ -1987,15 +2244,19 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         <motion.button
                           key={item.id}
                           type="button"
-                          whileHover={isVerticalDock ? { x: 1.5 } : { y: -1.5 }}
+                          whileHover={isVerticalDock ? { scale: 1.03 } : { y: -1.5 }}
                           whileTap={{ scale: 0.93 }}
                           transition={IOS_ICON_SPRING}
+                          onMouseEnter={() => preloadRoute(item.path)}
+                          onTouchStart={() => preloadRoute(item.path)}
+                          onFocus={() => preloadRoute(item.path)}
                           onClick={() => navigate(item.path)}
-                          title={item.label}
+                          aria-label={item.label}
+                          aria-current={active ? 'page' : undefined}
                           className={`relative flex flex-col items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
                             isVerticalDock
-                              ? 'w-full px-1 py-1.5 rounded-2xl'
-                              : `lg:flex-row ${dockCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} ${dockTabPaddingClass} rounded-full`
+                              ? 'w-full px-1 py-2 rounded-[18px] sm:rounded-[20px]'
+                              : `lg:flex-row ${totalDockItemsCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} ${dockTabPaddingClass} rounded-full`
                           } ${
                             active
                               ? 'text-[var(--accent)] font-semibold'
@@ -2007,13 +2268,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               layoutId="ios-bottom-dock-pill"
                               transition={IOS_PILL_SPRING}
                               aria-hidden="true"
-                              className={`absolute inset-0 bg-[var(--accent-soft)] border border-[var(--accent)]/20 ${
-                                isVerticalDock ? 'rounded-2xl' : 'rounded-full'
+                              className={`absolute inset-0 bg-[var(--accent-soft)] border border-[var(--accent)]/25 ${
+                                isVerticalDock ? 'rounded-[18px] sm:rounded-[20px]' : 'rounded-full'
                               }`}
                             />
                           )}
                           <motion.span
-                            animate={active ? { scale: [1, 1.14, 1] } : { scale: 1 }}
+                            animate={active ? { scale: [1, 1.12, 1] } : { scale: 1 }}
                             transition={{ duration: 0.28, ease: IOS_ROUTE_EASE }}
                             className="relative z-10 inline-flex items-center justify-center shrink-0"
                           >
@@ -2034,15 +2295,109 @@ export function Layout({ children }: { children: React.ReactNode }) {
                           <span
                             className={`relative z-10 font-medium mt-0.5 truncate ${
                               isVerticalDock
-                                ? 'text-[9px] sm:text-[9.5px] max-w-[54px] sm:max-w-[60px]'
-                                : `text-[9.5px] sm:text-[10px] ${dockCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'} lg:mt-0 ${dockCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`
+                                ? 'text-[9px] sm:text-[9.5px] max-w-[52px] sm:max-w-[58px]'
+                                : `text-[9.5px] sm:text-[10px] ${totalDockItemsCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'} lg:mt-0 ${totalDockItemsCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`
                             }`}
                           >
                             {item.label}
                           </span>
+                          {active && (
+                            <span
+                              aria-hidden="true"
+                              className={`pointer-events-none z-10 rounded-full bg-[var(--accent)] ${
+                                isVerticalDock
+                                  ? 'absolute left-1 top-1/2 -translate-y-1/2 w-[3px] h-3 opacity-80'
+                                  : 'hidden lg:hidden absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1'
+                              }`}
+                            />
+                          )}
                         </motion.button>
                       );
                     })}
+
+                    {/* macOS-style Recent Non-Pinned Modules (up to 2, dynamically space-aware) */}
+                    {recentDockItems.length > 0 && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={
+                            isVerticalDock
+                              ? 'w-7 h-px bg-[var(--border-hairline)]/80 my-1 shrink-0'
+                              : 'h-6 w-px bg-[var(--border-hairline)]/80 mx-1 shrink-0'
+                          }
+                        />
+                        {recentDockItems.map((recent) => {
+                          const Icon = resolveDockIcon(recent.iconKey);
+                          const active = isActive(recent.path);
+                          const isCalendar = recent.path === '/calendario';
+                          return (
+                            <motion.button
+                              key={`recent-${recent.path}`}
+                              type="button"
+                              data-dock-recent="true"
+                              whileHover={isVerticalDock ? { scale: 1.03 } : { y: -1.5 }}
+                              whileTap={{ scale: 0.93 }}
+                              transition={IOS_ICON_SPRING}
+                              onMouseEnter={() => preloadRoute(recent.path)}
+                              onTouchStart={() => preloadRoute(recent.path)}
+                              onFocus={() => preloadRoute(recent.path)}
+                              onClick={() => navigate(recent.path)}
+                              aria-label={`Recente: ${recent.label}`}
+                              aria-current={active ? 'page' : undefined}
+                              className={`relative flex flex-col items-center justify-center shrink-0 transition-colors whitespace-nowrap ${
+                                isVerticalDock
+                                  ? 'w-full px-1 py-2 rounded-[18px] sm:rounded-[20px]'
+                                  : `lg:flex-row ${totalDockItemsCount > 10 ? 'lg:gap-1.5' : 'lg:gap-2'} ${dockTabPaddingClass} rounded-full`
+                              } ${
+                                active
+                                  ? 'text-[var(--accent)] font-semibold'
+                                  : 'text-[var(--text-tertiary)] hover:bg-[var(--surface-2)]/55 hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="ios-bottom-dock-pill"
+                                  transition={IOS_PILL_SPRING}
+                                  aria-hidden="true"
+                                  className={`absolute inset-0 bg-[var(--accent-soft)] border border-[var(--accent)]/25 ${
+                                    isVerticalDock ? 'rounded-[18px] sm:rounded-[20px]' : 'rounded-full'
+                                  }`}
+                                />
+                              )}
+                              <span className="relative z-10 inline-flex items-center justify-center shrink-0">
+                                {isCalendar ? (
+                                  <span className="w-5 h-5 rounded-md border border-current text-[10px] font-bold flex items-center justify-center leading-none shrink-0">
+                                    {todayDayNum}
+                                  </span>
+                                ) : (
+                                  <Icon className="w-[18px] h-[18px] shrink-0" />
+                                )}
+                              </span>
+                              <span
+                                className={`relative z-10 font-medium mt-0.5 truncate ${
+                                  isVerticalDock
+                                    ? 'text-[9px] sm:text-[9.5px] max-w-[52px] sm:max-w-[58px]'
+                                    : `text-[9.5px] sm:text-[10px] ${totalDockItemsCount > 11 ? 'lg:text-[11px]' : 'lg:text-xs'} lg:mt-0 ${totalDockItemsCount >= 6 ? 'max-w-[54px]' : 'max-w-[68px]'} sm:max-w-none`
+                                }`}
+                              >
+                                {recent.label}
+                              </span>
+                              {/* Tiny macOS Dock dot marking recent / running item */}
+                              <span
+                                aria-hidden="true"
+                                className={`pointer-events-none z-10 rounded-full ${
+                                  active ? 'bg-[var(--accent)]' : 'bg-[var(--text-tertiary)]/55'
+                                } ${
+                                  isVerticalDock
+                                    ? 'absolute left-1 top-1/2 -translate-y-1/2 w-[3px] h-[3px]'
+                                    : 'absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1'
+                                }`}
+                              />
+                            </motion.button>
+                          );
+                        })}
+                      </>
+                    )}
                     </div>
                   </div>
 
@@ -2050,24 +2405,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
                     ref={bottomRightControlsRef}
                     className={
                       isVerticalDock
-                        ? 'flex flex-col items-center gap-1 shrink-0 pt-1.5 border-t border-[var(--border-hairline)]/60 w-full'
-                        : 'flex items-center gap-0.5 sm:gap-1 shrink-0 pl-1 border-l border-[var(--border-hairline)]/60'
+                        ? 'flex flex-col items-center gap-1 shrink-0 pt-1.5 border-t border-[var(--border-hairline)]/40 w-full'
+                        : 'flex items-center gap-1 shrink-0 pl-1.5 border-l border-[var(--border-hairline)]/40'
                     }
                   >
                     <motion.button
                       type="button"
-                      whileHover={isVerticalDock ? { x: 1.5 } : { y: -1.5 }}
+                      whileHover={isVerticalDock ? { scale: 1.04 } : { y: -1.5 }}
                       whileTap={{ scale: 0.92 }}
                       transition={IOS_ICON_SPRING}
                       onClick={() => setMoreSheetOpen(true)}
                       aria-label="Mais módulos"
                       className={`flex flex-col items-center justify-center shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/65 hover:text-[var(--text-primary)] whitespace-nowrap ${
                         isVerticalDock
-                          ? 'w-full px-1 py-1.5 rounded-2xl'
-                          : 'lg:flex-row lg:gap-1.5 px-1.5 sm:px-3 py-1.5 lg:py-2 rounded-full'
+                          ? 'w-full px-1 py-2 rounded-[18px] sm:rounded-[20px]'
+                          : 'lg:flex-row lg:gap-1.5 px-2 sm:px-3 py-1.5 lg:py-2 rounded-full'
                       }`}
                     >
-                      <MoreHorizontal className="w-[18px] h-[18px] shrink-0" />
+                      <IosAppLibraryIcon className="w-[18px] h-[18px] shrink-0" />
                       <span
                         className={`font-medium mt-0.5 ${
                           isVerticalDock ? 'text-[9px] sm:text-[9.5px]' : 'text-[9.5px] sm:text-[10px] lg:text-xs lg:mt-0'
@@ -2079,15 +2434,17 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
                     <motion.button
                       type="button"
-                      whileHover={{ scale: 1.08, rotate: 18 }}
+                      whileHover={{ scale: 1.07 }}
                       whileTap={{ scale: 0.9 }}
                       transition={IOS_ICON_SPRING}
                       onClick={() => setDockCustomizerOpen(true)}
                       aria-label="Editar barra rápida"
-                      title="Editar barra de acesso rápido"
-                      className="hidden sm:flex items-center justify-center w-9 h-9 rounded-full shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/70 hover:text-[var(--accent)]"
+                      title="Personalizar barra de acesso rápido"
+                      className={`hidden sm:flex items-center justify-center shrink-0 text-[var(--text-secondary)] hover:bg-[var(--surface-2)]/70 hover:text-[var(--accent)] transition-colors ${
+                        isVerticalDock ? 'w-9 h-9 rounded-[16px]' : 'w-9 h-9 rounded-full'
+                      }`}
                     >
-                      <SlidersHorizontal className="w-4 h-4" />
+                      <SquarePen className="w-[17px] h-[17px]" />
                     </motion.button>
                   </div>
                 </motion.div>
@@ -2168,7 +2525,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                         }}
                         className="px-3 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
                       >
-                        <SlidersHorizontal className="w-3.5 h-3.5" /> Editar barra
+                        <SquarePen className="w-3.5 h-3.5" /> Editar barra
                       </button>
                       <button
                         type="button"
@@ -2366,14 +2723,20 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </AnimatePresence>
           </div>
 
-          <DockCustomizerModal open={dockCustomizerOpen} onClose={() => setDockCustomizerOpen(false)} />
-          <DayDetailDrawer />
-          <GlobalSearchModal />
-          <PracticeLogModal />
-          <BackupReminderModal />
-          <OnboardingGuideModal />
-          <UpdatesModal />
-          <PWAInstallModal open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
+          <React.Suspense fallback={null}>
+            {dockModalMounted && (
+              <DockCustomizerModal open={dockCustomizerOpen} onClose={() => setDockCustomizerOpen(false)} />
+            )}
+            {dayDrawerMounted && <DayDetailDrawer />}
+            {searchModalMounted && <GlobalSearchModal />}
+            {practiceModalMounted && <PracticeLogModal />}
+            {backupStatus && backupStatus.level !== 'ok' && <BackupReminderModal />}
+            {onboardingModalMounted && <OnboardingGuideModal />}
+            {updatesModalMounted && <UpdatesModal />}
+            {pwaModalMounted && (
+              <PWAInstallModal open={pwaModalOpen} onClose={() => setPwaModalOpen(false)} />
+            )}
+          </React.Suspense>
           <OfflineIndicator />
         </>
       )}

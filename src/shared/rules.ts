@@ -224,6 +224,14 @@ export const EXAM_BOARD_META: Record<ExamBoard, {
     essayLineHint: 'Escolha 1 de 2 propostas · 4 critérios (pesos 3-2-3-2)',
     objectiveQuestions: 80,
   },
+  CUSTOM: {
+    name: 'Personalizado',
+    short: 'Personalizado',
+    color: '#8B5CF6',
+    essayMax: 100,
+    essayLineHint: 'Critérios e escalas definidos pelo seu modelo',
+    objectiveQuestions: 0,
+  },
 };
 
 export const UFG_BOOKLET_TYPES: UfgBookletType[] = ['Tipo A', 'Tipo B'];
@@ -1571,7 +1579,7 @@ export function generateGlassCssVars(transparencyPct: number, isDark: boolean): 
 
 // ---------- BARRA RÁPIDA & WIDGETS DO DASHBOARD ----------
 
-export const MAX_QUICK_DOCK_ITEMS = 27;
+export const MAX_QUICK_DOCK_ITEMS = 29;
 
 export interface AppRouteMeta {
   id: string;
@@ -1590,8 +1598,10 @@ export const ALL_APP_ROUTES_META: AppRouteMeta[] = [
   { id: 'syllabus', path: '/conteudos', label: 'Conteúdos', iconKey: 'PieChart', description: 'ENEM Anatomy, Medicina UniRV, Matriz UFG e Programa FUVEST' },
   { id: 'yield', path: '/rendimento', label: 'Rendimento', iconKey: 'TrendingUp', description: 'Correlação entre sono, madrugada, carga horária e desempenho' },
   { id: 'timer', path: '/timer', label: 'Timer', iconKey: 'Timer', description: 'Cronômetro YPT, Pomodoro e estatísticas' },
+  { id: 'noise', path: '/ruidos', label: 'Ruídos', iconKey: 'AudioLines', description: 'Sons ambientes, cores de ruído e mixer offline' },
   { id: 'countdown', path: '/contagem', label: 'Contagem', iconKey: 'Hourglass', description: 'Provas do ENEM, UNIRV, UFG, FUVEST e prazos importantes' },
   { id: 'milestones', path: '/marcos', label: 'Marcos', iconKey: 'Award', description: 'Marcos de horas acumuladas, insígnias e desbloqueios visuais' },
+  { id: 'recaps', path: '/retrospectivas', label: 'Retrospectivas', iconKey: 'History', description: 'Retrospectiva mensal em stories com seus avanços, destaques e card compartilhável' },
   { id: 'readings', path: '/leituras', label: 'Leituras', iconKey: 'BookOpen', description: 'Estante, progresso de páginas, timer de leitura, destaques e metas' },
   { id: 'todo', path: '/todo', label: 'To-Do', iconKey: 'CheckSquare', description: 'Tarefas, metas do dia e prioridades' },
   { id: 'exams', path: '/simulados', label: 'Simulados', iconKey: 'ClipboardCheck', description: 'Simulados autorais e gabarito' },
@@ -2031,6 +2041,12 @@ export function getEnemAccuracyLevel(percent: number | null | undefined): {
 // ---------- STUDICONS & TOLERÂNCIA DE 3 MINUTOS ----------
 
 export const TIMER_GRACE_PERIOD_MS = 3 * 60 * 1000;
+/** Heartbeat interval sent by an active (non-paused) client tab. */
+export const TIMER_HEARTBEAT_INTERVAL_MS = 20 * 1000;
+/** Max silence from an active (non-paused) timer before server auto-stops & saves it (PC off / crash / offline). */
+export const TIMER_STALE_TIMEOUT_MS = 2 * 60 * 1000;
+/** Short grace window after pagehide so a fast F5 reload does not stop the running timer. */
+export const TIMER_DISCONNECT_GRACE_MS = 12 * 1000;
 
 export interface StudiconLevel {
   level: number;
@@ -2041,16 +2057,16 @@ export interface StudiconLevel {
 }
 
 export const STUDICON_LEVELS: StudiconLevel[] = [
-  { level: 1, image: '/studicons/1_51975cfa.png', minSec: 0, rangeLabel: '0:00 – 0:59', title: 'Início de foco' },
-  { level: 2, image: '/studicons/2_e30a4646.png', minSec: 3600, rangeLabel: '1:00 – 1:59', title: 'Ritmo firme' },
-  { level: 3, image: '/studicons/3_5b32cf8e.png', minSec: 7200, rangeLabel: '2:00 – 2:59', title: 'Foco constante' },
-  { level: 4, image: '/studicons/4_61c6e99f.png', minSec: 10800, rangeLabel: '3:00 – 3:59', title: 'Imersão profunda' },
-  { level: 5, image: '/studicons/5_7849c6c6.png', minSec: 14400, rangeLabel: '4:00 – 4:59', title: 'Maratona ativa' },
-  { level: 6, image: '/studicons/6_db64a815.png', minSec: 18000, rangeLabel: '5:00 – 5:59', title: 'Carga extra' },
-  { level: 7, image: '/studicons/7_ce7cb979.png', minSec: 21600, rangeLabel: '6:00 – 6:59', title: 'Turbo café' },
-  { level: 8, image: '/studicons/8_6dff0552.png', minSec: 25200, rangeLabel: '7:00 – 7:59', title: 'Alta voltagem' },
-  { level: 9, image: '/studicons/9_a444b7bf.png', minSec: 28800, rangeLabel: '8:00 – 8:59', title: 'Em chamas' },
-  { level: 10, image: '/studicons/10_784ff136.png', minSec: 32400, rangeLabel: '9:00+', title: 'Modo lendário' },
+  { level: 1, image: '/studicons/1_51975cfa.webp', minSec: 0, rangeLabel: '0:00 – 0:59', title: 'Início de foco' },
+  { level: 2, image: '/studicons/2_e30a4646.webp', minSec: 3600, rangeLabel: '1:00 – 1:59', title: 'Ritmo firme' },
+  { level: 3, image: '/studicons/3_5b32cf8e.webp', minSec: 7200, rangeLabel: '2:00 – 2:59', title: 'Foco constante' },
+  { level: 4, image: '/studicons/4_61c6e99f.webp', minSec: 10800, rangeLabel: '3:00 – 3:59', title: 'Imersão profunda' },
+  { level: 5, image: '/studicons/5_7849c6c6.webp', minSec: 14400, rangeLabel: '4:00 – 4:59', title: 'Maratona ativa' },
+  { level: 6, image: '/studicons/6_db64a815.webp', minSec: 18000, rangeLabel: '5:00 – 5:59', title: 'Carga extra' },
+  { level: 7, image: '/studicons/7_ce7cb979.webp', minSec: 21600, rangeLabel: '6:00 – 6:59', title: 'Turbo café' },
+  { level: 8, image: '/studicons/8_6dff0552.webp', minSec: 25200, rangeLabel: '7:00 – 7:59', title: 'Alta voltagem' },
+  { level: 9, image: '/studicons/9_a444b7bf.webp', minSec: 28800, rangeLabel: '8:00 – 8:59', title: 'Em chamas' },
+  { level: 10, image: '/studicons/10_784ff136.webp', minSec: 32400, rangeLabel: '9:00+', title: 'Modo lendário' },
 ];
 
 export function getStudiconForSeconds(totalSec: number): StudiconLevel {

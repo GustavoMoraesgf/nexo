@@ -4,12 +4,144 @@ import fs from 'fs';
 import http from 'http';
 import os from 'os';
 import path from 'path';
+import zlib from 'zlib';
 import AdmZip from 'adm-zip';
-import compression from 'compression';
 import { initAuthDatabase, initDatabase } from './server/db/schema.ts';
 import { ensureInitialData } from './server/db/seed.ts';
 import { createApiRouter } from './server/routes/api.ts';
 import { createCloudSync } from './server/services/cloudSync.ts';
+
+const COMPRESSIBLE_CONTENT_TYPE = /^(text\/|application\/(?:javascript|json|xml|xhtml\+xml|manifest\+json|wasm)|image\/svg\+xml)/i;
+
+function createCompressionMiddleware(): express.RequestHandler {
+  return (req, res, next) => {
+    if (req.method === 'HEAD' || req.path === '/api/offline-bundle' || req.path.endsWith('/stream')) {
+      return next();
+    }
+    const accept = String(req.headers['accept-encoding'] || '');
+    const encoding: 'br' | 'gzip' | null = accept.includes('br')
+      ? 'br'
+      : accept.includes('gzip')
+        ? 'gzip'
+        : null;
+    if (!encoding) return next();
+
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+    const origWriteHead = res.writeHead.bind(res);
+    const chunks: Buffer[] = [];
+    let decided = false;
+    let compressing = false;
+
+    const shouldCompress = () => {
+      if (res.headersSent) return false;
+      if (res.getHeader('Content-Encoding')) return false;
+      if (req.path.includes('/files/')) return false;
+      const ct = String(res.getHeader('Content-Type') || '');
+      if (!ct || ct.includes('text/event-stream')) return false;
+      return COMPRESSIBLE_CONTENT_TYPE.test(ct);
+    };
+
+    res.writeHead = ((statusCode: number, ...args: unknown[]) => {
+      const maybeHeaders = args.length === 2 ? args[1] : typeof args[0] === 'object' ? args[0] : undefined;
+      if (maybeHeaders && typeof maybeHeaders === 'object') {
+        for (const [k, v] of Object.entries(maybeHeaders as Record<string, string | number | string[]>)) {
+          if (v !== undefined) res.setHeader(k, v);
+        }
+      }
+      return origWriteHead(statusCode, ...(args.length === 2 && typeof args[0] === 'string' ? [args[0]] : []));
+    }) as typeof res.writeHead;
+
+    res.write = ((chunk: unknown, encOrCb?: BufferEncoding | ((error: Error | null | undefined) => void), cb?: (error: Error | null | undefined) => void) => {
+      if (!decided) {
+        decided = true;
+        compressing = shouldCompress();
+        if (compressing) {
+          res.append('Vary', 'Accept-Encoding');
+        }
+      }
+      if (!compressing) {
+        return origWrite(chunk as never, encOrCb as never, cb as never);
+      }
+      if (chunk !== undefined && chunk !== null) {
+        const enc = typeof encOrCb === 'string' ? encOrCb : 'utf8';
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), enc));
+      }
+      const doneCb = typeof encOrCb === 'function' ? encOrCb : cb;
+      if (doneCb) doneCb(null);
+      return true;
+    }) as typeof res.write;
+
+    res.end = ((chunk?: unknown, encOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
+      if (!decided) {
+        decided = true;
+        compressing = shouldCompress();
+        if (compressing) {
+          res.append('Vary', 'Accept-Encoding');
+        }
+      }
+      const doneCb = typeof encOrCb === 'function' ? encOrCb : cb;
+      if (!compressing) {
+        return origEnd(chunk as never, encOrCb as never, cb as never);
+      }
+      if (chunk !== undefined && chunk !== null && typeof chunk !== 'function') {
+        const enc = typeof encOrCb === 'string' ? encOrCb : 'utf8';
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), enc));
+      }
+      const raw = Buffer.concat(chunks);
+      if (raw.byteLength < 1024 || res.statusCode === 204 || res.statusCode === 304) {
+        return origEnd(raw, doneCb);
+      }
+
+      const handleCompressed = (err: Error | null, compressed: Buffer) => {
+        if (err || compressed.byteLength >= raw.byteLength) {
+          return origEnd(raw, doneCb);
+        }
+        res.setHeader('Content-Encoding', encoding);
+        res.setHeader('Content-Length', String(compressed.byteLength));
+        res.removeHeader('ETag');
+        return origEnd(compressed, doneCb);
+      };
+
+      if (encoding === 'br') {
+        zlib.brotliCompress(
+          raw,
+          { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
+          handleCompressed
+        );
+      } else {
+        zlib.gzip(raw, { level: 6 }, handleCompressed);
+      }
+      return res;
+    }) as typeof res.end;
+
+    next();
+  };
+}
+
+function setStaticCacheHeaders(res: express.Response, filePath: string) {
+  const normalized = filePath.replace(/\\/g, '/');
+  const base = path.posix.basename(normalized);
+  if (
+    base === 'index.html' ||
+    base === 'sw.js' ||
+    base === 'registerSW.js' ||
+    base === 'manifest.webmanifest' ||
+    /^workbox-[a-z0-9]+\.js$/i.test(base)
+  ) {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    return;
+  }
+  if (normalized.includes('/assets/')) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return;
+  }
+  if (normalized.includes('/studicons/')) {
+    res.setHeader('Cache-Control', 'public, max-age=2592000, immutable');
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+}
 
 function addDirToZip(zip: AdmZip, rootDir: string, zipPrefix: string, excludeSubpaths: string[] = []) {
   const entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -38,7 +170,7 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
-  app.use(compression());
+  app.use(createCompressionMiddleware());
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
@@ -81,19 +213,12 @@ async function startServer() {
   if (isProd) {
     app.use(
       express.static(distDir, {
-        setHeaders(res, filePath) {
-          const p = filePath.replace(/\\/g, '/');
-          if (/\/(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|workbox-[^/]+\.js)$/.test(p)) {
-            res.setHeader('Cache-Control', 'no-cache');
-          } else if (/\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(js|css|woff2?|wasm|png|svg|jpg|webp)$/.test(p)) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          } else if (p.includes('/studicons/')) {
-            res.setHeader('Cache-Control', 'public, max-age=2592000');
-          }
-        },
-      }),
+        etag: true,
+        setHeaders: setStaticCacheHeaders,
+      })
     );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

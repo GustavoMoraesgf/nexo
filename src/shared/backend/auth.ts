@@ -51,6 +51,10 @@ export interface AuthUserRow {
   onboarding_seen_at?: number | null;
   last_seen_at?: number | null;
   last_device_type?: 'desktop' | 'mobile' | null;
+  is_demo?: number;
+  disabled_at?: number | null;
+  disabled_reason?: string | null;
+  disabled_by_user_id?: number | null;
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
@@ -299,6 +303,47 @@ export function initAuthSchema(authDb: DbLike): void {
       preset_key TEXT PRIMARY KEY,
       applied_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS monthly_recaps (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      month TEXT NOT NULL,
+      json TEXT NOT NULL,
+      generated_at INTEGER NOT NULL,
+      seen_at INTEGER,
+      completed_at INTEGER,
+      PRIMARY KEY (user_id, month)
+    );
+    CREATE INDEX IF NOT EXISTS idx_monthly_recaps_user ON monthly_recaps(user_id, month DESC);
+
+    CREATE TABLE IF NOT EXISTS recap_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_presence_daily (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date_iso TEXT NOT NULL,
+      open_count INTEGER NOT NULL DEFAULT 0,
+      desktop_open_count INTEGER NOT NULL DEFAULT 0,
+      mobile_open_count INTEGER NOT NULL DEFAULT 0,
+      site_time_sec INTEGER NOT NULL DEFAULT 0,
+      desktop_time_sec INTEGER NOT NULL DEFAULT 0,
+      mobile_time_sec INTEGER NOT NULL DEFAULT 0,
+      last_seen_at INTEGER,
+      PRIMARY KEY (user_id, date_iso)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_presence_daily_date ON user_presence_daily(date_iso);
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      action TEXT NOT NULL,
+      details TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs(created_at DESC, id DESC);
   `);
 
   const usersCols = authDb.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
@@ -327,6 +372,18 @@ export function initAuthSchema(authDb: DbLike): void {
   if (!userColSet.has('onboarding_seen_at')) {
     authDb.exec('ALTER TABLE users ADD COLUMN onboarding_seen_at INTEGER');
     authDb.exec('UPDATE users SET onboarding_seen_at = last_login_at WHERE onboarding_seen_at IS NULL AND last_login_at IS NOT NULL');
+  }
+  if (!userColSet.has('is_demo')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!userColSet.has('disabled_at')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN disabled_at INTEGER');
+  }
+  if (!userColSet.has('disabled_reason')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN disabled_reason TEXT');
+  }
+  if (!userColSet.has('disabled_by_user_id')) {
+    authDb.exec('ALTER TABLE users ADD COLUMN disabled_by_user_id INTEGER');
   }
 
   const sessionCols = authDb.prepare('PRAGMA table_info(auth_sessions)').all() as Array<{ name: string }>;
@@ -725,6 +782,7 @@ export function toUserProfilePublic(row: AuthUserRow, hasAdminEnvPasscode = fals
     has_seen_onboarding: hasSeenOnboarding,
     last_login_at: row.last_login_at,
     created_at: row.created_at,
+    is_demo: Number(row.is_demo ?? 0),
   };
 }
 
@@ -849,12 +907,13 @@ export function resolveSessionByToken(
       `SELECT s.*, u.id as u_id, u.username, u.display_name, u.role, u.avatar_color, u.avatar_url, u.bio,
               u.db_key, u.password_hash, u.encrypted_secret, u.last_login_at, u.last_ip, u.last_device,
               u.access_count, u.desktop_access_count, u.mobile_access_count,
-              u.total_site_time_sec, u.onboarding_seen_at,
+              u.total_site_time_sec, u.onboarding_seen_at, COALESCE(u.is_demo, 0) as is_demo,
+              u.disabled_at, u.disabled_reason, u.disabled_by_user_id,
               u.last_seen_at as u_last_seen_at, u.last_device_type as u_last_device_type,
               u.deleted_at, u.created_at as u_created_at, u.updated_at as u_updated_at
        FROM auth_sessions s
        JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.deleted_at IS NULL
+       WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.deleted_at IS NULL AND u.disabled_at IS NULL
        LIMIT 1`
     )
     .get(tokenHash, now) as (AuthSessionRow & {
@@ -876,6 +935,10 @@ export function resolveSessionByToken(
       mobile_access_count: number;
       total_site_time_sec: number;
       onboarding_seen_at: number | null;
+      is_demo: number;
+      disabled_at: number | null;
+      disabled_reason: string | null;
+      disabled_by_user_id: number | null;
       u_last_seen_at: number | null;
       u_last_device_type: 'desktop' | 'mobile' | null;
       deleted_at: number | null;
@@ -947,6 +1010,10 @@ export function resolveSessionByToken(
       mobile_access_count: Number(row.mobile_access_count ?? 0),
       total_site_time_sec: Number(row.total_site_time_sec ?? 0),
       onboarding_seen_at: row.onboarding_seen_at ?? null,
+      is_demo: Number(row.is_demo ?? 0),
+      disabled_at: row.disabled_at ?? null,
+      disabled_reason: row.disabled_reason ?? null,
+      disabled_by_user_id: row.disabled_by_user_id ?? null,
       last_seen_at: isGhostSession ? row.u_last_seen_at : shouldTouch ? now : row.u_last_seen_at ?? lastSeenAt,
       last_device_type: isGhostSession
         ? row.u_last_device_type ?? null
@@ -976,32 +1043,181 @@ export function resolveSessionByToken(
   };
 }
 
-export function readWorkspaceSummaryStats(workspaceDb: DbLike | null | undefined): AdminUserWorkspaceStats {
-  if (!workspaceDb) {
-    return { studyHours: 0, sessionsCount: 0, examsCount: 0, essaysCount: 0, tasksCount: 0 };
+export function getSaoPauloDateIso(ts = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return new Date(ts).toISOString().slice(0, 10);
   }
+}
+
+export function getSaoPauloDateIsoDaysAgo(daysAgo: number, nowMs = Date.now()): string {
+  return getSaoPauloDateIso(nowMs - daysAgo * 86_400_000);
+}
+
+export function readWorkspaceSummaryStats(
+  workspaceDb: DbLike | null | undefined,
+  cutoffIso?: string | null
+): AdminUserWorkspaceStats {
+  const empty: AdminUserWorkspaceStats = {
+    studyHours: 0,
+    sessionsCount: 0,
+    examsCount: 0,
+    essaysCount: 0,
+    tasksCount: 0,
+    completedTasksCount: 0,
+    questionsTotal: 0,
+    errorsCount: 0,
+    flashcardsCount: 0,
+    reviewsCount: 0,
+    avgEssayScore: null,
+    lastEssayDate: null,
+    lastStudyDay: null,
+    lastActivityAt: null,
+    recentStudyHours: 0,
+    recentSessionsCount: 0,
+    recentExamsCount: 0,
+    recentEssaysCount: 0,
+    recentQuestionsCount: 0,
+  };
+  if (!workspaceDb) return empty;
   try {
     const sess = workspaceDb
-      .prepare('SELECT COUNT(*) as cnt, COALESCE(SUM(duration_sec), 0) as sec FROM study_sessions WHERE deleted_at IS NULL')
-      .get() as { cnt: number; sec: number } | undefined;
+      .prepare(
+        'SELECT COUNT(*) as cnt, COALESCE(SUM(duration_sec), 0) as sec, MAX(study_day) as last_day, MAX(ended_at) as last_ts FROM study_sessions WHERE deleted_at IS NULL'
+      )
+      .get() as { cnt: number; sec: number; last_day: string | null; last_ts: number | null } | undefined;
     const exams = workspaceDb
-      .prepare("SELECT COUNT(*) as cnt FROM exams WHERE deleted_at IS NULL AND status != 'scheduled'")
-      .get() as { cnt: number } | undefined;
+      .prepare(
+        "SELECT COUNT(*) as cnt, MAX(updated_at) as last_ts FROM exams WHERE deleted_at IS NULL AND status != 'scheduled'"
+      )
+      .get() as { cnt: number; last_ts: number | null } | undefined;
     const essays = workspaceDb
-      .prepare('SELECT COUNT(*) as cnt FROM essays WHERE deleted_at IS NULL')
-      .get() as { cnt: number } | undefined;
+      .prepare(
+        "SELECT COUNT(*) as cnt, MAX(done_date) as last_date, MAX(updated_at) as last_ts, AVG(CASE WHEN status IN ('graded','zero') AND total IS NOT NULL THEN total END) as avg_score FROM essays WHERE deleted_at IS NULL"
+      )
+      .get() as { cnt: number; last_date: string | null; last_ts: number | null; avg_score: number | null } | undefined;
     const tasks = workspaceDb
-      .prepare('SELECT COUNT(*) as cnt FROM tasks WHERE deleted_at IS NULL')
-      .get() as { cnt: number } | undefined;
+      .prepare(
+        'SELECT COUNT(*) as cnt, SUM(CASE WHEN done = 1 THEN 1 ELSE 0 END) as done_cnt, MAX(updated_at) as last_ts FROM tasks WHERE deleted_at IS NULL'
+      )
+      .get() as { cnt: number; done_cnt: number | null; last_ts: number | null } | undefined;
+
+    let questionsTotal = 0;
+    let recentQuestionsCount = 0;
+    try {
+      const q = workspaceDb
+        .prepare('SELECT COALESCE(SUM(total), 0) as total FROM practice_log WHERE deleted_at IS NULL')
+        .get() as { total: number } | undefined;
+      questionsTotal = Number(q?.total || 0);
+      if (cutoffIso) {
+        const rq = workspaceDb
+          .prepare('SELECT COALESCE(SUM(total), 0) as total FROM practice_log WHERE deleted_at IS NULL AND date >= ?')
+          .get(cutoffIso) as { total: number } | undefined;
+        recentQuestionsCount = Number(rq?.total || 0);
+      } else {
+        recentQuestionsCount = questionsTotal;
+      }
+    } catch {
+      // table may not exist on legacy workspace
+    }
+
+    let errorsCount = 0;
+    try {
+      const e = workspaceDb
+        .prepare('SELECT COUNT(*) as cnt FROM errors WHERE deleted_at IS NULL')
+        .get() as { cnt: number } | undefined;
+      errorsCount = Number(e?.cnt || 0);
+    } catch {
+      // ignore
+    }
+
+    let flashcardsCount = 0;
+    try {
+      const f = workspaceDb
+        .prepare('SELECT COUNT(*) as cnt FROM flashcards WHERE deleted_at IS NULL')
+        .get() as { cnt: number } | undefined;
+      flashcardsCount = Number(f?.cnt || 0);
+    } catch {
+      // ignore
+    }
+
+    let reviewsCount = 0;
+    try {
+      const r = workspaceDb
+        .prepare('SELECT COUNT(*) as cnt FROM content_reviews WHERE deleted_at IS NULL')
+        .get() as { cnt: number } | undefined;
+      reviewsCount = Number(r?.cnt || 0);
+    } catch {
+      // ignore
+    }
+
+    let recentStudyHours = Math.round((Number(sess?.sec || 0) / 3600) * 10) / 10;
+    let recentSessionsCount = Number(sess?.cnt || 0);
+    let recentExamsCount = Number(exams?.cnt || 0);
+    let recentEssaysCount = Number(essays?.cnt || 0);
+
+    if (cutoffIso) {
+      const rSess = workspaceDb
+        .prepare(
+          'SELECT COUNT(*) as cnt, COALESCE(SUM(duration_sec), 0) as sec FROM study_sessions WHERE deleted_at IS NULL AND study_day >= ?'
+        )
+        .get(cutoffIso) as { cnt: number; sec: number } | undefined;
+      recentStudyHours = Math.round((Number(rSess?.sec || 0) / 3600) * 10) / 10;
+      recentSessionsCount = Number(rSess?.cnt || 0);
+
+      const rExams = workspaceDb
+        .prepare(
+          "SELECT COUNT(*) as cnt FROM exams WHERE deleted_at IS NULL AND status != 'scheduled' AND date >= ?"
+        )
+        .get(cutoffIso) as { cnt: number } | undefined;
+      recentExamsCount = Number(rExams?.cnt || 0);
+
+      const rEssays = workspaceDb
+        .prepare('SELECT COUNT(*) as cnt FROM essays WHERE deleted_at IS NULL AND done_date >= ?')
+        .get(cutoffIso) as { cnt: number } | undefined;
+      recentEssaysCount = Number(rEssays?.cnt || 0);
+    }
+
+    const lastActivityAt =
+      Math.max(
+        Number(sess?.last_ts || 0),
+        Number(exams?.last_ts || 0),
+        Number(essays?.last_ts || 0),
+        Number(tasks?.last_ts || 0)
+      ) || null;
+
     return {
       studyHours: Math.round((Number(sess?.sec || 0) / 3600) * 10) / 10,
       sessionsCount: Number(sess?.cnt || 0),
       examsCount: Number(exams?.cnt || 0),
       essaysCount: Number(essays?.cnt || 0),
       tasksCount: Number(tasks?.cnt || 0),
+      completedTasksCount: Number(tasks?.done_cnt || 0),
+      questionsTotal,
+      errorsCount,
+      flashcardsCount,
+      reviewsCount,
+      avgEssayScore:
+        essays?.avg_score !== null && essays?.avg_score !== undefined
+          ? Math.round(Number(essays.avg_score))
+          : null,
+      lastEssayDate: essays?.last_date ?? null,
+      lastStudyDay: sess?.last_day ?? null,
+      lastActivityAt,
+      recentStudyHours,
+      recentSessionsCount,
+      recentExamsCount,
+      recentEssaysCount,
+      recentQuestionsCount,
     };
   } catch {
-    return { studyHours: 0, sessionsCount: 0, examsCount: 0, essaysCount: 0, tasksCount: 0 };
+    return empty;
   }
 }
 

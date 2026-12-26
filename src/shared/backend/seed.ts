@@ -854,3 +854,464 @@ export function seedRichDemoData(db: DbLike, todayIso: string, now: number) {
   );
   db.prepare('INSERT INTO change_counter (id, since_backup, last_backup_at) VALUES (1, 14, NULL) ON CONFLICT(id) DO UPDATE SET since_backup = 14').run();
 }
+
+function getMonthDaysCount(monthKey: string): number {
+  const [y, m] = monthKey.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+function isoDateInMonth(monthKey: string, day: number): string {
+  const maxD = getMonthDaysCount(monthKey);
+  const safeD = Math.max(1, Math.min(maxD, day));
+  return `${monthKey}-${String(safeD).padStart(2, '0')}`;
+}
+
+function tsInSaoPaulo(isoDate: string, hour: number, minute = 0): number {
+  const hh = String(Math.max(0, Math.min(23, hour))).padStart(2, '0');
+  const mm = String(Math.max(0, Math.min(59, minute))).padStart(2, '0');
+  return Date.parse(`${isoDate}T${hh}:${mm}:00-03:00`);
+}
+
+/**
+ * Populates realistic multi-month study data for the dedicated test account `teste.retro`.
+ * Strictly idempotent per month key unless force=true. Never deletes real user records.
+ */
+export function seedMonthlyRecapDemoData(
+  db: DbLike,
+  monthKeys: string[],
+  nowMs: number = Date.now(),
+  force = false
+): void {
+  if (monthKeys.length === 0) return;
+
+  const existingSetting = db
+    .prepare("SELECT value FROM settings WHERE key = 'recapDemoSeededMonths'")
+    .get() as { value: string } | undefined;
+  let seededMonths = new Set<string>();
+  if (existingSetting && !force) {
+    try {
+      const parsed = JSON.parse(existingSetting.value) as string[];
+      if (Array.isArray(parsed)) seededMonths = new Set(parsed);
+    } catch {
+      seededMonths = new Set();
+    }
+  }
+
+  const targetMonths = force ? [...monthKeys] : monthKeys.filter((m) => !seededMonths.has(m));
+  if (targetMonths.length === 0) return;
+
+  // Ensure base subjects & axes exist first
+  const subCount = Number((db.prepare('SELECT COUNT(*) as c FROM subjects WHERE deleted_at IS NULL').get() as { c: number }).c);
+  if (subCount === 0) {
+    ensureInitialData(db, '/tmp');
+  }
+
+  const subjectRows = db
+    .prepare('SELECT id, name, area FROM subjects WHERE deleted_at IS NULL ORDER BY position ASC, id ASC')
+    .all() as Array<{ id: number; name: string; area: string }>;
+  const findSub = (needle: string, fallbackArea?: string): number => {
+    const low = needle.toLowerCase();
+    const byName = subjectRows.find((s) => s.name.toLowerCase().includes(low));
+    if (byName) return byName.id;
+    if (fallbackArea) {
+      const byArea = subjectRows.find((s) => s.area === fallbackArea);
+      if (byArea) return byArea.id;
+    }
+    return subjectRows[0]?.id ?? 1;
+  };
+
+  const mat = findSub('matem', 'MT');
+  const fis = findSub('físic', 'CN');
+  const qui = findSub('quím', 'CN');
+  const bio = findSub('biolog', 'CN');
+  const his = findSub('hist', 'CH');
+  const geo = findSub('geog', 'CH');
+  const lin = findSub('linguag', 'LC');
+  const red = findSub('reda', 'RED');
+
+  const axisRow = db.prepare('SELECT id FROM axes WHERE deleted_at IS NULL ORDER BY position ASC LIMIT 1').get() as
+    | { id: number }
+    | undefined;
+  const axisId = axisRow?.id ?? null;
+
+  let graderRow = db.prepare('SELECT id FROM essay_graders WHERE deleted_at IS NULL LIMIT 1').get() as
+    | { id: number }
+    | undefined;
+  if (!graderRow) {
+    const gId = Number(
+      db
+        .prepare(
+          "INSERT INTO essay_graders (name, type, notes, color, archived, created_at, updated_at) VALUES ('Prof. Camila Soares', 'professor', 'Correção detalhada por competência', '#FF7A1F', 0, ?, ?)"
+        )
+        .run(nowMs, nowMs).lastInsertRowid
+    );
+    graderRow = { id: gId };
+  }
+  const graderId = graderRow.id;
+
+  let customSession = db
+    .prepare("SELECT id FROM exam_sessions WHERE kind = 'custom' AND deleted_at IS NULL LIMIT 1")
+    .get() as { id: number } | undefined;
+  if (!customSession) {
+    const sId = Number(
+      db
+        .prepare(
+          "INSERT INTO exam_sessions (name, color, icon, position, kind, is_system, archived, created_at, updated_at) VALUES ('Simulados Nexo', '#FF7A1F', 'clipboard-check', 2, 'custom', 0, 0, ?, ?)"
+        )
+        .run(nowMs, nowMs).lastInsertRowid
+    );
+    customSession = { id: sId };
+  }
+  const examSessionId = customSession.id;
+
+  // Ensure demo deck and book exist
+  let demoDeck = db
+    .prepare("SELECT id FROM flashcard_decks WHERE title = 'Revisão Ativa Demo' AND deleted_at IS NULL LIMIT 1")
+    .get() as { id: number } | undefined;
+  if (!demoDeck) {
+    const dId = Number(
+      db
+        .prepare(
+          "INSERT INTO flashcard_decks (title, description, area, board, subject_id, color, created_at, updated_at) VALUES ('Revisão Ativa Demo', 'Baralho de demonstração para a retrospectiva', 'CN', 'ENEM', ?, '#06B6D4', ?, ?)"
+        )
+        .run(bio, nowMs, nowMs).lastInsertRowid
+    );
+    demoDeck = { id: dId };
+  }
+  const deckId = demoDeck.id;
+
+  let demoCards = db
+    .prepare('SELECT id FROM flashcards WHERE deck_id = ? AND deleted_at IS NULL')
+    .all(deckId) as Array<{ id: number }>;
+  if (demoCards.length < 8) {
+    const insertCard = db.prepare(
+      'INSERT INTO flashcards (deck_id, front, back, ease_factor, interval_days, repetitions, lapses, next_review_date, created_at, updated_at) VALUES (?, ?, ?, 2.5, 24, 5, 0, ?, ?, ?)'
+    );
+    const sampleCards = [
+      ['Fórmula de Bhaskara', 'x = (-b ± √Δ) / 2a'],
+      ['Equação fundamental da ondulatória', 'v = λ · f'],
+      ['Organela responsável pela síntese proteica', 'Ribossomo'],
+      ['Art. 205 da CF/88', 'Educação como direito de todos e dever do Estado'],
+      ['Primeira Lei de Ohm', 'U = R · i'],
+      ['Estequiometria: rendimento real', 'Real = Teórico × (% / 100)'],
+      ['Guerra Fria: Plano Marshall', 'Reconstrução econômica da Europa Ocidental'],
+      ['Competência 5 da Redação ENEM', 'Agente, ação, meio, finalidade e detalhamento'],
+    ];
+    for (const [f, b] of sampleCards) {
+      insertCard.run(deckId, f, b, isoDateInMonth(monthKeys[monthKeys.length - 1], 25), nowMs, nowMs);
+    }
+    demoCards = db
+      .prepare('SELECT id FROM flashcards WHERE deck_id = ? AND deleted_at IS NULL')
+      .all(deckId) as Array<{ id: number }>;
+  }
+
+  let demoBook = db
+    .prepare("SELECT id FROM books WHERE title = 'Vidas Secas' AND deleted_at IS NULL LIMIT 1")
+    .get() as { id: number } | undefined;
+  if (!demoBook) {
+    const bId = Number(
+      db
+        .prepare(
+          "INSERT INTO books (title, author, subject_id, total_pages, current_page, status, color, notes, created_at, updated_at) VALUES ('Vidas Secas', 'Graciliano Ramos', ?, 176, 176, 'finished', '#0EA5E9', 'Leitura clássica para repertório', ?, ?)"
+        )
+        .run(lin, nowMs, nowMs).lastInsertRowid
+    );
+    demoBook = { id: bId };
+  }
+  const bookId = demoBook.id;
+
+  const insertSession = db.prepare(
+    'INSERT INTO study_sessions (subject_id, started_at, ended_at, duration_sec, study_day, note, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  const insertPractice = db.prepare(
+    'INSERT INTO practice_log (date, subject_id, area, board, source, source_label, total, correct, blank, time_sec, perceived_difficulty, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 3, ?, ?, ?)'
+  );
+  const insertEssay = db.prepare(
+    'INSERT INTO essays (theme, done_date, graded_date, grader_id, c1, c2, c3, c4, c5, total, status, comment, tags, time_spent_sec, origin, axis_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  const insertExam = db.prepare(
+    "INSERT INTO exams (session_id, name, date, status, color, split_mode, notes, duration_sec, created_at, updated_at) VALUES (?, ?, ?, 'done', '#FF7A1F', 'day', ?, ?, ?, ?)"
+  );
+  const insertBlock = db.prepare(
+    'INSERT INTO exam_blocks (exam_id, area, questions, correct, blank, tri_score, time_sec) VALUES (?, ?, 45, ?, 0, ?, ?)'
+  );
+  const insertFlashRev = db.prepare(
+    'INSERT INTO flashcard_reviews (card_id, reviewed_at, rating, ease_before, ease_after, interval_before, interval_after, elapsed_ms) VALUES (?, ?, ?, 2.5, 2.6, 7, 14, 4200)'
+  );
+  const insertContentRev = db.prepare(
+    `INSERT INTO content_reviews (title, subject_id, board, area, last_total_questions, last_correct_questions, last_wrong_questions, last_accuracy_pct, last_feeling, last_reviewed_date, next_review_date, status, created_at, updated_at)
+     VALUES (?, ?, 'ENEM', ?, 20, 16, 4, 80, 'bom', ?, ?, 'ativo', ?, ?)`
+  );
+  const insertContentLog = db.prepare(
+    `INSERT INTO content_review_logs (content_review_id, reviewed_date, reviewed_at, total_questions, correct_questions, wrong_questions, accuracy_pct, feeling, ease_before, ease_after, stability_before, stability_after, interval_before, interval_after, next_review_date)
+     VALUES (?, ?, ?, 15, 12, 3, 80, 'bom', 2.5, 2.6, 3, 7, 3, 7, ?)`
+  );
+  const insertError = db.prepare(
+    'INSERT INTO errors (origin, area, subject_id, topic, reason, question_note, resolution, reviewed, resolved, next_review_date, review_interval_days, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 7, ?, ?)'
+  );
+  const insertBookProg = db.prepare(
+    'INSERT INTO book_progress_events (book_id, event_date, from_page, to_page, delta_pages, medium, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  const insertHighlight = db.prepare(
+    'INSERT INTO book_highlights (book_id, page, quote, comment, tags_json, axes_json, is_favorite, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)'
+  );
+  const insertRep = db.prepare(
+    'INSERT INTO repertoires (title, author_or_source, category, quote_or_summary, usage_hint, axis_id, book_id, tags_json, is_favorite, review_interval_days, next_review_date, review_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 7, ?, 2, ?, ?)'
+  );
+  const insertTask = db.prepare(
+    'INSERT INTO tasks (subject_id, title, date, start_time, duration_min, done, done_at, priority, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  const insertSched = db.prepare(
+    "INSERT INTO weekly_schedule_entries (week_start, entry_date, day_of_week, start_time, end_time, title, block_type, subject_id, color, status, created_at, updated_at) VALUES (?, ?, ?, '18:00', '20:00', ?, 'study', ?, '#FF7A1F', ?, ?, ?)"
+  );
+
+  // If force=true, clean only demo tag rows inserted by previous demo runs
+  if (force) {
+    for (const mk of targetMonths) {
+      const from = isoDateInMonth(mk, 1);
+      const to = isoDateInMonth(mk, getMonthDaysCount(mk));
+      const fromTs = tsInSaoPaulo(from, 0, 0);
+      const toTs = tsInSaoPaulo(to, 23, 59);
+      db.prepare("DELETE FROM study_sessions WHERE study_day BETWEEN ? AND ? AND note LIKE '[demo]%'").run(from, to);
+      db.prepare("DELETE FROM practice_log WHERE date BETWEEN ? AND ? AND source_label LIKE '[demo]%'").run(from, to);
+      db.prepare("DELETE FROM essays WHERE done_date BETWEEN ? AND ? AND comment LIKE '[demo]%'").run(from, to);
+      db.prepare("DELETE FROM exams WHERE date BETWEEN ? AND ? AND notes LIKE '[demo]%'").run(from, to);
+      db.prepare('DELETE FROM flashcard_reviews WHERE reviewed_at BETWEEN ? AND ?').run(fromTs, toTs);
+      db.prepare("DELETE FROM content_reviews WHERE title LIKE '[demo]%' AND last_reviewed_date BETWEEN ? AND ?").run(from, to);
+      db.prepare("DELETE FROM errors WHERE created_at BETWEEN ? AND ? AND origin LIKE '[demo]%'").run(fromTs, toTs);
+      db.prepare("DELETE FROM book_progress_events WHERE event_date BETWEEN ? AND ? AND note LIKE '[demo]%'").run(from, to);
+      db.prepare("DELETE FROM book_highlights WHERE created_at BETWEEN ? AND ? AND comment LIKE '[demo]%'").run(fromTs, toTs);
+      db.prepare("DELETE FROM repertoires WHERE created_at BETWEEN ? AND ? AND usage_hint LIKE '[demo]%'").run(fromTs, toTs);
+      db.prepare("DELETE FROM tasks WHERE date BETWEEN ? AND ? AND title LIKE '[demo]%'").run(from, to);
+      db.prepare("DELETE FROM weekly_schedule_entries WHERE entry_date BETWEEN ? AND ? AND title LIKE '[demo]%'").run(from, to);
+    }
+  }
+
+  const subjectsCycle = [
+    { id: mat, area: 'MT', label: 'Matemática' },
+    { id: fis, area: 'CN', label: 'Física' },
+    { id: qui, area: 'CN', label: 'Química' },
+    { id: bio, area: 'CN', label: 'Biologia' },
+    { id: his, area: 'CH', label: 'História' },
+    { id: red, area: 'RED', label: 'Redação' },
+    { id: lin, area: 'LC', label: 'Linguagens' },
+    { id: geo, area: 'CH', label: 'Geografia' },
+  ];
+
+  const tx = db.transaction(() => {
+    targetMonths.forEach((monthKey, mIdx) => {
+      // Progressive intensity so the newest month shows clear evolution!
+      const intensity = Math.min(2, mIdx); // 0 = oldest, 1 = mid, 2 = latest
+      const maxD = getMonthDaysCount(monthKey);
+      const activeDayLimit = intensity === 2 ? 23 : intensity === 1 ? 18 : 14;
+
+      // 1. Study sessions with realistic streaks & gaps + varied times (morning/afternoon/night)
+      let dayCounter = 0;
+      for (let d = 1; d <= maxD; d++) {
+        // Intentional gaps for realistic heatmap
+        if (d % 7 === 0 || (intensity === 0 && d % 5 === 0) || dayCounter >= activeDayLimit) continue;
+        dayCounter += 1;
+        const iso = isoDateInMonth(monthKey, d);
+        const sessionsToday = d % 3 === 0 ? 2 : 1;
+
+        for (let s = 0; s < sessionsToday; s++) {
+          const pick = subjectsCycle[(d + s * 2 + mIdx) % (intensity === 2 ? 7 : 6)]; // leave Geografia less studied as forgotten subject
+          const durMin = s === 0 ? 80 + ((d * 13) % 65) + intensity * 15 : 55 + ((d * 7) % 45);
+          const durSec = durMin * 60;
+          const startHour = d % 4 === 0 ? 7 : d % 4 === 1 ? 14 : d % 4 === 2 ? 19 : 21;
+          const startedAt = tsInSaoPaulo(iso, startHour, s === 0 ? 0 : 40);
+          insertSession.run(pick.id, startedAt, startedAt + durSec * 1000, durSec, iso, `[demo] Estudo focado ${pick.label}`, 'timer', nowMs, nowMs);
+        }
+      }
+
+      // One marathon session in latest month
+      if (intensity === 2) {
+        const mIso = isoDateInMonth(monthKey, 16);
+        const sAt = tsInSaoPaulo(mIso, 18, 30);
+        const mDur = 3 * 3600 + 25 * 60;
+        insertSession.run(mat, sAt, sAt + mDur * 1000, mDur, mIso, '[demo] Maratona de Geometria e Funções', 'timer', nowMs, nowMs);
+      }
+
+      // 2. Practice log (weekly evolution)
+      const qSpecs = [
+        { day: 4, sub: mat, area: 'MT', total: 35 + intensity * 10, correct: 24 + intensity * 9 },
+        { day: 11, sub: fis, area: 'CN', total: 30 + intensity * 10, correct: 19 + intensity * 9 },
+        { day: 18, sub: bio, area: 'CN', total: 40 + intensity * 10, correct: 31 + intensity * 8 },
+        { day: 25, sub: qui, area: 'CN', total: 35 + intensity * 10, correct: 23 + intensity * 10 },
+      ];
+      for (const qs of qSpecs) {
+        const qIso = isoDateInMonth(monthKey, qs.day);
+        insertPractice.run(
+          qIso,
+          qs.sub,
+          qs.area,
+          'ENEM',
+          'lista',
+          `[demo] Lista ${qs.area} ${monthKey}`,
+          qs.total,
+          Math.min(qs.total, qs.correct),
+          qs.total * 130,
+          'Prática mensal de demonstração',
+          nowMs,
+          nowMs
+        );
+      }
+
+      // 3. Simulados / Provas
+      const ex1Iso = isoDateInMonth(monthKey, 12);
+      const ex1Id = Number(
+        insertExam.run(examSessionId, `Simulado Nexo ${monthKey} — Completo`, ex1Iso, `[demo] Simulado mensal ${monthKey}`, 18200, nowMs, nowMs).lastInsertRowid
+      );
+      insertBlock.run(ex1Id, 'LC', 31 + intensity * 3, 610 + intensity * 26, 6200);
+      insertBlock.run(ex1Id, 'CH', 33 + intensity * 2, 640 + intensity * 24, 5900);
+      insertBlock.run(ex1Id, 'CN', 26 + intensity * 4, 625 + intensity * 32, 6800);
+      insertBlock.run(ex1Id, 'MT', 29 + intensity * 4, 710 + intensity * 38, 7200);
+
+      if (intensity >= 1) {
+        const ex2Iso = isoDateInMonth(monthKey, 24);
+        const ex2Id = Number(
+          insertExam.run(examSessionId, `Simulado Revisão ${monthKey} — Dia 2`, ex2Iso, `[demo] Dia 2 extra ${monthKey}`, 17100, nowMs, nowMs).lastInsertRowid
+        );
+        insertBlock.run(ex2Id, 'CN', 29 + intensity * 3, 650 + intensity * 22, 8100);
+        insertBlock.run(ex2Id, 'MT', 32 + intensity * 3, 745 + intensity * 30, 8600);
+      }
+
+      // 4. Redações (C1–C5 progression)
+      const essayThemes = [
+        'Caminhos para ampliar o acesso à cultura digital no Brasil',
+        'Desafios para combater a desinformação científica nas redes',
+        'Valorização do trabalho docente e permanência escolar',
+      ];
+      const baseC = intensity === 0 ? [160, 160, 120, 160, 160] : intensity === 1 ? [160, 180, 160, 160, 180] : [180, 200, 160, 180, 200];
+      const essaysCount = intensity === 2 ? 3 : 2;
+      for (let e = 0; e < essaysCount; e++) {
+        const eIso = isoDateInMonth(monthKey, 6 + e * 9);
+        const c1 = baseC[0];
+        const c2 = baseC[1];
+        const c3 = baseC[2] + (e === essaysCount - 1 ? 20 : 0);
+        const c4 = baseC[3];
+        const c5 = baseC[4];
+        const total = Math.min(1000, c1 + c2 + c3 + c4 + c5);
+        insertEssay.run(
+          essayThemes[(e + mIdx) % essayThemes.length],
+          eIso,
+          isoDateInMonth(monthKey, 8 + e * 9),
+          graderId,
+          c1,
+          c2,
+          c3,
+          c4,
+          c5,
+          total,
+          'graded',
+          `[demo] Redação analisada em ${monthKey}`,
+          '[]',
+          3300,
+          'free',
+          axisId,
+          nowMs,
+          nowMs
+        );
+      }
+
+      // 5. Reviews & Flashcards
+      const revCount = 14 + intensity * 12;
+      for (let r = 0; r < revCount; r++) {
+        const card = demoCards[r % demoCards.length];
+        const rIso = isoDateInMonth(monthKey, (r % 26) + 1);
+        const rTs = tsInSaoPaulo(rIso, 17, r % 50);
+        const rating = r % 5 === 0 && intensity === 0 ? 2 : 3 + (r % 2);
+        insertFlashRev.run(card.id, rTs, rating);
+      }
+
+      const crId = Number(
+        insertContentRev.run(`[demo] Revisão Funções e Gráficos ${monthKey}`, mat, 'MT', isoDateInMonth(monthKey, 15), isoDateInMonth(monthKey, 25), nowMs, nowMs).lastInsertRowid
+      );
+      for (let cl = 0; cl < 3 + intensity * 2; cl++) {
+        const clIso = isoDateInMonth(monthKey, 5 + cl * 4);
+        insertContentLog.run(crId, clIso, tsInSaoPaulo(clIso, 16, 10), isoDateInMonth(monthKey, 12 + cl * 4));
+      }
+
+      // 6. Errors notebook
+      const reasons = ['lacuna', 'desatencao', 'tempo', 'interpretacao', 'calculo'];
+      const errCount = 5 + intensity * 3;
+      for (let er = 0; er < errCount; er++) {
+        const erIso = isoDateInMonth(monthKey, 3 + ((er * 3) % 24));
+        const erTs = tsInSaoPaulo(erIso, 20, 15);
+        const resolved = er < errCount - 2 ? 1 : 0;
+        insertError.run(
+          `[demo] Simulado ${monthKey}`,
+          subjectsCycle[er % 4].area,
+          subjectsCycle[er % 4].id,
+          `Tópico ${er + 1} (${monthKey})`,
+          reasons[er % reasons.length],
+          'Questão revisada no modo de demonstração.',
+          'Refeita e compreendida passo a passo.',
+          resolved,
+          resolved,
+          isoDateInMonth(monthKey, 27),
+          erTs,
+          erTs
+        );
+      }
+
+      // 7. Reading & Repertoires
+      const pagesDelta = 48 + intensity * 38;
+      insertBookProg.run(bookId, isoDateInMonth(monthKey, 14), 0, pagesDelta, pagesDelta, 'fisico', `[demo] Leitura ${monthKey}`, nowMs);
+      const hTs = tsInSaoPaulo(isoDateInMonth(monthKey, 14), 21, 0);
+      insertHighlight.run(bookId, 42 + intensity * 12, 'A linguagem molda o acesso à cidadania.', `[demo] Destaque ${monthKey}`, '["cidadania"]', '[]', hTs, hTs);
+      insertRep.run(
+        `Repertório ${monthKey} — Hannah Arendt`,
+        'As Origens do Totalitarismo',
+        'filosofo',
+        'A banalidade do mal ajuda a analisar naturalizações de injustiças sociais.',
+        `[demo] Usar em D1/D2 (${monthKey})`,
+        axisId,
+        bookId,
+        '["filosofia"]',
+        isoDateInMonth(monthKey, 26),
+        hTs,
+        hTs
+      );
+
+      // 8. Planning (tasks & schedule entries)
+      const tTotal = 8 + intensity * 4;
+      for (let t = 0; t < tTotal; t++) {
+        const tIso = isoDateInMonth(monthKey, 2 + ((t * 2) % 25));
+        const done = t < tTotal - 2 ? 1 : 0;
+        insertTask.run(
+          subjectsCycle[t % subjectsCycle.length].id,
+          `[demo] Tarefa ${t + 1} — ${monthKey}`,
+          tIso,
+          '09:00',
+          45,
+          done,
+          done ? tsInSaoPaulo(tIso, 10, 0) : null,
+          'medium',
+          t,
+          nowMs,
+          nowMs
+        );
+        insertSched.run(
+          isoDateInMonth(monthKey, Math.max(1, 2 + ((t * 2) % 25) - 2)),
+          tIso,
+          (t % 6) + 1,
+          `[demo] Bloco ${subjectsCycle[t % subjectsCycle.length].label}`,
+          subjectsCycle[t % subjectsCycle.length].id,
+          done ? 'done' : 'pending',
+          nowMs,
+          nowMs
+        );
+      }
+
+      seededMonths.add(monthKey);
+    });
+
+    db.prepare(
+      'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)'
+    ).run('recapDemoSeededMonths', JSON.stringify(Array.from(seededMonths).sort()), nowMs);
+  });
+
+  tx();
+}
+

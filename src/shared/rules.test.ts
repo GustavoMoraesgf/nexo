@@ -276,9 +276,10 @@ test('ALL_APP_ROUTES_META and DEFAULT_QUICK_DOCK include /estatisticas', () => {
   assert.ok(DEFAULT_QUICK_DOCK.some((r) => r.path === '/estatisticas'));
 });
 
-test('MAX_QUICK_DOCK_ITEMS supports all 27 app routes across full monitor width', () => {
-  assert.equal(MAX_QUICK_DOCK_ITEMS, 27);
-  assert.equal(ALL_APP_ROUTES_META.length, 27);
+test('MAX_QUICK_DOCK_ITEMS supports all 29 app routes across full monitor width', () => {
+  assert.equal(MAX_QUICK_DOCK_ITEMS, 29);
+  assert.equal(ALL_APP_ROUTES_META.length, 29);
+  assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/ruidos' && r.iconKey === 'AudioLines'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/cronograma' && r.iconKey === 'CalendarRange'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/plano' && r.iconKey === 'Compass'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/conteudos' && r.iconKey === 'PieChart'));
@@ -288,6 +289,7 @@ test('MAX_QUICK_DOCK_ITEMS supports all 27 app routes across full monitor width'
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/frentes' && r.iconKey === 'Layers'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/mentor' && r.iconKey === 'Sparkles'));
   assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/como-funciona' && r.iconKey === 'HelpCircle'));
+  assert.ok(ALL_APP_ROUTES_META.some((r) => r.path === '/retrospectivas' && r.label === 'Retrospectivas'));
 });
 
 test('getStudiconForSeconds maps continuous session hours cleanly across levels 1 to 10', () => {
@@ -310,7 +312,7 @@ test('getStudiconForSeconds maps continuous session hours cleanly across levels 
   assert.equal(getStudiconForSeconds(32399).level, 9);
   assert.equal(getStudiconForSeconds(32400).level, 10);
   assert.equal(getStudiconForSeconds(50000).level, 10);
-  assert.equal(getStudiconForSeconds(32400).image, '/studicons/10_784ff136.png');
+  assert.equal(getStudiconForSeconds(32400).image, '/studicons/10_784ff136.webp');
 });
 
 test('computeUniRvEssayScore calculates ANEXO III parts, error brackets, penalty, and elimination rules', () => {

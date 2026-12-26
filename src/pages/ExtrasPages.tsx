@@ -45,6 +45,7 @@ import { ColorPicker } from '../components/ColorPicker';
 import { LiquidDatePicker } from '../components/LiquidDatePicker';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { BackupRestoreSection } from '../components/BackupRestoreSection';
+import { NoiseSettingsSection } from '../components/NoiseSettingsSection';
 import { SegmentedPills, SpringModal, TactileBackButton } from '../components/MotionPrimitives';
 import { useAppStore } from '../stores/useAppStore';
 import { AUTH_PROFILE_COLORS } from '../shared/backend/auth';
@@ -1653,6 +1654,9 @@ export function SettingsPage() {
           </button>
         </div>
       </form>
+
+      {/* Ilha do Nexo e Ruídos */}
+      <NoiseSettingsSection />
 
       {/* Direct Backup Import & Restore inside Settings */}
       <BackupRestoreSection

@@ -417,6 +417,7 @@ export function DashboardPage() {
     isDark,
     updatesPayload,
     setUpdatesModalOpen,
+    currentUser,
   } = useAppStore();
 
   const prefersReduced = useReducedMotion();
@@ -521,7 +522,10 @@ export function DashboardPage() {
     pushToast({ message: `Layout "${preset.name}" aplicado.`, tone: 'success' });
   };
 
+  const dashboardReqIdRef = useRef(0);
+
   const loadDashboard = () => {
+    const reqId = ++dashboardReqIdRef.current;
     setLoading(true);
     setError(null);
     const qs =
@@ -536,6 +540,7 @@ export function DashboardPage() {
       api.get<MentorOverviewPayload>('/mentor/overview').catch(() => null),
     ])
       .then(([dash, subs, mastery, planner, mentorRes]) => {
+        if (reqId !== dashboardReqIdRef.current) return;
         if (!dash || typeof dash !== 'object' || !dash.kpis || !dash.heatmap?.month) {
           throw new Error('Dados do Dashboard incompletos ou inválidos.');
         }
@@ -547,8 +552,12 @@ export function DashboardPage() {
         setSubjects(safeSubs);
         if (safeSubs[0] && !quickSubjectId) setQuickSubjectId(safeSubs[0].id);
       })
-      .catch((err) => setError((err as Error).message))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (reqId === dashboardReqIdRef.current) setError((err as Error).message);
+      })
+      .finally(() => {
+        if (reqId === dashboardReqIdRef.current) setLoading(false);
+      });
   };
 
   useEffect(() => {
@@ -558,6 +567,7 @@ export function DashboardPage() {
   const greetingInput = useMemo<GreetingInputContext | null>(() => {
     if (!data) return null;
     return {
+      userId: currentUser?.id ?? null,
       studentName: typeof settings.studentName === 'string' ? settings.studentName : null,
       todayIso: data.todayIso,
       ddays: ddays.length > 0 ? ddays : data.ddays,
@@ -574,6 +584,7 @@ export function DashboardPage() {
     };
   }, [
     data,
+    currentUser?.id,
     settings.studentName,
     ddays,
     milestoneSummary,
@@ -583,6 +594,7 @@ export function DashboardPage() {
 
   const greetingInputRef = useRef<GreetingInputContext | null>(null);
   greetingInputRef.current = greetingInput;
+  const stickyHolidayGreetingRef = useRef(false);
 
   useEffect(() => {
     if (loading || !greetingInput || !metaLoaded) return;
@@ -590,13 +602,15 @@ export function DashboardPage() {
     if (greetingGeneratedRef.current && lastGreetingNameRef.current === currentName) return;
     greetingGeneratedRef.current = true;
     lastGreetingNameRef.current = currentName;
-    setGreetingText(saudacao(greetingInput, { minIntervalMin: 0 }));
+    const nextText = saudacao(greetingInput, { minIntervalMin: 0 });
+    stickyHolidayGreetingRef.current = /feliz ano novo|feliz 20\d\d/i.test(nextText);
+    setGreetingText(nextText);
   }, [loading, greetingInput, metaLoaded]);
 
   useEffect(() => {
     if (!greetingText) return;
     const id = window.setInterval(() => {
-      if (!greetingInputRef.current) return;
+      if (!greetingInputRef.current || stickyHolidayGreetingRef.current) return;
       setGreetingText(saudacao(greetingInputRef.current, { minIntervalMin: 0 }));
     }, 60_000);
     return () => window.clearInterval(id);

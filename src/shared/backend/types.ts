@@ -59,10 +59,14 @@ export interface BackendPlatform {
   getNetworkInfo(): Promise<{ port: number; localUrls: string[] }>;
   // File uploads & attachments
   readUploadedPayloadBytes(file: UploadedFilePayload): Promise<Uint8Array>;
-  saveUploadedFile(file: UploadedFilePayload, detectedMime: string): Promise<{ storedName: string; size: number }>;
+  saveUploadedFile(
+    file: UploadedFilePayload,
+    detectedMime: string
+  ): Promise<{ storedName: string; size: number; mime?: string }>;
   readStoredFile(storedName: string): Promise<Uint8Array | null>;
   deleteStoredFile(storedName: string): Promise<void>;
   listStoredFiles(): Promise<Array<{ name: string; data: Uint8Array }>>;
+  listStoredFileNames?(): Promise<string[]>;
   clearStoredFiles(): Promise<void>;
   // Backups (.enembackup archives)
   saveBackupArchive(backupDir: string, filename: string, data: Uint8Array): Promise<string>;

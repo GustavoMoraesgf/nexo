@@ -9,6 +9,7 @@ import {
 } from '../../shared/backend/auth';
 import { registerAuthRoutes, type AuthRouteRuntime } from '../../shared/backend/routes/authRoutes';
 import { registerExamsEssaysBackupRoutes } from '../../shared/backend/routes/examsEssaysBackupRoutes';
+import { registerCustomExamRoutes } from '../../shared/backend/routes/customExamRoutes';
 import { registerReadingAndRepertoireRoutes } from '../../shared/backend/routes/readingAndRepertoireRoutes';
 import { registerStatsRoutes } from '../../shared/backend/routes/statsRoutes';
 import { registerStudyAndPlanRoutes } from '../../shared/backend/routes/studyAndPlanRoutes';
@@ -22,6 +23,7 @@ import { registerWeeklyScheduleRoutes } from '../../shared/backend/routes/weekly
 import { registerMentorRoutes } from '../../shared/backend/routes/mentorRoutes';
 import { registerQuestionStreakRoutes } from '../../shared/backend/routes/questionStreakRoutes';
 import { registerQuestionBankRoutes } from '../../shared/backend/routes/questionBankRoutes';
+import { registerRecapRoutes } from '../../shared/backend/routes/recapRoutes';
 import type {
   AppRequest,
   AppResponse,
@@ -347,6 +349,7 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
   registerAuthRoutes(router, authRuntime);
   registerStudyAndPlanRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerExamsEssaysBackupRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerCustomExamRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerStatsRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerYieldRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerReadingAndRepertoireRoutes(router, scopedDbProxy, scopedPlatformProxy);
@@ -359,6 +362,11 @@ export async function createLocalBackend(options: CreateLocalBackendOptions = {}
   registerMentorRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerQuestionStreakRoutes(router, scopedDbProxy, scopedPlatformProxy);
   registerQuestionBankRoutes(router, scopedDbProxy, scopedPlatformProxy);
+  registerRecapRoutes(router, {
+    authDb: authController.db,
+    getCurrentAuth: resolveAuthFromAppReq,
+    getWorkspaceDbIfExists: authRuntime.getWorkspaceDbIfExists,
+  });
 
   async function dispatch(
     method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',

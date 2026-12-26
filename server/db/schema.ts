@@ -28,7 +28,8 @@ export function resolveDataPaths(customBase?: string): DataPaths {
   const dataDir = process.env.ENEM_DATA_DIR || path.join(rootDir, 'data');
   const uploadsDir = path.join(dataDir, 'uploads');
   const logsDir = path.join(dataDir, 'logs');
-  const defaultBackupDir = path.join(rootDir, 'Backups ENEM');
+  // Keep backups inside persistent ENEM_DATA_DIR (e.g. /var/data/backups on Render) so deploys never wipe them.
+  const defaultBackupDir = process.env.ENEM_BACKUP_DIR || path.join(dataDir, 'backups');
   const dbPath = process.env.ENEM_DB_PATH || path.join(dataDir, 'enem.db');
   const authDbPath = path.join(dataDir, 'auth.db');
 
@@ -101,6 +102,28 @@ function openWithRecovery(dbPath: string, logsDir: string): Database.Database {
   }
 }
 
+function prunePreMigrationCopies(logsDir: string, keep = 3) {
+  try {
+    const files = fs
+      .readdirSync(logsDir)
+      .filter((name) => /^enem\.pre-migration-\d+\.db$/.test(name))
+      .map((name) => {
+        const full = path.join(logsDir, name);
+        return { full, mtime: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const stale of files.slice(keep)) {
+      try {
+        fs.unlinkSync(stale.full);
+      } catch {
+        // Ignore individual cleanup failures
+      }
+    }
+  } catch {
+    // Ignore directory read errors
+  }
+}
+
 export function initDatabase(customBase?: string) {
   const paths = resolveDataPaths(customBase);
   const existed = fs.existsSync(paths.dbPath);
@@ -113,6 +136,7 @@ export function initDatabase(customBase?: string) {
     const copyPath = path.join(paths.logsDir, `enem.pre-migration-${Date.now()}.db`);
     try {
       fs.copyFileSync(paths.dbPath, copyPath);
+      prunePreMigrationCopies(paths.logsDir, 3);
     } catch {
       // Ignora falha na copia preventiva se arquivo vazio
     }

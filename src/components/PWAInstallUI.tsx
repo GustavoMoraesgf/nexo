@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import QRCode from 'qrcode';
 import {
   Smartphone,
   Download,
@@ -85,16 +84,27 @@ export function PWAInstallModal({
   }, [open]);
 
   useEffect(() => {
-    if (!selectedUrl) return;
-    QRCode.toString(selectedUrl, {
-      type: 'svg',
-      margin: 1,
-      width: 176,
-      color: { dark: '#1B1B1D', light: '#FFFFFF' },
-    })
-      .then(setQrSvg)
-      .catch(() => setQrSvg(''));
-  }, [selectedUrl]);
+    if (!open || !selectedUrl) return;
+    let cancelled = false;
+    import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toString(selectedUrl, {
+          type: 'svg',
+          margin: 1,
+          width: 176,
+          color: { dark: '#1B1B1D', light: '#FFFFFF' },
+        })
+      )
+      .then((svg) => {
+        if (!cancelled) setQrSvg(svg);
+      })
+      .catch(() => {
+        if (!cancelled) setQrSvg('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, selectedUrl]);
 
   const isLocalhost = /localhost|127\.0\.0\.1/.test(window.location.hostname);
   const candidateUrls = Array.from(

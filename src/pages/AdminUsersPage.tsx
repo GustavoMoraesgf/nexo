@@ -1,26 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bug,
+  Activity,
+  AlertTriangle,
+  BookOpen,
   Check,
-  CheckCheck,
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   Eye,
   EyeOff,
+  FileText,
   Ghost,
+  GraduationCap,
+  History,
   Hourglass,
   KeyRound,
   Laptop,
-  Lightbulb,
+  LayoutGrid,
+  LayoutList,
   LogOut,
   MessageSquare,
   Monitor,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
-  Send,
   ShieldCheck,
   Smartphone,
   Star,
@@ -28,72 +32,60 @@ import {
   Trophy,
   UserPlus,
   Users,
-  Wrench,
+  UserX,
   X,
 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { CountdownPresetsManager } from '../components/CountdownPresetsManager';
+import { RecapAdminPanel } from '../components/RecapAdminPanel';
 import { LiquidSelect } from '../components/LiquidSelect';
 import { SpringModal } from '../components/MotionPrimitives';
 import { UserAvatar } from '../components/UserAvatar';
+import { AdminUserDetailModal } from '../components/admin/AdminUserDetailModal';
+import { AdminGhostsTab } from '../components/admin/AdminGhostsTab';
+import { AdminFeedbacksTab } from '../components/admin/AdminFeedbacksTab';
+import {
+  formatDateTimeBR,
+  formatRelativeTimeBR,
+  formatSiteDuration,
+  getActivityKindMeta,
+  getAuditActionLabel,
+  getPeriodLabel,
+} from '../components/admin/adminFormatters';
 import { AUTH_PROFILE_COLORS, normalizeUsername } from '../shared/backend/auth';
 import { useAppStore } from '../stores/useAppStore';
 import type {
+  AdminAuditLogItem,
   AdminFeedbacksPayload,
   AdminOnlineUserItem,
+  AdminRecentActivityItem,
+  AdminStatsPeriod,
   AdminTopVisitorItem,
   AdminUserRecord,
   AdminUsersPayload,
-  FeedbackCategory,
   FeedbackCommentRecord,
   FeedbackStatus,
   UserFeedbackRecord,
   UserRole,
 } from '../shared/types';
 
-function formatDateTimeBR(ts: number | null): string {
-  if (!ts) return 'Nunca';
-  try {
-    return new Intl.DateTimeFormat('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(ts));
-  } catch {
-    return '—';
-  }
+const RecapStoriesModal = React.lazy(() =>
+  import('../components/RecapStoriesModal').then((m) => ({ default: m.RecapStoriesModal }))
+);
+
+type AdminTabKey = 'overview' | 'users' | 'ghosts' | 'feedbacks' | 'countdowns' | 'recap';
+type UsersStatusFilter = 'ativos' | 'online' | 'inativos30' | 'desativados' | 'admins' | 'todos';
+type UsersSortKey = 'last_seen' | 'site_time' | 'opens' | 'study_hours' | 'essays' | 'exams' | 'name';
+type VisitorSortMode = 'time' | 'opens';
+
+function resolveInitialTab(route: string): AdminTabKey {
+  if (route.includes('tab=feedbacks')) return 'feedbacks';
+  if (route.includes('tab=countdowns')) return 'countdowns';
+  if (route.includes('tab=ghosts')) return 'ghosts';
+  if (route.includes('tab=recap')) return 'recap';
+  if (route.includes('tab=users')) return 'users';
+  return 'overview';
 }
-
-function formatSiteDuration(sec?: number | null): string {
-  const safe = Math.max(0, Math.floor(Number(sec ?? 0)));
-  if (safe === 0) return '0min';
-  if (safe < 60) return `${safe}s`;
-  const totalMin = Math.floor(safe / 60);
-  if (totalMin < 60) return `${totalMin}min`;
-  const h = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
-  return m > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${h}h`;
-}
-
-const FEEDBACK_CATEGORY_META: Record<
-  FeedbackCategory,
-  { label: string; icon: React.ComponentType<{ className?: string }> }
-> = {
-  melhoria: { label: 'Melhoria', icon: Wrench },
-  novo_recurso: { label: 'Novo recurso', icon: Lightbulb },
-  bug: { label: 'Bug / Erro', icon: Bug },
-  outro: { label: 'Outro', icon: MessageSquare },
-};
-
-const FEEDBACK_STATUS_OPTIONS: Array<{ value: FeedbackStatus; label: string }> = [
-  { value: 'novo', label: 'Novo' },
-  { value: 'em_analise', label: 'Em análise' },
-  { value: 'planejado', label: 'Planejado' },
-  { value: 'implementado', label: 'Implementado' },
-  { value: 'arquivado', label: 'Arquivado' },
-];
 
 export function AdminUsersPage() {
   const {
@@ -109,21 +101,17 @@ export function AdminUsersPage() {
     refreshFeedbackNotifications,
   } = useAppStore();
 
-  const initialTab = route.includes('tab=feedbacks')
-    ? 'feedbacks'
-    : route.includes('tab=countdowns')
-      ? 'countdowns'
-      : 'users';
-  const [activeTab, setActiveTab] = useState<'users' | 'feedbacks' | 'countdowns'>(initialTab);
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(() => resolveInitialTab(route));
+  const [previewRecapMonth, setPreviewRecapMonth] = useState<string | null>(null);
+  const [statsPeriod, setStatsPeriod] = useState<AdminStatsPeriod>('30d');
 
   useEffect(() => {
-    if (route.includes('tab=feedbacks')) {
-      setActiveTab('feedbacks');
-    } else if (route.includes('tab=countdowns')) {
-      setActiveTab('countdowns');
-    } else if (route.includes('tab=users')) {
-      setActiveTab('users');
-    }
+    if (route.includes('tab=feedbacks')) setActiveTab('feedbacks');
+    else if (route.includes('tab=countdowns')) setActiveTab('countdowns');
+    else if (route.includes('tab=ghosts')) setActiveTab('ghosts');
+    else if (route.includes('tab=recap')) setActiveTab('recap');
+    else if (route.includes('tab=users')) setActiveTab('users');
+    else if (route.includes('tab=overview')) setActiveTab('overview');
   }, [route]);
 
   const focusedFeedbackId = useMemo(() => {
@@ -132,14 +120,36 @@ export function AdminUsersPage() {
     return Number.isInteger(raw) && raw > 0 ? raw : null;
   }, [route]);
 
+  // Core admin data
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [onlineNow, setOnlineNow] = useState<AdminOnlineUserItem[]>([]);
   const [topVisitors, setTopVisitors] = useState<AdminTopVisitorItem[]>([]);
-  const [showAllVisitors, setShowAllVisitors] = useState(false);
+  const [recentActivity, setRecentActivity] = useState<AdminRecentActivityItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogItem[]>([]);
+  const [summary, setSummary] = useState<AdminUsersPayload['summary']>();
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
 
-  // Admin-only feedbacks inbox state
+  // Overview state
+  const [visitorSort, setVisitorSort] = useState<VisitorSortMode>('time');
+  const [showAllVisitors, setShowAllVisitors] = useState(false);
+  const [activityFilter, setActivityFilter] = useState<'all' | AdminRecentActivityItem['kind']>('all');
+  const [showAuditLogs, setShowAuditLogs] = useState(false);
+
+  // Users tab state
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<UsersStatusFilter>('ativos');
+  const [usersSort, setUsersSort] = useState<UsersSortKey>('last_seen');
+  const [usersViewMode, setUsersViewMode] = useState<'table' | 'cards'>('table');
+
+  // Ghosts tab state
+  const [ghostSelectedIds, setGhostSelectedIds] = useState<number[]>([]);
+  const [deactivateTarget, setDeactivateTarget] = useState<AdminUserRecord | null>(null);
+  const [bulkDeactivateIds, setBulkDeactivateIds] = useState<number[] | null>(null);
+  const [deactivateReason, setDeactivateReason] = useState('Inatividade');
+  const [deactivating, setDeactivating] = useState(false);
+  const [reactivatingId, setReactivatingId] = useState<number | null>(null);
+
+  // Admin feedbacks state
   const [feedbacks, setFeedbacks] = useState<UserFeedbackRecord[]>([]);
   const [feedbackSummary, setFeedbackSummary] = useState<AdminFeedbacksPayload['summary']>({
     total: 0,
@@ -151,8 +161,6 @@ export function AdminUsersPage() {
     unreadNotificationsCount: 0,
   });
   const [loadingFeedbacks, setLoadingFeedbacks] = useState(false);
-  const [feedbackFilter, setFeedbackFilter] = useState<'todos' | FeedbackStatus>('todos');
-  const [feedbackSearch, setFeedbackSearch] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
   const [savingFeedbackId, setSavingFeedbackId] = useState<number | null>(null);
   const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
@@ -160,10 +168,12 @@ export function AdminUsersPage() {
   const [deletingFeedback, setDeletingFeedback] = useState(false);
   const feedbackCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  // Revealed passwords cache: userId -> plaintext password
+  // Detail modal & revealed secrets
+  const [detailUserId, setDetailUserId] = useState<number | null>(null);
   const [revealedSecrets, setRevealedSecrets] = useState<Record<number, string>>({});
   const [revealingId, setRevealingId] = useState<number | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [ghostLoadingId, setGhostLoadingId] = useState<number | null>(null);
 
   // Create modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -195,21 +205,25 @@ export function AdminUsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
   const [deletingUser, setDeletingUser] = useState(false);
 
-  // Sessions detail modal (keeps user grid cards compact)
+  // Sessions detail modal
   const [sessionsTargetUserId, setSessionsTargetUserId] = useState<number | null>(null);
 
   const loadUsers = useCallback(
-    async (silent = false) => {
+    async (silent = false, periodOverride?: AdminStatsPeriod) => {
+      const targetPeriod = periodOverride ?? statsPeriod;
       if (!silent) setLoading(true);
       try {
-        const res = await api.get<AdminUsersPayload>('/admin/users');
+        const res = await api.get<AdminUsersPayload>(`/admin/users?period=${targetPeriod}`);
         setUsers(res.users || []);
         setOnlineNow(res.onlineNow || []);
         setTopVisitors(res.topVisitors || []);
+        setRecentActivity(res.recentActivity || []);
+        setAuditLogs(res.auditLogs || []);
+        setSummary(res.summary);
       } catch (err) {
         if (!silent) {
           pushToast({
-            message: err instanceof ApiError ? err.message : 'Erro ao carregar lista de usuários.',
+            message: err instanceof ApiError ? err.message : 'Erro ao carregar dados administrativos.',
             tone: 'error',
           });
         }
@@ -217,7 +231,7 @@ export function AdminUsersPage() {
         if (!silent) setLoading(false);
       }
     },
-    [pushToast]
+    [pushToast, statsPeriod]
   );
 
   const loadFeedbacks = useCallback(
@@ -225,11 +239,8 @@ export function AdminUsersPage() {
       if (!silent) setLoadingFeedbacks(true);
       try {
         const res = await api.get<AdminFeedbacksPayload>('/admin/feedbacks');
-        const items = res.feedbacks || [];
-        setFeedbacks(items);
-        if (res.summary) {
-          setFeedbackSummary(res.summary);
-        }
+        setFeedbacks(res.feedbacks || []);
+        if (res.summary) setFeedbackSummary(res.summary);
       } catch (err) {
         if (!silent) {
           pushToast({
@@ -246,9 +257,13 @@ export function AdminUsersPage() {
 
   useEffect(() => {
     if (currentUser?.role !== 'admin') return;
-    void loadUsers();
+    void loadUsers(false, statsPeriod);
+  }, [currentUser?.role, statsPeriod, loadUsers]);
+
+  useEffect(() => {
+    if (currentUser?.role !== 'admin') return;
     void loadFeedbacks();
-  }, [currentUser?.role, loadUsers, loadFeedbacks]);
+  }, [currentUser?.role, loadFeedbacks]);
 
   useEffect(() => {
     if (currentUser?.role !== 'admin' || feedbacksVersion === 0) return;
@@ -258,13 +273,11 @@ export function AdminUsersPage() {
   useEffect(() => {
     if (activeTab !== 'feedbacks' || !focusedFeedbackId || loadingFeedbacks) return;
     const el = feedbackCardRefs.current[focusedFeedbackId];
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [activeTab, focusedFeedbackId, loadingFeedbacks, feedbacks.length]);
 
   useEffect(() => {
-    if (currentUser?.role !== 'admin' || activeTab !== 'users') return;
+    if (currentUser?.role !== 'admin' || (activeTab !== 'overview' && activeTab !== 'users')) return;
     const id = window.setInterval(() => {
       if (typeof document === 'undefined' || !document.hidden) {
         void loadUsers(true);
@@ -273,37 +286,120 @@ export function AdminUsersPage() {
     return () => window.clearInterval(id);
   }, [currentUser?.role, activeTab, loadUsers]);
 
-  const filteredUsers = useMemo(() => {
+  const computedSummary = useMemo(() => {
+    if (summary) return summary;
+    const active = users.filter((u) => !u.disabled_at);
+    const disabled = users.filter((u) => Boolean(u.disabled_at));
+    const inactive30 = active.filter((u) => u.role !== 'admin' && (u.inactive_days ?? 9999) >= 30);
+    return {
+      activeUsersCount: active.length,
+      disabledUsersCount: disabled.length,
+      inactive30dCount: inactive30.length,
+      onlineCount: onlineNow.length,
+      periodSiteTimeSec: active.reduce((acc, u) => acc + (u.period_site_time_sec ?? u.total_site_time_sec ?? 0), 0),
+      periodOpenCount: active.reduce((acc, u) => acc + (u.period_open_count ?? u.access_count ?? 0), 0),
+      totalStudyHours: Number(active.reduce((acc, u) => acc + (u.stats.studyHours || 0), 0).toFixed(1)),
+      recentStudyHours: Number(active.reduce((acc, u) => acc + (u.stats.recentStudyHours || 0), 0).toFixed(1)),
+      recentEssaysCount: active.reduce((acc, u) => acc + (u.stats.recentEssaysCount || 0), 0),
+      recentExamsCount: active.reduce((acc, u) => acc + (u.stats.recentExamsCount || 0), 0),
+      recentQuestionsCount: active.reduce((acc, u) => acc + (u.stats.recentQuestionsCount || 0), 0),
+    };
+  }, [summary, users, onlineNow.length]);
+
+  const sortedTopVisitors = useMemo(() => {
+    const list = [...topVisitors];
+    list.sort((a, b) => {
+      if (visitorSort === 'opens') {
+        const oa = a.open_count ?? a.access_count ?? 0;
+        const ob = b.open_count ?? b.access_count ?? 0;
+        if (ob !== oa) return ob - oa;
+        return (b.total_site_time_sec ?? 0) - (a.total_site_time_sec ?? 0);
+      }
+      const ta = a.total_site_time_sec ?? 0;
+      const tb = b.total_site_time_sec ?? 0;
+      if (tb !== ta) return tb - ta;
+      return (b.open_count ?? b.access_count ?? 0) - (a.open_count ?? a.access_count ?? 0);
+    });
+    return list;
+  }, [topVisitors, visitorSort]);
+
+  const maxVisitorMetric = useMemo(() => {
+    let max = 1;
+    for (const v of sortedTopVisitors) {
+      const val =
+        visitorSort === 'opens'
+          ? v.open_count ?? v.access_count ?? 0
+          : v.total_site_time_sec ?? 0;
+      if (val > max) max = val;
+    }
+    return max;
+  }, [sortedTopVisitors, visitorSort]);
+
+  const filteredActivity = useMemo(() => {
+    if (activityFilter === 'all') return recentActivity;
+    return recentActivity.filter((item) => item.kind === activityFilter);
+  }, [recentActivity, activityFilter]);
+
+  const statusCounts = useMemo(() => {
+    const ativos = users.filter((u) => !u.disabled_at).length;
+    const online = users.filter((u) => !u.disabled_at && u.is_online).length;
+    const inativos30 = users.filter(
+      (u) => !u.disabled_at && u.role !== 'admin' && (u.inactive_days ?? (!u.last_seen_at && !u.last_login_at ? 9999 : 0)) >= 30
+    ).length;
+    const desativados = users.filter((u) => Boolean(u.disabled_at)).length;
+    const admins = users.filter((u) => u.role === 'admin' && !u.disabled_at).length;
+    return { ativos, online, inativos30, desativados, admins, todos: users.length };
+  }, [users]);
+
+  const filteredAndSortedUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return users;
-    return users.filter((u) => {
+    const filtered = users.filter((u) => {
+      if (statusFilter === 'ativos' && u.disabled_at) return false;
+      if (statusFilter === 'online' && (!u.is_online || u.disabled_at)) return false;
+      if (statusFilter === 'inativos30') {
+        const never = !u.last_seen_at && !u.last_login_at;
+        if (u.disabled_at || u.role === 'admin' || (u.inactive_days ?? (never ? 9999 : 0)) < 30) return false;
+      }
+      if (statusFilter === 'desativados' && !u.disabled_at) return false;
+      if (statusFilter === 'admins' && (u.role !== 'admin' || u.disabled_at)) return false;
+
+      if (!q) return true;
       const haystack = `${u.display_name} ${u.username} ${u.bio || ''} ${u.last_ip || ''} ${u.last_device || ''}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [users, search]);
 
-  const totals = useMemo(() => {
-    let sessionsCount = 0;
-    let totalStudyHours = 0;
-    let totalSiteTimeSec = 0;
-    for (const u of users) {
-      sessionsCount += u.sessions.length;
-      totalStudyHours += u.stats.studyHours || 0;
-      totalSiteTimeSec += Math.max(0, Number(u.total_site_time_sec ?? 0));
-    }
-    return {
-      usersCount: users.length,
-      sessionsCount,
-      totalStudyHours: Number(totalStudyHours.toFixed(1)),
-      totalSiteTimeSec,
-    };
-  }, [users]);
+    return [...filtered].sort((a, b) => {
+      switch (usersSort) {
+        case 'site_time':
+          return (b.period_site_time_sec ?? b.total_site_time_sec ?? 0) - (a.period_site_time_sec ?? a.total_site_time_sec ?? 0);
+        case 'opens':
+          return (b.period_open_count ?? b.access_count ?? 0) - (a.period_open_count ?? a.access_count ?? 0);
+        case 'study_hours':
+          return (b.stats.studyHours || 0) - (a.stats.studyHours || 0);
+        case 'essays':
+          return (b.stats.essaysCount || 0) - (a.stats.essaysCount || 0);
+        case 'exams':
+          return (b.stats.examsCount || 0) - (a.stats.examsCount || 0);
+        case 'name':
+          return a.display_name.localeCompare(b.display_name, 'pt-BR');
+        case 'last_seen':
+        default:
+          return (b.last_seen_at || b.last_login_at || 0) - (a.last_seen_at || a.last_login_at || 0);
+      }
+    });
+  }, [users, search, statusFilter, usersSort]);
+
+  const detailUser = useMemo(
+    () => (detailUserId ? users.find((u) => u.id === detailUserId) ?? null : null),
+    [detailUserId, users]
+  );
 
   const sessionsModalUser = useMemo(
     () => (sessionsTargetUserId ? users.find((u) => u.id === sessionsTargetUserId) ?? null : null),
     [sessionsTargetUserId, users]
   );
 
+  // Action handlers
   const handleToggleReveal = async (user: AdminUserRecord) => {
     if (revealedSecrets[user.id] !== undefined) {
       setRevealedSecrets((prev) => {
@@ -337,16 +433,12 @@ export function AdminUsersPage() {
     }
   };
 
-  const [ghostLoadingId, setGhostLoadingId] = useState<number | null>(null);
   const handleGhostEnter = async (user: AdminUserRecord) => {
     setGhostLoadingId(user.id);
     try {
       await impersonateUser(user.id);
       navigate('/');
-      pushToast({
-        message: `Visualizando ${user.display_name} em modo fantasma.`,
-        tone: 'info',
-      });
+      pushToast({ message: `Visualizando ${user.display_name} em modo fantasma.`, tone: 'info' });
     } catch (err) {
       pushToast({
         message: err instanceof ApiError ? err.message : 'Não foi possível entrar neste perfil.',
@@ -354,6 +446,63 @@ export function AdminUsersPage() {
       });
     } finally {
       setGhostLoadingId(null);
+    }
+  };
+
+  const handleConfirmDeactivate = async () => {
+    setDeactivating(true);
+    try {
+      if (deactivateTarget) {
+        await api.post(`/admin/users/${deactivateTarget.id}/deactivate`, {
+          reason: deactivateReason.trim() || 'Inatividade',
+        });
+        pushToast({
+          message: `Conta @${deactivateTarget.username} desativada. Dados preservados para reativação.`,
+          tone: 'info',
+        });
+        setDeactivateTarget(null);
+        setDetailUserId((prev) => (prev === deactivateTarget.id ? null : prev));
+      } else if (bulkDeactivateIds && bulkDeactivateIds.length > 0) {
+        const res = await api.post<{ ok: boolean; deactivatedCount?: number }>(
+          '/admin/users/bulk-deactivate',
+          {
+            userIds: bulkDeactivateIds,
+            reason: deactivateReason.trim() || 'Inatividade (lote)',
+          }
+        );
+        pushToast({
+          message: `${res.deactivatedCount ?? bulkDeactivateIds.length} conta(s) desativada(s) com segurança.`,
+          tone: 'info',
+        });
+        setBulkDeactivateIds(null);
+        setGhostSelectedIds([]);
+      }
+      await loadUsers(true);
+      await refreshAuth();
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao desativar conta(s).',
+        tone: 'error',
+      });
+    } finally {
+      setDeactivating(false);
+    }
+  };
+
+  const handleReactivateUser = async (user: AdminUserRecord) => {
+    setReactivatingId(user.id);
+    try {
+      await api.post(`/admin/users/${user.id}/reactivate`);
+      pushToast({ message: `Conta @${user.username} reativada!`, tone: 'success' });
+      await loadUsers(true);
+      await refreshAuth();
+    } catch (err) {
+      pushToast({
+        message: err instanceof ApiError ? err.message : 'Erro ao reativar conta.',
+        tone: 'error',
+      });
+    } finally {
+      setReactivatingId(null);
     }
   };
 
@@ -478,6 +627,7 @@ export function AdminUsersPage() {
     setDeletingUser(true);
     try {
       await api.del(`/admin/users/${deleteTarget.id}`);
+      if (detailUserId === deleteTarget.id) setDetailUserId(null);
       setDeleteTarget(null);
       pushToast({ message: 'Usuário removido e sessões encerradas.', tone: 'info' });
       await loadUsers();
@@ -492,28 +642,13 @@ export function AdminUsersPage() {
     }
   };
 
-  const filteredFeedbacks = useMemo(() => {
-    const q = feedbackSearch.trim().toLowerCase();
-    return feedbacks.filter((fb) => {
-      if (feedbackFilter !== 'todos' && fb.status !== feedbackFilter) return false;
-      if (!q) return true;
-      const commentsText = (fb.comments || []).map((c) => c.body).join(' ');
-      const haystack = `${fb.title} ${fb.message} ${fb.display_name} ${fb.username} ${fb.page_context || ''} ${fb.admin_reply || ''} ${commentsText}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [feedbacks, feedbackFilter, feedbackSearch]);
-
-  const handleUpdateFeedback = async (
-    feedbackId: number,
-    patch: { status?: FeedbackStatus; adminReply?: string | null },
-    successMessage: string
-  ) => {
+  const handleUpdateFeedbackStatus = async (feedbackId: number, status: FeedbackStatus) => {
     setSavingFeedbackId(feedbackId);
     try {
-      await api.patch<{ feedback: UserFeedbackRecord | null }>(`/admin/feedbacks/${feedbackId}`, patch);
+      await api.patch<{ feedback: UserFeedbackRecord | null }>(`/admin/feedbacks/${feedbackId}`, { status });
       void markFeedbackNotificationsRead({ feedbackId, scope: 'admin' });
       void refreshFeedbackNotifications();
-      pushToast({ message: successMessage, tone: 'success' });
+      pushToast({ message: 'Status atualizado e usuário notificado.', tone: 'success' });
       await loadFeedbacks(true);
     } catch (err) {
       pushToast({
@@ -612,7 +747,7 @@ export function AdminUsersPage() {
         <ShieldCheck className="w-10 h-10 text-[var(--semantic-error)] mx-auto" />
         <h1 className="text-lg font-display font-bold">Acesso restrito ao administrador</h1>
         <p className="text-xs text-[var(--text-secondary)]">
-          Somente o perfil administrador pode visualizar usuários, senhas e dispositivos conectados.
+          Somente o perfil administrador pode visualizar usuários, estatísticas e dispositivos conectados.
         </p>
         <button
           type="button"
@@ -625,28 +760,56 @@ export function AdminUsersPage() {
     );
   }
 
+  const periodOptions: Array<{ key: AdminStatsPeriod; label: string }> = [
+    { key: '7d', label: '7 dias' },
+    { key: '30d', label: '30 dias' },
+    { key: 'all', label: 'Todo período' },
+  ];
+
+  const isDeactivateModalOpen = Boolean(deactivateTarget) || Boolean(bulkDeactivateIds && bulkDeactivateIds.length > 0);
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="rounded-[22px] liquid-glass p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-1">
+    <div className="space-y-5">
+      {/* Compact Header + Global Period Switcher */}
+      <div className="rounded-[22px] liquid-glass p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-[var(--border-hairline)]">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-[var(--accent)]" />
-            <h1 className="text-xl font-display font-bold">Administração de Perfis & Acessos</h1>
+            <ShieldCheck className="w-5 h-5 text-[var(--accent)] shrink-0" />
+            <h1 className="text-xl font-display font-bold truncate">Central de Administração</h1>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
-            Gerencie usuários, acompanhe estatísticas individuais, visualize senhas de perfis comuns e controle dispositivos e IPs conectados.
+            Presença real, produção de estudos, limpeza de contas inativas e feedbacks em um só lugar.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Global period segmented control */}
+          <div className="inline-flex items-center p-1 rounded-full bg-[var(--surface-2)]/80 border border-[var(--border-hairline)]">
+            {periodOptions.map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setStatsPeriod(opt.key)}
+                className={`px-3 py-1 rounded-full text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
+                  statsPeriod === opt.key
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={() => navigate('/ranking')}
-            className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
+            className="px-3 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
           >
-            <Trophy className="w-3.5 h-3.5 text-[var(--accent)]" /> Ver Ranking
+            <Trophy className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span className="hidden sm:inline">Ranking</span>
           </button>
+
           <button
             type="button"
             onClick={() => {
@@ -654,813 +817,1003 @@ export function AdminUsersPage() {
               void loadFeedbacks();
             }}
             disabled={loading || loadingFeedbacks}
-            className="px-3.5 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5"
+            title="Atualizar dados"
+            className="p-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading || loadingFeedbacks ? 'animate-spin' : ''}`} /> Atualizar
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || loadingFeedbacks ? 'animate-spin' : ''}`} />
           </button>
+
           <button
             type="button"
             onClick={openCreateModal}
-            className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shadow"
+            className="px-3.5 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold inline-flex items-center gap-1.5 shadow whitespace-nowrap"
           >
-            <UserPlus className="w-4 h-4" /> Adicionar usuário
+            <UserPlus className="w-3.5 h-3.5" /> Novo usuário
           </button>
         </div>
       </div>
 
-      {/* Admin Tabs: Perfis & Acessos | Feedbacks dos Usuários */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('users')}
-          className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 border transition-colors ${
-            activeTab === 'users'
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
-              : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Perfis & Acessos</span>
-          <span className="font-mono-tabular opacity-80">({totals.usersCount})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('feedbacks')}
-          className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 border transition-colors ${
-            activeTab === 'feedbacks'
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
-              : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          <span>Feedbacks dos Usuários</span>
-          {(feedbackSummary.unreadNotificationsCount ?? 0) > 0 ? (
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
-                activeTab === 'feedbacks'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          {
+            key: 'overview' as AdminTabKey,
+            label: 'Visão Geral',
+            icon: Activity,
+          },
+          {
+            key: 'users' as AdminTabKey,
+            label: 'Perfis',
+            icon: Users,
+            badge: String(statusCounts.ativos),
+          },
+          {
+            key: 'ghosts' as AdminTabKey,
+            label: 'Fantasmas & Inativos',
+            icon: UserX,
+            badge: computedSummary.inactive30dCount > 0 ? String(computedSummary.inactive30dCount) : undefined,
+            badgeTone: 'warn' as const,
+          },
+          {
+            key: 'feedbacks' as AdminTabKey,
+            label: 'Feedbacks',
+            icon: MessageSquare,
+            badge:
+              (feedbackSummary.unreadNotificationsCount ?? 0) > 0
+                ? `${feedbackSummary.unreadNotificationsCount} nova${(feedbackSummary.unreadNotificationsCount ?? 0) > 1 ? 's' : ''}`
+                : feedbackSummary.newCount > 0
+                  ? `${feedbackSummary.newCount} novo${feedbackSummary.newCount > 1 ? 's' : ''}`
+                  : String(feedbackSummary.total),
+            badgeTone:
+              (feedbackSummary.unreadNotificationsCount ?? 0) > 0 || feedbackSummary.newCount > 0
+                ? ('accent' as const)
+                : undefined,
+          },
+          {
+            key: 'countdowns' as AdminTabKey,
+            label: 'Contagens / Prefixos',
+            icon: Hourglass,
+          },
+          {
+            key: 'recap' as AdminTabKey,
+            label: 'Retrospectiva (Teste)',
+            icon: Star,
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveTab(tab.key)}
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
+                  : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {feedbackSummary.unreadNotificationsCount} não lida{(feedbackSummary.unreadNotificationsCount ?? 0) > 1 ? 's' : ''}
-            </span>
-          ) : feedbackSummary.newCount > 0 ? (
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
-                activeTab === 'feedbacks'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              }`}
-            >
-              {feedbackSummary.newCount} novo{feedbackSummary.newCount > 1 ? 's' : ''}
-            </span>
-          ) : (
-            <span className="font-mono-tabular opacity-80">({feedbackSummary.total})</span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('countdowns')}
-          className={`px-4 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-2 border transition-colors ${
-            activeTab === 'countdowns'
-              ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-transparent shadow-sm'
-              : 'liquid-glass border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Hourglass className="w-3.5 h-3.5" />
-          <span>Contagens / Prefixos</span>
-        </button>
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+              {tab.badge && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono-tabular font-bold ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : tab.badgeTone === 'warn'
+                        ? 'bg-amber-500/18 text-amber-400'
+                        : tab.badgeTone === 'accent'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'opacity-70'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </div>
 
-      {activeTab === 'countdowns' ? (
-        <div className="rounded-[24px] liquid-glass p-5 sm:p-6 border border-[var(--border-hairline)]">
-          <CountdownPresetsManager />
-        </div>
-      ) : activeTab === 'users' ? (
-        <>
-      {/* Live Presence (Computador / Celular) & Top Visitors Spotlight */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  onlineNow.length > 0 ? 'bg-[var(--semantic-success)] animate-pulse' : 'bg-[var(--text-tertiary)]/50'
-                }`}
-              />
-              <h2 className="text-sm font-display font-bold truncate">
-                Com o site aberto agora
-              </h2>
-            </div>
-            <span className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
-              {onlineNow.length} {onlineNow.length === 1 ? 'online' : 'online'}
-            </span>
-          </div>
-
-          {onlineNow.length === 0 ? (
-            <p className="text-xs text-[var(--text-tertiary)]">
-              Nenhuma sessão ativa detectada nos últimos segundos.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {onlineNow.map((item) => (
-                <div
-                  key={item.user_id}
-                  className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] px-3 py-2.5 flex items-center justify-between gap-2.5"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative shrink-0">
-                      <UserAvatar
-                        displayName={item.display_name}
-                        color={item.avatar_color}
-                        avatarUrl={item.avatar_url}
-                        size="md"
-                      />
-                      <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">{item.display_name}</div>
-                      <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
-                        @{item.username} · {formatSiteDuration(item.total_site_time_sec)} no site
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
-                    {item.device_types.includes('desktop') && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10.5px] font-medium text-[var(--text-primary)]">
-                        <Monitor className="w-3 h-3 text-[var(--accent)]" />
-                        <span>Computador</span>
-                      </span>
-                    )}
-                    {item.device_types.includes('mobile') && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10.5px] font-medium text-[var(--text-primary)]">
-                        <Smartphone className="w-3 h-3 text-[var(--accent)]" />
-                        <span>Celular</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="lg:col-span-5 rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Trophy className="w-4 h-4 text-[var(--accent)] shrink-0" />
-              <h2 className="text-sm font-display font-bold truncate">Quem mais acessa o site</h2>
-            </div>
-            <span className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular shrink-0">
-              {topVisitors.length > 0 ? `${topVisitors.length} usuário${topVisitors.length === 1 ? '' : 's'}` : 'Acessos & tempo no site'}
-            </span>
-          </div>
-
-          {topVisitors.length === 0 ? (
-            <p className="text-xs text-[var(--text-tertiary)]">
-              Os acessos e tempo conectado começam a ser contabilizados assim que os usuários abrem o site.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              <div className={`space-y-2 ${showAllVisitors && topVisitors.length > 5 ? 'max-h-[420px] overflow-y-auto pr-1' : ''}`}>
-                {(showAllVisitors ? topVisitors : topVisitors.slice(0, 5)).map((v, idx) => (
-                  <div
-                    key={v.user_id}
-                    className={`rounded-xl px-3 py-2 flex items-center justify-between gap-2.5 border ${
-                      idx === 0
-                        ? 'bg-[var(--accent-soft)]/45 border-[var(--accent)]/35'
-                        : 'bg-[var(--surface-2)]/60 border-[var(--border-hairline)]/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-xs font-mono-tabular font-bold text-[var(--text-tertiary)] w-5 shrink-0">
-                        {idx + 1}º
-                      </span>
-                      <UserAvatar
-                        displayName={v.display_name}
-                        color={v.avatar_color}
-                        avatarUrl={v.avatar_url}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold truncate">{v.display_name}</div>
-                        <div className="text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular flex items-center gap-2">
-                          <span className="inline-flex items-center gap-0.5">
-                            <Monitor className="w-3 h-3" /> {v.desktop_access_count}
-                          </span>
-                          <span className="inline-flex items-center gap-0.5">
-                            <Smartphone className="w-3 h-3" /> {v.mobile_access_count}
-                          </span>
-                          {v.is_online && <span className="text-[var(--semantic-success)] font-semibold">· online</span>}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="text-right font-mono-tabular shrink-0">
-                      <div className="text-xs font-bold text-[var(--text-primary)]">
-                        {v.access_count} {v.access_count === 1 ? 'acesso' : 'acessos'}
-                      </div>
-                      <div className="text-[10.5px] text-[var(--accent)] font-semibold">
-                        {formatSiteDuration(v.total_site_time_sec)} no site
-                      </div>
-                    </div>
-                  </div>
-                ))}
+      {/* ================= TAB: VISÃO GERAL ================= */}
+      {activeTab === 'overview' && (
+        <div className="space-y-5">
+          {/* 6 KPI Tiles */}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            <div className="rounded-[20px] liquid-glass p-4 border border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Online agora</span>
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    onlineNow.length > 0 ? 'bg-[var(--semantic-success)] animate-pulse' : 'bg-[var(--text-tertiary)]/50'
+                  }`}
+                />
               </div>
+              <div className="text-2xl font-mono-tabular font-bold mt-1">{onlineNow.length}</div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">
+                de {computedSummary.activeUsersCount} ativos
+              </div>
+            </div>
 
-              {topVisitors.length > 5 && (
-                <div className="pt-2 border-t border-[var(--border-hairline)]/60 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-tertiary)] font-mono-tabular">
-                    {showAllVisitors
-                      ? `Mostrando todos os ${topVisitors.length} usuários`
-                      : `Mostrando Top 5 de ${topVisitors.length} usuários`}
-                  </span>
+            <div className="rounded-[20px] liquid-glass p-4 border border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Tempo aberto</span>
+                <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
+              </div>
+              <div className="text-2xl font-mono-tabular font-bold mt-1">
+                {formatSiteDuration(computedSummary.periodSiteTimeSec)}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">
+                {getPeriodLabel(statsPeriod)}
+              </div>
+            </div>
+
+            <div className="rounded-[20px] liquid-glass p-4 border border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Aberturas reais</span>
+                <Monitor className="w-3.5 h-3.5 text-sky-400" />
+              </div>
+              <div className="text-2xl font-mono-tabular font-bold mt-1">
+                {computedSummary.periodOpenCount}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">
+                sem contar logins
+              </div>
+            </div>
+
+            <div className="rounded-[20px] liquid-glass p-4 border border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Horas estudadas</span>
+                <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+              </div>
+              <div className="text-2xl font-mono-tabular font-bold mt-1">
+                {computedSummary.recentStudyHours}h
+              </div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5 font-mono-tabular">
+                Total geral: {computedSummary.totalStudyHours}h
+              </div>
+            </div>
+
+            <div className="rounded-[20px] liquid-glass p-4 border border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Produção</span>
+                <FileText className="w-3.5 h-3.5 text-violet-400" />
+              </div>
+              <div className="text-2xl font-mono-tabular font-bold mt-1">
+                {computedSummary.recentEssaysCount + computedSummary.recentExamsCount}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5 font-mono-tabular">
+                {computedSummary.recentEssaysCount} red. · {computedSummary.recentExamsCount} sim. · {computedSummary.recentQuestionsCount} q.
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('ghosts')}
+              className={`rounded-[20px] liquid-glass p-4 border text-left transition-colors ${
+                computedSummary.inactive30dCount > 0
+                  ? 'border-amber-500/35 hover:border-amber-400'
+                  : 'border-[var(--border-hairline)] hover:border-[var(--accent)]'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+                <span>Inativos +30d</span>
+                <AlertTriangle
+                  className={`w-3.5 h-3.5 ${
+                    computedSummary.inactive30dCount > 0 ? 'text-amber-400' : 'text-[var(--text-tertiary)]'
+                  }`}
+                />
+              </div>
+              <div
+                className={`text-2xl font-mono-tabular font-bold mt-1 ${
+                  computedSummary.inactive30dCount > 0 ? 'text-amber-400' : ''
+                }`}
+              >
+                {computedSummary.inactive30dCount}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-tertiary)] mt-0.5">
+                {computedSummary.disabledUsersCount} desativada{computedSummary.disabledUsersCount === 1 ? '' : 's'} →
+              </div>
+            </button>
+          </div>
+
+          {/* Main 2-col Analytics Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Quem mais acessa o site (Tempo real / Aberturas distintas) */}
+            <div className="lg:col-span-7 rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3.5 border border-[var(--border-hairline)]">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Trophy className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                    <h2 className="text-sm font-display font-bold truncate">Quem mais acessa o site</h2>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-tertiary)]">
+                    Medido pelo tempo real com a aba aberta e aberturas distintas (pausa &gt; 15 min), não por logins.
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] shrink-0">
                   <button
                     type="button"
-                    onClick={() => setShowAllVisitors((prev) => !prev)}
-                    aria-expanded={showAllVisitors}
-                    className="px-3 py-1.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    onClick={() => setVisitorSort('time')}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                      visitorSort === 'time'
+                        ? 'bg-[var(--surface-1)] text-[var(--text-primary)] shadow-sm'
+                        : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
-                    {showAllVisitors ? (
-                      <>
-                        <ChevronUp className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Recolher para Top 5</span>
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Ver todos ({topVisitors.length})</span>
-                      </>
-                    )}
+                    Tempo aberto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisitorSort('opens')}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                      visitorSort === 'opens'
+                        ? 'bg-[var(--surface-1)] text-[var(--text-primary)] shadow-sm'
+                        : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    Vezes que abriu
                   </button>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
+              </div>
 
-      {/* KPI Summary */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs text-[var(--text-secondary)]">Perfis cadastrados</div>
-            <div className="text-2xl font-mono-tabular font-bold mt-1">{totals.usersCount}</div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-            <Users className="w-5 h-5" />
-          </div>
-        </div>
-        <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs text-[var(--text-secondary)]">Sessões / IPs ativos</div>
-            <div className="text-2xl font-mono-tabular font-bold mt-1">{totals.sessionsCount}</div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-            <Laptop className="w-5 h-5" />
-          </div>
-        </div>
-        <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs text-[var(--text-secondary)]">Tempo no site (todos)</div>
-            <div className="text-2xl font-mono-tabular font-bold mt-1">
-              {formatSiteDuration(totals.totalSiteTimeSec)}
-            </div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-            <Clock className="w-5 h-5" />
-          </div>
-        </div>
-        <div className="rounded-[20px] liquid-glass p-4 flex items-center justify-between gap-3">
-          <div>
-            <div className="text-xs text-[var(--text-secondary)]">Horas estudadas (todos)</div>
-            <div className="text-2xl font-mono-tabular font-bold mt-1">{totals.totalStudyHours}h</div>
-          </div>
-          <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
+              {sortedTopVisitors.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[var(--text-tertiary)]">
+                  Sem registros de presença em {getPeriodLabel(statsPeriod).toLowerCase()}.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div
+                    className={`space-y-2 ${
+                      showAllVisitors && sortedTopVisitors.length > 6 ? 'max-h-[420px] overflow-y-auto pr-1' : ''
+                    }`}
+                  >
+                    {(showAllVisitors ? sortedTopVisitors : sortedTopVisitors.slice(0, 6)).map((v, idx) => {
+                      const openCount = v.open_count ?? v.access_count ?? 0;
+                      const pcOpens = v.desktop_open_count ?? v.desktop_access_count ?? 0;
+                      const celOpens = v.mobile_open_count ?? v.mobile_access_count ?? 0;
+                      const timeSec = v.total_site_time_sec ?? 0;
+                      const rawMetric = visitorSort === 'opens' ? openCount : timeSec;
+                      const pct = Math.max(4, Math.round((rawMetric / maxVisitorMetric) * 100));
 
-      {/* Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full max-w-md">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por nome, @usuário, IP ou navegador..."
-            className="w-full pl-10 pr-4 py-2.5 rounded-full liquid-glass text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          />
-        </div>
-        <span className="text-xs font-mono-tabular text-[var(--text-tertiary)]">
-          Exibindo {filteredUsers.length} de {users.length} perfis
-        </span>
-      </div>
-
-      {/* Compact Responsive 2–3 Column User Grid */}
-      {loading && users.length === 0 ? (
-        <div className="rounded-[20px] liquid-glass p-10 text-center text-xs text-[var(--text-secondary)]">
-          Carregando perfis...
-        </div>
-      ) : filteredUsers.length === 0 ? (
-        <div className="rounded-[20px] liquid-glass p-10 text-center text-xs text-[var(--text-secondary)]">
-          Nenhum perfil encontrado para essa busca.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-stretch">
-          {filteredUsers.map((u) => {
-            const isSelf = u.id === currentUser.id;
-            const revealed = revealedSecrets[u.id];
-            return (
-              <div
-                key={u.id}
-                className="rounded-[22px] liquid-glass p-4 sm:p-5 flex flex-col justify-between gap-3.5 border border-[var(--border-hairline)]"
-              >
-                <div className="space-y-3">
-                  {/* Card Header: Identity & Status */}
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="relative shrink-0">
-                        <UserAvatar
-                          displayName={u.display_name}
-                          color={u.avatar_color}
-                          avatarUrl={u.avatar_url}
-                          size="md"
-                          rounded="2xl"
-                          className="w-11 h-11 text-sm"
-                        />
-                        {u.is_online && (
-                          <span
-                            title="Site aberto agora"
-                            className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]"
-                          />
-                        )}
-                      </div>
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h2 className="text-sm font-display font-bold truncate max-w-[160px]">{u.display_name}</h2>
-                          {isSelf && (
-                            <span className="text-[10.5px] font-semibold text-[var(--semantic-success)]">· Você</span>
-                          )}
-                        </div>
-                        <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
-                          @{u.username} ·{' '}
-                          {u.role === 'admin' ? (
-                            <span className="text-[var(--accent)] font-semibold">Admin</span>
-                          ) : (
-                            <span>Usuário</span>
-                          )}
-                          {u.is_online && (
-                            <span className="text-[var(--semantic-success)] font-semibold">
-                              {' '}
-                              · Online ({u.online_device_types?.includes('mobile') && !u.online_device_types?.includes('desktop')
-                                ? 'Celular'
-                                : u.online_device_types?.includes('desktop') && u.online_device_types?.includes('mobile')
-                                  ? 'PC+Cel'
-                                  : 'PC'})
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setSessionsTargetUserId(u.id)}
-                      title="Ver sessões e dispositivos"
-                      className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-mono-tabular font-medium inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                    >
-                      <Laptop className="w-3 h-3 text-[var(--accent)]" />
-                      <span>{u.sessions.length}</span>
-                    </button>
+                      return (
+                        <button
+                          key={v.user_id}
+                          type="button"
+                          onClick={() => setDetailUserId(v.user_id)}
+                          className={`w-full text-left rounded-xl p-2.5 border transition-colors hover:border-[var(--accent)]/60 space-y-1.5 ${
+                            idx === 0
+                              ? 'bg-[var(--accent-soft)]/35 border-[var(--accent)]/30'
+                              : 'bg-[var(--surface-2)]/50 border-[var(--border-hairline)]/80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="text-xs font-mono-tabular font-bold text-[var(--text-tertiary)] w-5 shrink-0">
+                                {idx + 1}º
+                              </span>
+                              <UserAvatar
+                                displayName={v.display_name}
+                                color={v.avatar_color}
+                                avatarUrl={v.avatar_url}
+                                size="sm"
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                                  <span>{v.display_name}</span>
+                                  {v.is_online && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)] shrink-0" />
+                                  )}
+                                </div>
+                                <div className="text-[10.5px] text-[var(--text-tertiary)] font-mono-tabular flex flex-wrap items-center gap-2">
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Monitor className="w-3 h-3" /> {pcOpens}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Smartphone className="w-3 h-3" /> {celOpens}
+                                  </span>
+                                  {(v.active_days ?? 0) > 0 && (
+                                    <span>· {v.active_days}d ativos</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-right font-mono-tabular shrink-0">
+                              <div className="text-xs font-bold text-[var(--text-primary)]">
+                                {visitorSort === 'opens'
+                                  ? `${openCount} ${openCount === 1 ? 'abertura' : 'aberturas'}`
+                                  : formatSiteDuration(timeSec)}
+                              </div>
+                              <div className="text-[10.5px] text-[var(--accent)] font-semibold">
+                                {visitorSort === 'opens'
+                                  ? formatSiteDuration(timeSec)
+                                  : `${openCount}x abriu`}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-[var(--surface-1)]/80 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  {u.bio && (
-                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{u.bio}</p>
-                  )}
-
-                  {/* Site Telemetry + Last Seen */}
-                  <div className="rounded-xl bg-[var(--surface-2)]/55 border border-[var(--border-hairline)]/60 px-3 py-2 space-y-1 text-[11px] text-[var(--text-tertiary)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span>Acessos · Tempo no site</span>
-                      <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
-                        {u.access_count ?? 0}x · {formatSiteDuration(u.total_site_time_sec)}
+                  {sortedTopVisitors.length > 6 && (
+                    <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+                      <span>
+                        {showAllVisitors
+                          ? `Todos os ${sortedTopVisitors.length} perfis`
+                          : `Top 6 de ${sortedTopVisitors.length} perfis`}
                       </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span>Último login</span>
-                      <span className="font-mono-tabular text-[var(--text-secondary)] truncate">
-                        {formatDateTimeBR(u.last_login_at)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span>IP / Base</span>
-                      <span className="font-mono text-[var(--text-secondary)] truncate">
-                        {u.last_ip || '—'} · {u.db_key}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Compact 2x2 Workspace Stats */}
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      ['Estudadas', `${u.stats.studyHours}h`],
-                      ['Simulados', String(u.stats.examsCount)],
-                      ['Redações', String(u.stats.essaysCount)],
-                      ['Sessões / Tarefas', `${u.stats.sessionsCount} / ${u.stats.tasksCount}`],
-                    ].map(([lbl, val]) => (
-                      <div
-                        key={lbl}
-                        className="rounded-xl bg-[var(--surface-2)]/45 border border-[var(--border-hairline)]/60 px-2.5 py-1.5 flex items-center justify-between gap-1"
-                      >
-                        <span className="text-[10.5px] text-[var(--text-tertiary)] truncate">{lbl}</span>
-                        <span className="text-[11px] font-mono-tabular font-bold shrink-0">{val}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Revealed Secret Box (non-admin only) */}
-                  {revealed !== undefined && u.role !== 'admin' && (
-                    <div className="rounded-xl bg-[var(--surface-2)]/90 border border-[var(--accent)]/35 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <KeyRound className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                        <code className="px-1.5 py-0.5 rounded bg-[var(--surface-1)] border border-[var(--border-hairline)] font-mono font-semibold text-[var(--text-primary)] truncate">
-                          {revealed}
-                        </code>
-                      </div>
                       <button
                         type="button"
-                        onClick={() => void handleCopySecret(u.id, revealed)}
-                        className="px-2 py-1 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0"
+                        onClick={() => setShowAllVisitors((prev) => !prev)}
+                        className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1"
                       >
-                        {copiedId === u.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-[var(--semantic-success)]" /> Copiada
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" /> Copiar
-                          </>
-                        )}
+                        {showAllVisitors ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        <span>{showAllVisitors ? 'Recolher' : `Ver todos (${sortedTopVisitors.length})`}</span>
                       </button>
                     </div>
                   )}
                 </div>
+              )}
+            </div>
 
-                {/* Actions Footer */}
-                <div className="pt-2.5 border-t border-[var(--border-hairline)]/60 flex flex-wrap items-center gap-1.5">
-                  {u.role !== 'admin' && (
-                    <button
-                      type="button"
-                      disabled={revealingId === u.id}
-                      onClick={() => void handleToggleReveal(u)}
-                      className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                    >
-                      {revealed !== undefined ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3 text-[var(--accent)]" />}
-                      <span>{revealed !== undefined ? 'Ocultar' : 'Senha'}</span>
-                    </button>
-                  )}
+            {/* Right column: Online Now + Resumo de Produção */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        onlineNow.length > 0 ? 'bg-[var(--semantic-success)] animate-pulse' : 'bg-[var(--text-tertiary)]/50'
+                      }`}
+                    />
+                    <h2 className="text-sm font-display font-bold truncate">Com o site aberto agora</h2>
+                  </div>
+                  <span className="text-xs font-mono-tabular font-semibold text-[var(--text-secondary)]">
+                    {onlineNow.length} online
+                  </span>
+                </div>
 
-                  <button
-                    type="button"
-                    onClick={() => openPasswordModal(u)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <KeyRound className="w-3 h-3" /> Redefinir
-                  </button>
+                {onlineNow.length === 0 ? (
+                  <p className="text-xs text-[var(--text-tertiary)] py-2">
+                    Nenhuma aba ativa detectada nos últimos segundos.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                    {onlineNow.map((item) => (
+                      <button
+                        key={item.user_id}
+                        type="button"
+                        onClick={() => setDetailUserId(item.user_id)}
+                        className="w-full text-left rounded-xl bg-[var(--surface-2)]/65 border border-[var(--border-hairline)] hover:border-[var(--accent)]/60 px-3 py-2 flex items-center justify-between gap-2.5 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative shrink-0">
+                            <UserAvatar
+                              displayName={item.display_name}
+                              color={item.avatar_color}
+                              avatarUrl={item.avatar_url}
+                              size="sm"
+                            />
+                            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold truncate">{item.display_name}</div>
+                            <div className="text-[10.5px] font-mono text-[var(--text-tertiary)] truncate">
+                              @{item.username} · {formatSiteDuration(item.total_site_time_sec)} no site
+                            </div>
+                          </div>
+                        </div>
 
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(u)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Pencil className="w-3 h-3" /> Editar
-                  </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {item.device_types.includes('desktop') && (
+                            <span
+                              title="Computador"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10px] font-medium"
+                            >
+                              <Monitor className="w-3 h-3 text-[var(--accent)]" /> PC
+                            </span>
+                          )}
+                          {item.device_types.includes('mobile') && (
+                            <span
+                              title="Celular"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--surface-1)] border border-[var(--border-hairline)] text-[10px] font-medium"
+                            >
+                              <Smartphone className="w-3 h-3 text-sky-400" /> Cel
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setSessionsTargetUserId(u.id)}
-                    className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Laptop className="w-3 h-3" /> Sessões
-                  </button>
-
-                  {!isSelf && (
-                    <button
-                      type="button"
-                      disabled={ghostLoadingId === u.id}
-                      onClick={() => void handleGhostEnter(u)}
-                      title="Entrar diretamente na plataforma deste usuário em modo fantasma (sem notificações nem registro de IP)"
-                      className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--accent)] hover:opacity-90 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <Ghost className="w-3 h-3" />
-                      <span>{ghostLoadingId === u.id ? 'Entrando...' : 'Entrar'}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isSelf}
-                    title={isSelf ? 'Você não pode remover o próprio perfil administrador.' : 'Remover usuário'}
-                    onClick={() => setDeleteTarget(u)}
-                    className="ml-auto px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--semantic-error)]/35 text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10 text-[11px] font-medium inline-flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+              {/* Platform production quick summary */}
+              <div className="rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3 border border-[var(--border-hairline)]">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-display font-bold">Resumo da turma</h2>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">{getPeriodLabel(statsPeriod)}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)]/80 p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1">
+                      <FileText className="w-3 h-3 text-amber-400" /> Redações
+                    </div>
+                    <div className="text-lg font-mono-tabular font-bold mt-0.5">
+                      {computedSummary.recentEssaysCount}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)]/80 p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1">
+                      <GraduationCap className="w-3 h-3 text-sky-400" /> Simulados
+                    </div>
+                    <div className="text-lg font-mono-tabular font-bold mt-0.5">
+                      {computedSummary.recentExamsCount}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)]/80 p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1">
+                      <BookOpen className="w-3 h-3 text-emerald-400" /> Estudo no período
+                    </div>
+                    <div className="text-lg font-mono-tabular font-bold mt-0.5">
+                      {computedSummary.recentStudyHours}h
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[var(--surface-2)]/60 border border-[var(--border-hairline)]/80 p-3">
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1">
+                      <Activity className="w-3 h-3 text-violet-400" /> Questões feitas
+                    </div>
+                    <div className="text-lg font-mono-tabular font-bold mt-0.5">
+                      {computedSummary.recentQuestionsCount}
+                    </div>
+                  </div>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
-        </>
-      ) : (
-        <div className="space-y-5">
-          {/* Feedback Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[
-              { label: 'Total recebidos', val: feedbackSummary.total },
-              { label: 'Novos', val: feedbackSummary.newCount },
-              { label: 'Em análise / Planejados', val: feedbackSummary.inAnalysisCount + feedbackSummary.plannedCount },
-              { label: 'Implementados', val: feedbackSummary.implementedCount },
-            ].map((item) => (
-              <div key={item.label} className="rounded-[20px] liquid-glass p-4">
-                <div className="text-xs text-[var(--text-secondary)]">{item.label}</div>
-                <div className="text-2xl font-mono-tabular font-bold mt-1">{item.val}</div>
-              </div>
-            ))}
+            </div>
           </div>
 
-          {/* Filter & Search */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          {/* Atividade Recente Feed */}
+          <div className="rounded-[22px] liquid-glass p-4 sm:p-5 space-y-3.5 border border-[var(--border-hairline)]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[var(--accent)]" />
+                <h2 className="text-sm font-display font-bold">O que os usuários estão fazendo</h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { key: 'all', label: 'Tudo' },
+                  { key: 'essay', label: 'Redações' },
+                  { key: 'exam', label: 'Simulados' },
+                  { key: 'session', label: 'Estudos' },
+                  { key: 'feedback', label: 'Feedbacks' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setActivityFilter(opt.key as 'all' | AdminRecentActivityItem['kind'])}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                      activityFilter === opt.key
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
+                        : 'bg-[var(--surface-2)]/60 border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredActivity.length === 0 ? (
+              <p className="text-xs text-[var(--text-tertiary)] py-6 text-center">
+                Nenhuma atividade recente encontrada para este filtro.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)]/50 max-h-[380px] overflow-y-auto pr-1">
+                {filteredActivity.map((item) => {
+                  const meta = getActivityKindMeta(item.kind);
+                  const KindIcon = meta.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDetailUserId(item.user_id)}
+                      className="w-full text-left py-2.5 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)]/35 rounded-xl px-2 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <UserAvatar
+                          displayName={item.display_name}
+                          color={item.avatar_color}
+                          avatarUrl={item.avatar_url}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-semibold">{item.display_name}</span>
+                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${meta.colorClass}`}>
+                              <KindIcon className="w-2.5 h-2.5" /> {meta.label}
+                            </span>
+                            <span className="text-[var(--text-secondary)] truncate">{item.title}</span>
+                          </div>
+                          <div className="text-[11px] text-[var(--text-tertiary)] truncate">{item.detail}</div>
+                        </div>
+                      </div>
+                      <span className="text-[10.5px] font-mono-tabular text-[var(--text-tertiary)] shrink-0 whitespace-nowrap">
+                        {formatRelativeTimeBR(item.timestamp)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Audit Log */}
+          <div className="rounded-[22px] liquid-glass border border-[var(--border-hairline)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAuditLogs((v) => !v)}
+              className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 hover:bg-[var(--surface-2)]/35 transition-colors"
+            >
+              <div className="flex items-center gap-2 text-sm font-display font-bold">
+                <History className="w-4 h-4 text-[var(--accent)]" />
+                <span>Histórico administrativo</span>
+                <span className="text-xs font-mono-tabular font-normal text-[var(--text-tertiary)]">
+                  ({auditLogs.length})
+                </span>
+              </div>
+              {showAuditLogs ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+
+            {showAuditLogs && (
+              <div className="border-t border-[var(--border-hairline)] px-4 sm:px-5 py-3 max-h-[320px] overflow-y-auto">
+                {auditLogs.length === 0 ? (
+                  <p className="text-xs text-[var(--text-tertiary)] py-3">
+                    Nenhuma ação administrativa registrada ainda.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--border-hairline)]/45 text-xs">
+                    {auditLogs.map((log) => (
+                      <div key={log.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold text-[var(--text-primary)]">
+                            {getAuditActionLabel(log.action)}
+                            {log.admin_display_name && (
+                              <span className="font-normal text-[var(--text-tertiary)]">
+                                {' '}· por {log.admin_display_name}
+                              </span>
+                            )}
+                          </div>
+                          {log.details && (
+                            <div className="text-[11px] text-[var(--text-secondary)] truncate">{log.details}</div>
+                          )}
+                        </div>
+                        <span className="text-[10.5px] font-mono-tabular text-[var(--text-tertiary)] whitespace-nowrap">
+                          {formatDateTimeBR(log.created_at)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB: PERFIS ================= */}
+      {activeTab === 'users' && (
+        <div className="space-y-4">
+          {/* Search + Status Pills + Sort + View Mode */}
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-1.5">
               {[
-                { key: 'todos', label: 'Todos' },
-                { key: 'novo', label: 'Novos' },
-                { key: 'em_analise', label: 'Em análise' },
-                { key: 'planejado', label: 'Planejados' },
-                { key: 'implementado', label: 'Implementados' },
-                { key: 'arquivado', label: 'Arquivados' },
-              ].map((opt) => (
+                { key: 'ativos' as UsersStatusFilter, label: 'Ativos', count: statusCounts.ativos },
+                { key: 'online' as UsersStatusFilter, label: 'Online', count: statusCounts.online },
+                { key: 'inativos30' as UsersStatusFilter, label: 'Inativos +30d', count: statusCounts.inativos30 },
+                { key: 'desativados' as UsersStatusFilter, label: 'Desativados', count: statusCounts.desativados },
+                { key: 'admins' as UsersStatusFilter, label: 'Admins', count: statusCounts.admins },
+                { key: 'todos' as UsersStatusFilter, label: 'Todos', count: statusCounts.todos },
+              ].map((pill) => (
                 <button
-                  key={opt.key}
+                  key={pill.key}
                   type="button"
-                  onClick={() => setFeedbackFilter(opt.key as 'todos' | FeedbackStatus)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
-                    feedbackFilter === opt.key
+                  onClick={() => setStatusFilter(pill.key)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors inline-flex items-center gap-1.5 ${
+                    statusFilter === pill.key
                       ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent)]'
                       : 'bg-[var(--surface-2)]/70 border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {opt.label}
+                  <span>{pill.label}</span>
+                  <span className="font-mono-tabular opacity-75">{pill.count}</span>
                 </button>
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 w-full md:w-auto md:justify-end">
-              {(feedbackSummary.unreadNotificationsCount ?? 0) > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void markFeedbackNotificationsRead({ scope: 'admin' })}
-                  className="px-3 py-2 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
-                >
-                  <CheckCheck className="w-3.5 h-3.5" />
-                  <span>Marcar todas como lidas ({feedbackSummary.unreadNotificationsCount})</span>
-                </button>
-              )}
-              <div className="relative w-full md:w-72">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+              <div className="relative w-full md:max-w-sm">
                 <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" />
                 <input
                   type="text"
-                  value={feedbackSearch}
-                  onChange={(e) => setFeedbackSearch(e.target.value)}
-                  placeholder="Buscar por usuário, assunto ou texto..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Buscar por nome, @usuário, IP..."
                   className="w-full pl-10 pr-4 py-2 rounded-full liquid-glass text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-mono-tabular text-[var(--text-tertiary)]">
+                  {filteredAndSortedUsers.length} de {users.length}
+                </span>
+
+                <div className="w-44">
+                  <LiquidSelect
+                    ariaLabel="Ordenar perfis"
+                    value={usersSort}
+                    onChange={(v) => setUsersSort(v as UsersSortKey)}
+                    options={[
+                      { value: 'last_seen', label: 'Último acesso' },
+                      { value: 'site_time', label: 'Tempo aberto' },
+                      { value: 'opens', label: 'Vezes que abriu' },
+                      { value: 'study_hours', label: 'Horas estudadas' },
+                      { value: 'essays', label: 'Mais redações' },
+                      { value: 'exams', label: 'Mais simulados' },
+                      { value: 'name', label: 'Nome (A–Z)' },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="inline-flex items-center p-0.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)]">
+                  <button
+                    type="button"
+                    aria-label="Visualização em tabela"
+                    title="Tabela compacta"
+                    onClick={() => setUsersViewMode('table')}
+                    className={`p-1.5 rounded-full transition-colors ${
+                      usersViewMode === 'table'
+                        ? 'bg-[var(--surface-1)] text-[var(--accent)] shadow-sm'
+                        : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <LayoutList className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Visualização em cards"
+                    title="Grade de cards"
+                    onClick={() => setUsersViewMode('cards')}
+                    className={`p-1.5 rounded-full transition-colors ${
+                      usersViewMode === 'cards'
+                        ? 'bg-[var(--surface-1)] text-[var(--accent)] shadow-sm'
+                        : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
-          {loadingFeedbacks && feedbacks.length === 0 ? (
+          {loading && users.length === 0 ? (
             <div className="rounded-[20px] liquid-glass p-10 text-center text-xs text-[var(--text-secondary)]">
-              Carregando feedbacks recebidos...
+              Carregando perfis...
             </div>
-          ) : filteredFeedbacks.length === 0 ? (
-            <div className="rounded-[20px] liquid-glass p-10 text-center space-y-2">
-              <MessageSquare className="w-8 h-8 text-[var(--text-tertiary)] mx-auto" />
-              <div className="text-sm font-semibold">Nenhum feedback encontrado</div>
-              <p className="text-xs text-[var(--text-tertiary)]">
-                Quando os usuários enviarem sugestões ou relatos pela aba Feedbacks, eles aparecerão exclusivamente aqui para você.
-              </p>
+          ) : filteredAndSortedUsers.length === 0 ? (
+            <div className="rounded-[20px] liquid-glass p-10 text-center text-xs text-[var(--text-secondary)]">
+              Nenhum perfil encontrado para esses filtros.
+            </div>
+          ) : usersViewMode === 'table' ? (
+            /* PRACTICAL COMPACT TABLE VIEW */
+            <div className="rounded-[22px] liquid-glass border border-[var(--border-hairline)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border-hairline)] text-[11px] text-[var(--text-tertiary)] text-left bg-[var(--surface-2)]/40">
+                      <th className="py-3 pl-4 pr-3 font-medium">Perfil</th>
+                      <th className="py-3 px-3 font-medium">Status</th>
+                      <th className="py-3 px-3 font-medium">Tempo aberto ({statsPeriod === 'all' ? 'total' : statsPeriod})</th>
+                      <th className="py-3 px-3 font-medium">Estudos</th>
+                      <th className="py-3 px-3 font-medium text-center">Sessões</th>
+                      <th className="py-3 pr-4 pl-2 text-right font-medium">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]/50">
+                    {filteredAndSortedUsers.map((u) => {
+                      const isSelf = u.id === currentUser.id;
+                      const isDisabled = Boolean(u.disabled_at);
+                      const periodOpens = u.period_open_count ?? u.access_count ?? 0;
+                      const periodTime = u.period_site_time_sec ?? u.total_site_time_sec ?? 0;
+                      const pcOpens = u.period_desktop_open_count ?? u.desktop_access_count ?? 0;
+                      const celOpens = u.period_mobile_open_count ?? u.mobile_access_count ?? 0;
+
+                      return (
+                        <tr
+                          key={u.id}
+                          className={`hover:bg-[var(--surface-2)]/40 transition-colors ${
+                            isDisabled ? 'opacity-70' : ''
+                          }`}
+                        >
+                          <td className="py-3 pl-4 pr-3">
+                            <button
+                              type="button"
+                              onClick={() => setDetailUserId(u.id)}
+                              className="flex items-center gap-2.5 text-left group min-w-[180px]"
+                            >
+                              <div className="relative shrink-0">
+                                <UserAvatar
+                                  displayName={u.display_name}
+                                  color={u.avatar_color}
+                                  avatarUrl={u.avatar_url}
+                                  size="sm"
+                                />
+                                {u.is_online && !isDisabled && (
+                                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-semibold group-hover:text-[var(--accent)] transition-colors truncate max-w-[170px]">
+                                    {u.display_name}
+                                  </span>
+                                  {u.role === 'admin' && (
+                                    <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-bold">
+                                      ADMIN
+                                    </span>
+                                  )}
+                                  {isSelf && (
+                                    <span className="text-[10px] text-[var(--semantic-success)] font-semibold">Você</span>
+                                  )}
+                                </div>
+                                <div className="text-[10.5px] font-mono text-[var(--text-tertiary)] truncate">
+                                  @{u.username}
+                                </div>
+                              </div>
+                            </button>
+                          </td>
+
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {isDisabled ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[var(--semantic-error)]/12 text-[var(--semantic-error)] text-[10.5px] font-semibold">
+                                Desativada
+                              </span>
+                            ) : u.is_online ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1 text-[var(--semantic-success)] font-semibold text-[11px]">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--semantic-success)]" />
+                                  Online
+                                </span>
+                                <div className="text-[10px] text-[var(--text-tertiary)]">
+                                  {u.online_device_types?.includes('desktop') && u.online_device_types?.includes('mobile')
+                                    ? 'PC + Celular'
+                                    : u.online_device_types?.includes('mobile')
+                                      ? 'Celular'
+                                      : 'Computador'}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-0.5">
+                                <div className="text-[var(--text-secondary)] font-mono-tabular text-[11px]">
+                                  {formatRelativeTimeBR(u.last_seen_at || u.last_login_at)}
+                                </div>
+                                {(u.inactive_days ?? 0) >= 30 && (
+                                  <div className="text-[10px] text-amber-400 font-semibold">
+                                    {u.inactive_days}d inativo
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3 whitespace-nowrap font-mono-tabular">
+                            <div className="font-semibold text-[var(--text-primary)]">
+                              {formatSiteDuration(periodTime)}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-tertiary)] flex items-center gap-2">
+                              <span>{periodOpens}x</span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Monitor className="w-2.5 h-2.5" /> {pcOpens}
+                              </span>
+                              <span className="inline-flex items-center gap-0.5">
+                                <Smartphone className="w-2.5 h-2.5" /> {celOpens}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3 whitespace-nowrap font-mono-tabular">
+                            <div className="text-[var(--text-primary)]">
+                              <span className="font-semibold">{u.stats.studyHours}h</span>
+                              <span className="text-[var(--text-tertiary)]"> · {u.stats.essaysCount} red. · {u.stats.examsCount} sim.</span>
+                            </div>
+                            <div className="text-[10.5px] text-[var(--text-tertiary)]">
+                              {u.stats.questionsTotal ?? 0} questões · {u.stats.completedTasksCount ?? 0}/{u.stats.tasksCount} tarefas
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setSessionsTargetUserId(u.id)}
+                              title="Ver sessões e IPs"
+                              className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] font-mono-tabular text-[11px] inline-flex items-center gap-1"
+                            >
+                              <Laptop className="w-3 h-3 text-[var(--accent)]" />
+                              {u.sessions.length}
+                            </button>
+                          </td>
+
+                          <td className="py-3 pr-4 pl-2 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setDetailUserId(u.id)}
+                                title="Ver detalhes completos"
+                                className="p-1.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              {!isSelf && !isDisabled && (
+                                <button
+                                  type="button"
+                                  disabled={ghostLoadingId === u.id}
+                                  onClick={() => void handleGhostEnter(u)}
+                                  title="Entrar em modo fantasma"
+                                  className="p-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] hover:opacity-90 disabled:opacity-50"
+                                >
+                                  <Ghost className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(u)}
+                                title="Editar perfil"
+                                className="p-1.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              {!isSelf && (
+                                isDisabled ? (
+                                  <button
+                                    type="button"
+                                    disabled={reactivatingId === u.id}
+                                    onClick={() => void handleReactivateUser(u)}
+                                    title="Reativar conta"
+                                    className="p-1.5 rounded-full bg-[var(--semantic-success)]/12 border border-[var(--semantic-success)]/30 text-[var(--semantic-success)]"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeactivateTarget(u);
+                                      setDeactivateReason('Inatividade');
+                                    }}
+                                    title="Desativar conta"
+                                    className="p-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400"
+                                  >
+                                    <UserX className="w-3.5 h-3.5" />
+                                  </button>
+                                )
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
-            <div className="space-y-4">
-              {filteredFeedbacks.map((fb) => {
-                const catMeta = FEEDBACK_CATEGORY_META[fb.category] || FEEDBACK_CATEGORY_META.melhoria;
-                const CatIcon = catMeta.icon;
-                const draftComment = replyDrafts[fb.id] ?? '';
-                const isBusy = savingFeedbackId === fb.id;
-                const isFocused = focusedFeedbackId === fb.id;
-                const hasUnread = (fb.unread_notifications_count ?? 0) > 0;
-                const threadComments: FeedbackCommentRecord[] =
-                  fb.comments && fb.comments.length > 0
-                    ? fb.comments
-                    : fb.admin_reply
-                      ? [
-                          {
-                            id: -fb.id,
-                            feedback_id: fb.id,
-                            author_user_id: currentUser?.id ?? 0,
-                            author_username: currentUser?.username ?? 'admin',
-                            author_display_name: currentUser?.display_name ?? 'Administrador',
-                            author_avatar_color: currentUser?.avatar_color ?? '#FF7A1F',
-                            author_role: 'admin',
-                            body: fb.admin_reply,
-                            created_at: fb.updated_at,
-                          },
-                        ]
-                      : [];
+            /* OPTIONAL CARD GRID VIEW */
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {filteredAndSortedUsers.map((u) => {
+                const isSelf = u.id === currentUser.id;
+                const isDisabled = Boolean(u.disabled_at);
+                const periodOpens = u.period_open_count ?? u.access_count ?? 0;
+                const periodTime = u.period_site_time_sec ?? u.total_site_time_sec ?? 0;
 
                 return (
                   <div
-                    key={fb.id}
-                    ref={(el) => {
-                      feedbackCardRefs.current[fb.id] = el;
-                    }}
-                    className={`rounded-[22px] liquid-glass p-5 space-y-4 border transition-colors ${
-                      isFocused || hasUnread
-                        ? 'border-[var(--accent)]/60 ring-1 ring-[var(--accent)]/20'
-                        : 'border-[var(--border-hairline)]'
+                    key={u.id}
+                    className={`rounded-[22px] liquid-glass p-4 border border-[var(--border-hairline)] flex flex-col justify-between gap-3 ${
+                      isDisabled ? 'opacity-75' : ''
                     }`}
                   >
-                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <UserAvatar
-                          displayName={fb.display_name}
-                          color={fb.avatar_color}
-                          avatarUrl={fb.avatar_url}
-                          size="md"
-                          rounded="xl"
-                          className="w-10 h-10"
-                        />
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold">{fb.display_name}</span>
-                            <span className="text-xs font-mono text-[var(--text-tertiary)]">@{fb.username}</span>
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)]">
-                              <CatIcon className="w-3.5 h-3.5" />
-                              {catMeta.label}
-                            </span>
-                            {fb.page_context && (
-                              <span className="text-[11px] text-[var(--text-tertiary)]">· {fb.page_context}</span>
-                            )}
-                            {fb.rating !== null && (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] text-amber-400 font-semibold">
-                                <Star className="w-3 h-3 fill-amber-400" />
-                                {fb.rating}/5
-                              </span>
-                            )}
-                            {hasUnread && (
-                              <span className="text-[11px] font-semibold text-[var(--accent)]">· Nova atividade</span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-tertiary)]">
-                            <span>Recebido em {formatDateTimeBR(fb.created_at)}</span>
-                            {hasUnread && (
-                              <button
-                                type="button"
-                                onClick={() => void markFeedbackNotificationsRead({ feedbackId: fb.id, scope: 'admin' })}
-                                className="font-semibold text-[var(--accent)] hover:underline"
-                              >
-                                · Marcar como lida
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="w-40">
-                          <LiquidSelect
-                            ariaLabel="Status do feedback"
-                            disabled={isBusy}
-                            value={fb.status}
-                            onChange={(nextStatus) =>
-                              void handleUpdateFeedback(
-                                fb.id,
-                                { status: nextStatus as FeedbackStatus },
-                                'Status atualizado e usuário notificado.'
-                              )
-                            }
-                            options={FEEDBACK_STATUS_OPTIONS}
-                            className="w-full"
+                    <button
+                      type="button"
+                      onClick={() => setDetailUserId(u.id)}
+                      className="flex items-start justify-between gap-2.5 text-left group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="relative shrink-0">
+                          <UserAvatar
+                            displayName={u.display_name}
+                            color={u.avatar_color}
+                            avatarUrl={u.avatar_url}
+                            size="md"
+                            rounded="2xl"
+                            className="w-11 h-11 text-sm"
                           />
+                          {u.is_online && !isDisabled && (
+                            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[var(--semantic-success)] border-2 border-[var(--surface-1)]" />
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setDeleteFeedbackTarget(fb)}
-                          aria-label="Excluir feedback"
-                          title="Excluir feedback"
-                          className="p-2 rounded-full bg-[var(--surface-2)] border border-[var(--semantic-error)]/35 text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <div className="min-w-0">
+                          <div className="text-sm font-display font-bold truncate group-hover:text-[var(--accent)] transition-colors">
+                            {u.display_name}
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--text-tertiary)] truncate">
+                            @{u.username} · {u.role === 'admin' ? 'Admin' : 'Usuário'}
+                          </div>
+                        </div>
+                      </div>
+                      {isDisabled ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--semantic-error)]/12 text-[var(--semantic-error)] text-[10px] font-semibold shrink-0">
+                          Desativada
+                        </span>
+                      ) : u.is_online ? (
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--semantic-success)]/12 text-[var(--semantic-success)] text-[10px] font-semibold shrink-0">
+                          Online
+                        </span>
+                      ) : (
+                        <span className="text-[10.5px] font-mono-tabular text-[var(--text-tertiary)] shrink-0">
+                          {formatRelativeTimeBR(u.last_seen_at || u.last_login_at)}
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="grid grid-cols-3 gap-2 text-center font-mono-tabular">
+                      <div className="rounded-xl bg-[var(--surface-2)]/55 p-2">
+                        <div className="text-[10px] text-[var(--text-tertiary)]">Aberto</div>
+                        <div className="text-xs font-bold mt-0.5">{formatSiteDuration(periodTime)}</div>
+                      </div>
+                      <div className="rounded-xl bg-[var(--surface-2)]/55 p-2">
+                        <div className="text-[10px] text-[var(--text-tertiary)]">Abriu</div>
+                        <div className="text-xs font-bold mt-0.5">{periodOpens}x</div>
+                      </div>
+                      <div className="rounded-xl bg-[var(--surface-2)]/55 p-2">
+                        <div className="text-[10px] text-[var(--text-tertiary)]">Estudo</div>
+                        <div className="text-xs font-bold mt-0.5">{u.stats.studyHours}h</div>
                       </div>
                     </div>
 
-                    <div className="rounded-2xl bg-[var(--surface-2)]/65 border border-[var(--border-hairline)]/80 p-4 space-y-1.5">
-                      <h3 className="text-sm font-semibold text-[var(--text-primary)]">{fb.title}</h3>
-                      <p className="text-xs text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed">
-                        {fb.message}
-                      </p>
-                    </div>
-
-                    {threadComments.length > 0 && (
-                      <div className="space-y-2 pt-1">
-                        <div className="text-[11px] font-semibold text-[var(--text-tertiary)]">
-                          Histórico de comentários ({threadComments.length})
-                        </div>
-                        <div className="space-y-2">
-                          {threadComments.map((comment) => {
-                            const isAdminAuthor = comment.author_role === 'admin';
-                            const isDeletingComment = deletingCommentId === comment.id;
-                            return (
-                              <div
-                                key={comment.id}
-                                className={`pl-3 pr-2 py-1.5 border-l-2 flex items-start justify-between gap-3 ${
-                                  isAdminAuthor ? 'border-[var(--accent)]/75' : 'border-[var(--border-hairline)]'
-                                }`}
-                              >
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                    <span
-                                      className={`font-semibold ${
-                                        isAdminAuthor ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'
-                                      }`}
-                                    >
-                                      {isAdminAuthor
-                                        ? `Administrador (${comment.author_display_name})`
-                                        : `${comment.author_display_name} (@${comment.author_username})`}
-                                    </span>
-                                    <span className="text-[10.5px] font-mono-tabular text-[var(--text-tertiary)]">
-                                      {formatDateTimeBR(comment.created_at)}
-                                    </span>
-                                  </div>
-                                  <p className="text-xs text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
-                                    {comment.body}
-                                  </p>
-                                </div>
-                                {comment.id > 0 && (
-                                  <button
-                                    type="button"
-                                    disabled={isDeletingComment}
-                                    onClick={() => void handleDeleteFeedbackComment(fb.id, comment.id)}
-                                    aria-label="Excluir comentário"
-                                    title="Excluir comentário"
-                                    className="p-1 rounded-lg text-[var(--text-tertiary)] hover:text-[var(--semantic-error)] hover:bg-[var(--semantic-error)]/10 transition-colors shrink-0 disabled:opacity-40"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
-                        maxLength={1500}
-                        value={draftComment}
-                        onChange={(e) =>
-                          setReplyDrafts((prev) => ({
-                            ...prev,
-                            [fb.id]: e.target.value,
-                          }))
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleAddFeedbackComment(fb.id);
-                          }
-                        }}
-                        placeholder="Adicionar novo comentário (ex.: 'Vamos adicionar' e depois 'Adicionado')..."
-                        className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] focus:border-[var(--accent)] focus:outline-none text-xs"
-                      />
+                    <div className="pt-2 border-t border-[var(--border-hairline)]/60 flex items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={isBusy || draftComment.trim().length === 0}
-                        onClick={() => void handleAddFeedbackComment(fb.id)}
-                        className="px-4 py-2 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 shrink-0"
+                        onClick={() => setDetailUserId(u.id)}
+                        className="px-2.5 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-[11px] font-medium inline-flex items-center gap-1"
                       >
-                        <Send className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>{isBusy ? 'Enviando...' : 'Enviar comentário'}</span>
+                        <Eye className="w-3 h-3" /> Detalhes
+                      </button>
+                      {!isSelf && !isDisabled && (
+                        <button
+                          type="button"
+                          disabled={ghostLoadingId === u.id}
+                          onClick={() => void handleGhostEnter(u)}
+                          className="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-[var(--accent)] text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Ghost className="w-3 h-3" /> Entrar
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(u)}
+                        className="p-1.5 rounded-full bg-[var(--surface-2)] border border-[var(--border-hairline)] hover:border-[var(--accent)] ml-auto"
+                        title="Editar"
+                      >
+                        <Pencil className="w-3 h-3" />
                       </button>
                     </div>
                   </div>
@@ -1470,6 +1823,184 @@ export function AdminUsersPage() {
           )}
         </div>
       )}
+
+      {/* ================= TAB: FANTASMAS & INATIVOS ================= */}
+      {activeTab === 'ghosts' && (
+        <AdminGhostsTab
+          users={users}
+          currentUserId={currentUser.id}
+          selectedIds={ghostSelectedIds}
+          onToggleSelect={(id) =>
+            setGhostSelectedIds((prev) =>
+              prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+            )
+          }
+          onSelectAll={(ids) => setGhostSelectedIds(ids)}
+          onOpenDetail={(id) => setDetailUserId(id)}
+          onRequestDeactivate={(u) => {
+            setDeactivateTarget(u);
+            setBulkDeactivateIds(null);
+            setDeactivateReason('Inatividade');
+          }}
+          onRequestBulkDeactivate={(ids) => {
+            setBulkDeactivateIds(ids);
+            setDeactivateTarget(null);
+            setDeactivateReason('Inatividade (lote)');
+          }}
+          onReactivate={(u) => void handleReactivateUser(u)}
+          onRequestDelete={(u) => setDeleteTarget(u)}
+          reactivatingId={reactivatingId}
+        />
+      )}
+
+      {/* ================= TAB: FEEDBACKS ================= */}
+      {activeTab === 'feedbacks' && (
+        <AdminFeedbacksTab
+          feedbacks={feedbacks}
+          summary={feedbackSummary}
+          loading={loadingFeedbacks}
+          currentAdmin={currentUser}
+          focusedFeedbackId={focusedFeedbackId}
+          feedbackCardRefs={feedbackCardRefs}
+          replyDrafts={replyDrafts}
+          savingFeedbackId={savingFeedbackId}
+          deletingCommentId={deletingCommentId}
+          onChangeDraft={(id, value) => setReplyDrafts((prev) => ({ ...prev, [id]: value }))}
+          onUpdateStatus={(id, status) => void handleUpdateFeedbackStatus(id, status)}
+          onAddComment={(id) => void handleAddFeedbackComment(id)}
+          onDeleteComment={(fbId, cId) => void handleDeleteFeedbackComment(fbId, cId)}
+          onRequestDeleteFeedback={(fb) => setDeleteFeedbackTarget(fb)}
+          onMarkAllRead={() => void markFeedbackNotificationsRead({ scope: 'admin' })}
+          onMarkOneRead={(fbId) => void markFeedbackNotificationsRead({ feedbackId: fbId, scope: 'admin' })}
+        />
+      )}
+
+      {/* ================= TAB: CONTAGENS / PREFIXOS ================= */}
+      {activeTab === 'countdowns' && (
+        <div className="rounded-[24px] liquid-glass p-5 sm:p-6 border border-[var(--border-hairline)]">
+          <CountdownPresetsManager />
+        </div>
+      )}
+
+      {/* ================= TAB: RETROSPECTIVA (TESTE) ================= */}
+      {activeTab === 'recap' && (
+        <div className="rounded-[24px] liquid-glass p-5 sm:p-6 border border-[var(--border-hairline)]">
+          <RecapAdminPanel onOpenPreview={(m) => setPreviewRecapMonth(m)} />
+          {previewRecapMonth && (
+            <React.Suspense fallback={null}>
+              <RecapStoriesModal
+                month={previewRecapMonth}
+                onClose={() => setPreviewRecapMonth(null)}
+                onErrorToast={(msg) => pushToast({ message: msg, tone: 'error' })}
+              />
+            </React.Suspense>
+          )}
+        </div>
+      )}
+
+      {/* ================= MODALS ================= */}
+      <AdminUserDetailModal
+        user={detailUser}
+        period={statsPeriod}
+        isSelf={detailUser?.id === currentUser.id}
+        revealedSecret={detailUser ? revealedSecrets[detailUser.id] : undefined}
+        revealing={Boolean(detailUser && revealingId === detailUser.id)}
+        copied={Boolean(detailUser && copiedId === detailUser.id)}
+        ghostLoading={Boolean(detailUser && ghostLoadingId === detailUser.id)}
+        onClose={() => setDetailUserId(null)}
+        onToggleReveal={(u) => void handleToggleReveal(u)}
+        onCopySecret={(id, secret) => void handleCopySecret(id, secret)}
+        onOpenEdit={(u) => openEditModal(u)}
+        onOpenPassword={(u) => openPasswordModal(u)}
+        onOpenSessions={(id) => setSessionsTargetUserId(id)}
+        onGhostEnter={(u) => void handleGhostEnter(u)}
+        onDeactivate={(u) => {
+          setDeactivateTarget(u);
+          setBulkDeactivateIds(null);
+          setDeactivateReason('Inatividade');
+        }}
+        onReactivate={(u) => void handleReactivateUser(u)}
+        onDelete={(u) => setDeleteTarget(u)}
+      />
+
+      {/* Deactivate / Bulk Deactivate Modal */}
+      <SpringModal
+        open={isDeactivateModalOpen}
+        onClose={() => {
+          if (!deactivating) {
+            setDeactivateTarget(null);
+            setBulkDeactivateIds(null);
+          }
+        }}
+        ariaLabel="Confirmar desativação de conta"
+        panelClassName="w-full max-w-md rounded-[24px] liquid-modal p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-display font-bold text-amber-400 flex items-center gap-2">
+            <UserX className="w-4 h-4" />
+            {deactivateTarget ? 'Desativar conta' : `Desativar ${bulkDeactivateIds?.length ?? 0} contas`}
+          </h2>
+          <button
+            type="button"
+            aria-label="Fechar"
+            onClick={() => {
+              if (!deactivating) {
+                setDeactivateTarget(null);
+                setBulkDeactivateIds(null);
+              }
+            }}
+            className="p-1.5 rounded-full hover:bg-[var(--surface-2)]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+          {deactivateTarget ? (
+            <>
+              O perfil <strong>{deactivateTarget.display_name}</strong> (@{deactivateTarget.username}) será ocultado do ranking, de “Online agora” e da lista de ativos. Todos os dados serão preservados e a pessoa poderá clicar em <strong>“Reativar minha conta”</strong> se voltar a entrar.
+            </>
+          ) : (
+            <>
+              As <strong>{bulkDeactivateIds?.length ?? 0}</strong> contas selecionadas serão desativadas e ocultadas do sistema imediatamente, mantendo todos os dados salvos caso os usuários desejem reativá-las no login.
+            </>
+          )}
+        </p>
+
+        <div>
+          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">Motivo (opcional)</label>
+          <input
+            type="text"
+            maxLength={160}
+            value={deactivateReason}
+            onChange={(e) => setDeactivateReason(e.target.value)}
+            placeholder="Ex.: Inatividade há mais de 30 dias"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--surface-2)] border border-[var(--border-hairline)] text-xs focus:outline-none focus:border-amber-400"
+          />
+        </div>
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={deactivating}
+            onClick={() => {
+              setDeactivateTarget(null);
+              setBulkDeactivateIds(null);
+            }}
+            className="px-4 py-2 rounded-full border border-[var(--border-hairline)] text-xs font-medium"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={deactivating}
+            onClick={() => void handleConfirmDeactivate()}
+            className="px-4 py-2 rounded-full bg-amber-500 text-zinc-950 text-xs font-bold disabled:opacity-50"
+          >
+            {deactivating ? 'Desativando...' : 'Confirmar desativação'}
+          </button>
+        </div>
+      </SpringModal>
 
       {/* Create User Modal */}
       <SpringModal
@@ -1786,7 +2317,7 @@ export function AdminUsersPage() {
         panelClassName="w-full max-w-md rounded-[24px] liquid-modal p-6 space-y-4"
       >
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-display font-bold text-[var(--semantic-error)]">Remover perfil</h2>
+          <h2 className="text-base font-display font-bold text-[var(--semantic-error)]">Excluir perfil</h2>
           <button
             type="button"
             aria-label="Fechar"
@@ -1800,7 +2331,7 @@ export function AdminUsersPage() {
         </div>
 
         <p className="text-xs text-[var(--text-secondary)]">
-          Tem certeza que deseja remover o perfil <strong>{deleteTarget?.display_name}</strong> (@{deleteTarget?.username})? Todas as sessões ativas desse usuário serão desconectadas imediatamente.
+          Tem certeza que deseja excluir permanentemente o perfil <strong>{deleteTarget?.display_name}</strong> (@{deleteTarget?.username})? Todas as sessões ativas serão encerradas imediatamente.
         </p>
 
         <div className="flex justify-end gap-2">
@@ -1818,7 +2349,7 @@ export function AdminUsersPage() {
             onClick={() => void handleConfirmDelete()}
             className="px-4 py-2 rounded-full bg-[var(--semantic-error)] text-white text-xs font-semibold disabled:opacity-50"
           >
-            {deletingUser ? 'Removendo...' : 'Confirmar remoção'}
+            {deletingUser ? 'Excluindo...' : 'Confirmar exclusão'}
           </button>
         </div>
       </SpringModal>
@@ -1886,7 +2417,7 @@ export function AdminUsersPage() {
                   Sessões & Dispositivos · {sessionsModalUser.display_name}
                 </h2>
                 <p className="text-xs text-[var(--text-tertiary)] font-mono-tabular">
-                  @{sessionsModalUser.username} · {sessionsModalUser.access_count ?? 0} acessos ·{' '}
+                  @{sessionsModalUser.username} · {sessionsModalUser.period_open_count ?? sessionsModalUser.access_count ?? 0} aberturas ·{' '}
                   {formatSiteDuration(sessionsModalUser.total_site_time_sec)} no site
                 </p>
               </div>
@@ -1899,13 +2430,6 @@ export function AdminUsersPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            {sessionsModalUser.role === 'admin' && (
-              <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1.5 rounded-xl bg-[var(--surface-2)]/50 px-3 py-2">
-                <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-                <span>A senha de administrador usa hash criptográfico irreversível e nunca fica exposta em texto.</span>
-              </div>
-            )}
 
             {sessionsModalUser.sessions.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--border-hairline)] p-6 text-center text-xs text-[var(--text-tertiary)]">

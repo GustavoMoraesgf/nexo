@@ -1,12 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, clearClientApiCaches, onApiUnauthorized } from '../lib/api';
+import { api, clearClientApiCaches, getBackendEngine, onApiUnauthorized } from '../lib/api';
 import { playSoundEffect, playTimerChime, type SoundEffectType } from '../lib/sounds';
 import { computeNavDirection, normalizeRoutePath, type NavDirection } from '../components/motionConfig';
 import {
   DEFAULT_POMODORO_CONFIG,
+  TIMER_HEARTBEAT_INTERVAL_MS,
+  computeStudyDay,
   formatHMS,
   generateAccentCssVars,
   generateGlassCssVars,
+  getNextRolloverMs,
   getStudiconForSeconds,
 } from '../shared/rules';
 import type {
@@ -31,8 +34,38 @@ import type {
   RunningTimer,
   StudyStreakSummary,
   ThemeMode,
+  TimerAutoStopNotice,
   UserProfilePublic,
 } from '../shared/types';
+
+function formatTimerAutoStopToast(notice: TimerAutoStopNotice): string {
+  const sec = Math.max(0, Math.round(notice.totalSec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const dur = sec < 60 ? `${sec}s` : h <= 0 ? `${m} min` : m > 0 ? `${h}h ${m}min` : `${h}h`;
+  if (notice.reason === 'paused_rollover') {
+    if (notice.discarded || notice.totalSec <= 0) {
+      return `Timer pausado de ${notice.subjectName} expirou na virada do dia e foi removido.`;
+    }
+    return `Timer pausado de ${notice.subjectName} foi encerrado e salvo na virada do dia (${dur}).`;
+  }
+  if (notice.reason === 'disconnect') {
+    if (notice.discarded || notice.totalSec <= 0) {
+      return 'Timer encerrado automaticamente ao fechar o Nexo.';
+    }
+    return `Timer de ${notice.subjectName} encerrado e salvo ao fechar o Nexo (${dur}).`;
+  }
+  if (notice.reason === 'logout') {
+    if (notice.discarded || notice.totalSec <= 0) {
+      return 'Timer encerrado ao sair do perfil.';
+    }
+    return `Timer de ${notice.subjectName} encerrado e salvo ao sair do perfil (${dur}).`;
+  }
+  if (notice.discarded || notice.totalSec <= 0) {
+    return 'Timer encerrado automaticamente por perda de conexão.';
+  }
+  return `Timer de ${notice.subjectName} encerrado e salvo por perda de conexão (${dur}).`;
+}
 
 export { playTimerChime };
 
@@ -63,6 +96,7 @@ interface AppContextValue {
     username?: string;
     password: string;
     rememberDevice: boolean;
+    reactivate?: boolean;
   }) => Promise<AuthMePayload>;
   bootstrapAdmin: (opts: {
     profileId?: number;
@@ -529,9 +563,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshTimer = useCallback(async () => {
     try {
-      const [rt, grace] = await Promise.all([
+      const [rt, grace, noticeRes] = await Promise.all([
         api.get<RunningTimer | null>('/timer'),
         api.get<ContinuousGraceState | null>('/timer/grace'),
+        api.get<{ notice: TimerAutoStopNotice | null }>('/timer/notice').catch(() => ({ notice: null })),
       ]);
       setRunningTimer(rt);
       const sec = computeElapsed(rt);
@@ -551,10 +586,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setGraceRemainingSec(0);
         }
       }
+      if (noticeRes?.notice) {
+        pushToast({
+          message: formatTimerAutoStopToast(noticeRes.notice),
+          tone: noticeRes.notice.discarded ? 'warning' : 'info',
+          durationMs: 7000,
+        });
+        setDataVersion((v) => v + 1);
+      }
     } catch {
       // ignore
     }
-  }, [computeElapsed]);
+  }, [computeElapsed, pushToast]);
 
   const refreshBackupStatus = useCallback(async () => {
     try {
@@ -841,7 +884,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginProfile = useCallback(
-    async (opts: { profileId?: number; username?: string; password: string; rememberDevice: boolean }) => {
+    async (opts: { profileId?: number; username?: string; password: string; rememberDevice: boolean; reactivate?: boolean }) => {
       const payload = await api.post<AuthMePayload>('/auth/login', opts);
       await applyAuthenticatedPayload(payload);
       return payload;
@@ -890,6 +933,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [applyAuthenticatedPayload]);
 
   const logout = useCallback(async () => {
+    try {
+      await api.post('/timer/stop', { reason: 'logout' });
+    } catch {
+      // ignore if no timer or offline
+    }
     try {
       await api.post('/auth/logout', {});
     } catch {
@@ -1078,6 +1126,147 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [runningTimer, computeElapsed, playSound, pushToast]);
 
+  // Keep running timer alive via heartbeat and auto-stop on tab/window close (with multi-tab safety)
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !runningTimer || runningTimer.paused_at) {
+      return;
+    }
+
+    let disposed = false;
+    let engine: 'node' | 'local-browser' = 'node';
+    void getBackendEngine().then((e) => {
+      engine = e;
+    });
+
+    const channel =
+      typeof BroadcastChannel !== 'undefined'
+        ? new BroadcastChannel('nexo:timer-lifecycle')
+        : null;
+
+    const sendHeartbeat = () => {
+      if (disposed) return;
+      void api
+        .post<{ timer: RunningTimer | null; autoStopped: boolean; notice: TimerAutoStopNotice | null }>(
+          '/timer/heartbeat'
+        )
+        .then((res) => {
+          if (disposed) return;
+          if (res.autoStopped) {
+            setRunningTimer(null);
+            setElapsedSec(0);
+            setFocusModeOpen(false);
+            lastStudiconLevelRef.current = null;
+            if (res.notice) {
+              pushToast({
+                message: formatTimerAutoStopToast(res.notice),
+                tone: res.notice.discarded ? 'warning' : 'info',
+                durationMs: 7000,
+              });
+            }
+            bumpData();
+            refreshMilestones();
+            refreshBackupStatus();
+          }
+        })
+        .catch(() => {
+          // ignore transient network error; server stale timeout protects the DB
+        });
+    };
+
+    // Ping immediately to clear any disconnected_at left by an F5 reload
+    sendHeartbeat();
+
+    const intervalId = window.setInterval(sendHeartbeat, TIMER_HEARTBEAT_INTERVAL_MS);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+      }
+    };
+    const onOnline = () => sendHeartbeat();
+    const onPageHide = () => {
+      channel?.postMessage({ type: 'tab-closing' });
+      if (engine === 'node') {
+        try {
+          void fetch('/api/timer/disconnect', {
+            method: 'POST',
+            keepalive: true,
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'Nexo',
+            },
+            body: '{}',
+          });
+        } catch {
+          // ignore unload errors
+        }
+      } else {
+        void api.post('/timer/disconnect').catch(() => {});
+      }
+    };
+
+    if (channel) {
+      channel.onmessage = (ev) => {
+        if (ev.data?.type === 'tab-closing') {
+          sendHeartbeat();
+        }
+      };
+    }
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
+      channel?.close();
+    };
+  }, [authStatus, runningTimer, bumpData, pushToast, refreshBackupStatus, refreshMilestones]);
+
+  // Paused timers only live within the current study day; auto-expire & save at day rollover
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !runningTimer || !runningTimer.paused_at) {
+      return;
+    }
+    const rolloverHour = Number(settings.rolloverHour ?? 5);
+    const pausedAt = Number(runningTimer.paused_at);
+
+    const checkRollover = () => {
+      if (computeStudyDay(pausedAt, rolloverHour) !== computeStudyDay(Date.now(), rolloverHour)) {
+        void refreshTimer().then(() => {
+          bumpData();
+          refreshMilestones();
+          refreshBackupStatus();
+        });
+      }
+    };
+
+    checkRollover();
+
+    const nextRolloverMs = getNextRolloverMs(pausedAt, rolloverHour);
+    const delayMs = Math.min(2_147_000_000, Math.max(1000, nextRolloverMs - Date.now() + 500));
+    const timeoutId = window.setTimeout(checkRollover, delayMs);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        checkRollover();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [authStatus, runningTimer, settings.rolloverHour, refreshTimer, bumpData, refreshMilestones, refreshBackupStatus]);
+
   // 3-minute continuous grace window countdown ticker
   useEffect(() => {
     if (runningTimer || !continuousGrace) {
@@ -1159,16 +1348,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pauseTimer = useCallback(async () => {
-    const rt = await api.post<RunningTimer>('/timer/pause');
-    setRunningTimer(rt);
-    playSound('timer_pause');
-  }, [playSound]);
+    try {
+      const rt = await api.post<RunningTimer>('/timer/pause');
+      setRunningTimer(rt);
+      playSound('timer_pause');
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      if (e?.code === 'TIMER_EXPIRED') {
+        setRunningTimer(null);
+        setElapsedSec(0);
+        setFocusModeOpen(false);
+        lastStudiconLevelRef.current = null;
+        if (e.message) pushToast({ message: e.message, tone: 'info', durationMs: 7000 });
+        bumpData();
+        refreshMilestones();
+        refreshBackupStatus();
+        return;
+      }
+      throw err;
+    }
+  }, [bumpData, playSound, pushToast, refreshBackupStatus, refreshMilestones]);
 
   const resumeTimer = useCallback(async () => {
-    const rt = await api.post<RunningTimer>('/timer/resume');
-    setRunningTimer(rt);
-    playSound('timer_resume');
-  }, [playSound]);
+    try {
+      const rt = await api.post<RunningTimer>('/timer/resume');
+      setRunningTimer(rt);
+      playSound('timer_resume');
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      if (e?.code === 'TIMER_EXPIRED') {
+        setRunningTimer(null);
+        setElapsedSec(0);
+        setFocusModeOpen(false);
+        lastStudiconLevelRef.current = null;
+        if (e.message) pushToast({ message: e.message, tone: 'info', durationMs: 7000 });
+        bumpData();
+        refreshMilestones();
+        refreshBackupStatus();
+        return;
+      }
+      throw err;
+    }
+  }, [bumpData, playSound, pushToast, refreshBackupStatus, refreshMilestones]);
 
   const stopTimer = useCallback(
     async (opts?: {

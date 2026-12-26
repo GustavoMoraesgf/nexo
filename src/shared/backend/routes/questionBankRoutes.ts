@@ -1134,7 +1134,7 @@ export function registerQuestionBankRoutes(router: AppRouterLike, db: DbLike, pl
           syllabusKey,
           kind,
           file.originalname,
-          detectedMime,
+          saved.mime ?? detectedMime,
           saved.size,
           saved.storedName,
           hash,

@@ -794,6 +794,21 @@ export const ACTIONS: ActionDefinition[] = [
     },
   },
   {
+    id: 'new-custom-exam-template',
+    label: 'Criar modelo personalizado de prova',
+    subtitle: 'Montar prova ou simulado com seções, pesos, cortes e redação própria',
+    group: 'Criar',
+    icon: 'Sparkles',
+    verbs: ['create', 'start'],
+    nouns: ['modelo personalizado', 'prova personalizada', 'simulado personalizado', 'concurso', 'vestibular personalizado', 'certificacao'],
+    extraKeywords: ['criar modelo', 'novo modelo', 'montar prova', 'custom exam', 'cebraspe', 'fgv', 'fcc'],
+    params: ['title'],
+    primaryRankBoost: 7,
+    run: (deps) => {
+      dispatchAfterNav(deps.navigate, '/simulados', 'enemhub:custom-exam-create', {});
+    },
+  },
+  {
     id: 'new-book',
     label: 'Novo livro',
     subtitle: 'Adicionar obra ao acervo de leituras',
@@ -1379,6 +1394,66 @@ export const ACTIONS: ActionDefinition[] = [
     extraKeywords: ['como funciona cada parte', 'cronograma por tempo', 'guia nexo'],
     primaryRankBoost: 9,
     run: (deps) => deps.navigate('/como-funciona'),
+  },
+  {
+    id: 'open-noise',
+    label: 'Abrir Ruídos',
+    subtitle: 'Sons ambientes, cores de ruído, binaurais e mixer offline',
+    group: 'Abrir',
+    icon: 'Volume2',
+    verbs: ['open'],
+    nouns: ['ruidos', 'ruido', 'som', 'sons', 'ambiente', 'chuva', 'marrom', 'branco', 'rosa', 'foco', 'ondas', 'mixer'],
+    extraKeywords: ['barulho', 'som ambiente', 'ruido marrom', 'ruido branco', 'som de chuva', 'ilha do nexo'],
+    primaryRankBoost: 10,
+    run: (deps) => deps.navigate('/ruidos'),
+  },
+  {
+    id: 'play-noise-rain',
+    label: 'Tocar chuva leve',
+    subtitle: 'Inicia o som de chuva leve em segundo plano',
+    group: 'Abrir',
+    icon: 'Volume2',
+    verbs: ['start'],
+    nouns: ['chuva', 'som de chuva', 'chuva leve', 'ruido chuva'],
+    extraKeywords: ['tocar chuva', 'colocar chuva', 'ouvir chuva'],
+    primaryRankBoost: 12,
+    run: () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexo:noise-action', { detail: { action: 'play', soundId: 'chuva_leve' } }));
+      }
+    },
+  },
+  {
+    id: 'play-noise-brown',
+    label: 'Tocar ruído marrom',
+    subtitle: 'Inicia o ruído marrom contínuo em segundo plano',
+    group: 'Abrir',
+    icon: 'Volume2',
+    verbs: ['start'],
+    nouns: ['ruido marrom', 'marrom', 'brown noise'],
+    extraKeywords: ['tocar marrom', 'tocar ruido marrom', 'ouvir marrom'],
+    primaryRankBoost: 11,
+    run: () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexo:noise-action', { detail: { action: 'play', soundId: 'marrom' } }));
+      }
+    },
+  },
+  {
+    id: 'pause-noise',
+    label: 'Pausar ruídos',
+    subtitle: 'Silencia imediatamente os sons ambientes em execução',
+    group: 'Abrir',
+    icon: 'Pause',
+    verbs: ['stop', 'pause'],
+    nouns: ['ruidos', 'ruido', 'som', 'sons', 'chuva', 'ambiente'],
+    extraKeywords: ['parar som', 'pausar chuva', 'silenciar ruidos'],
+    primaryRankBoost: 11,
+    run: () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('nexo:noise-action', { detail: { action: 'pause' } }));
+      }
+    },
   },
 
   // ============ GAMIFICAÇÃO ============

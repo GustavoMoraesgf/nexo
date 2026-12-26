@@ -30,6 +30,7 @@ import { api, ApiError } from '../lib/api';
 import { ColorPicker } from '../components/ColorPicker';
 import { StudiconDisplay } from '../components/StudiconDisplay';
 import { LiveStudyingSection } from '../components/LiveStudyingSection';
+import { NoiseTriggerButton } from '../components/NoiseTriggerButton';
 import { MilestoneBadgeArt, getMilestoneVisualAuraStyle } from '../components/MilestoneBadgeArt';
 import {
   SegmentedPills,
@@ -326,13 +327,17 @@ export function TimerPage() {
     lastPomoPhaseRef.current = key;
   }, [pomodoroState, runningTimer, playSound, pushToast]);
 
+  const baseReqIdRef = useRef(0);
+
   const loadBase = () => {
+    const reqId = ++baseReqIdRef.current;
     Promise.all([
       api.get<Subject[]>(`/subjects?day=${selectedDay}`),
       api.get<Book[]>('/books'),
       api.get<{ tasks: Task[] }>(`/tasks?date=${selectedDay}`),
     ])
       .then(([subs, bks, tks]) => {
+        if (reqId !== baseReqIdRef.current) return;
         setSubjects(subs);
         setBooks(bks);
         setTasksToday(tks.tasks);
@@ -1476,6 +1481,8 @@ export function TimerPage() {
               >
                 <Maximize2 className="w-3.5 h-3.5 text-[var(--accent)]" /> Modo Foco
               </motion.button>
+
+              <NoiseTriggerButton label="Ruídos" />
 
               <motion.button
                 type="button"

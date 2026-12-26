@@ -705,7 +705,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
     for (let i = 0; i < validated.length; i++) {
       const { file, mime } = validated[i];
       const saved = await platform.saveUploadedFile(file, mime);
-      const info = stmt.run(essayId, kind, saved.storedName, file.originalname, mime, saved.size, maxPos + 1 + i, now);
+      const info = stmt.run(essayId, kind, saved.storedName, file.originalname, saved.mime ?? mime, saved.size, maxPos + 1 + i, now);
       inserted.push(db.prepare('SELECT * FROM essay_files WHERE id = ?').get(Number(info.lastInsertRowid)));
     }
     res.status(201).json(inserted);
@@ -1628,7 +1628,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       const saved = await platform.saveUploadedFile(file, mime);
       const info = db
         .prepare('INSERT INTO exam_files (exam_id, kind, path, original_name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(examId, kind, saved.storedName, file.originalname, mime, saved.size, now);
+        .run(examId, kind, saved.storedName, file.originalname, saved.mime ?? mime, saved.size, now);
       inserted.push(db.prepare('SELECT * FROM exam_files WHERE id = ?').get(Number(info.lastInsertRowid)));
     }
     res.status(201).json(inserted);
@@ -3275,7 +3275,7 @@ export function registerExamsEssaysBackupRoutes(router: AppRouterLike, db: DbLik
       const saved = await platform.saveUploadedFile(file, mime);
       const info = db
         .prepare('INSERT INTO error_files (error_id, path, original_name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(errorId, saved.storedName, file.originalname, mime, saved.size, now);
+        .run(errorId, saved.storedName, file.originalname, saved.mime ?? mime, saved.size, now);
       inserted.push(db.prepare('SELECT * FROM error_files WHERE id = ?').get(Number(info.lastInsertRowid)) as ErrorFile);
     }
     logActivity(db, 'error', errorId, 'update', `${inserted.length} anexo(s) adicionado(s) ao erro #${errorId}`);

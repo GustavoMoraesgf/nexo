@@ -63,8 +63,13 @@ const SOUND_PATTERNS: Record<SoundEffectType, NoteStep[]> = {
 };
 
 let sharedAudioCtx: AudioContext | null = null;
+let noiseDuckHandler: ((durationSec: number) => void) | null = null;
 
-function getAudioContext(): AudioContext | null {
+export function registerNoiseDuckHandler(handler: ((durationSec: number) => void) | null): void {
+  noiseDuckHandler = handler;
+}
+
+export function getSharedAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx =
     window.AudioContext ||
@@ -81,9 +86,17 @@ function getAudioContext(): AudioContext | null {
 
 export function playSoundEffect(type: SoundEffectType): void {
   try {
-    const ctx = getAudioContext();
+    const ctx = getSharedAudioContext();
     if (!ctx) return;
     const notes = SOUND_PATTERNS[type] ?? SOUND_PATTERNS.save_item;
+    const maxEnd = notes.reduce((m, s) => Math.max(m, s.delay + s.duration), 0.35);
+    if (noiseDuckHandler) {
+      try {
+        noiseDuckHandler(maxEnd);
+      } catch {
+        // ignore ducking failure
+      }
+    }
     const now = ctx.currentTime;
 
     for (const step of notes) {

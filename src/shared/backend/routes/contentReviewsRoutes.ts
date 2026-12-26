@@ -1160,7 +1160,7 @@ export function registerContentReviewsRoutes(
             content_review_id, kind, path, original_name, mime, size, external_url, created_at
           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`
         )
-        .run(contentReviewId, kind, saved.storedName, file.originalname, mime, saved.size, now);
+        .run(contentReviewId, kind, saved.storedName, file.originalname, saved.mime ?? mime, saved.size, now);
       inserted.push(
         db.prepare('SELECT * FROM content_review_files WHERE id = ?').get(Number(info.lastInsertRowid)) as ContentReviewFile
       );

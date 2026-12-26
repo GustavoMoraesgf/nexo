@@ -164,6 +164,7 @@ const FILTER_LABELS: Partial<Record<SearchTypeFilter, string>> = {
   essays: 'Redações',
   exams: 'Simulados',
   exam_sessions: 'Pastas',
+  custom_templates: 'Modelos',
   exam_questions: 'Questões',
   tasks: 'Tarefas',
   events: 'Eventos',
@@ -406,6 +407,24 @@ export function buildSearchModel(
           title: es.name,
           dotColor: es.color,
           icon: <FolderPlus className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
+        })),
+      });
+    }
+    if (results.custom_templates && results.custom_templates.length > 0) {
+      entitySections.push({
+        key: 'custom_templates',
+        title: 'Modelos Personalizados',
+        items: results.custom_templates.map((tpl) => ({
+          flatOption: {
+            flatId: `ctpl-${tpl.id}`,
+            kind: 'navigate',
+            route: `/simulados?customTemplate=${tpl.id}`,
+            label: tpl.name,
+          },
+          title: tpl.name,
+          subtitle: [tpl.board_name, tpl.institution, `${tpl.total_questions} q.`].filter(Boolean).join(' · '),
+          dotColor: tpl.color,
+          icon: <Sparkles className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />,
         })),
       });
     }

@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { SCHEMA_VERSION } from './schema.ts';
 import { sha256Hex } from './sha256.ts';
 import type { BackendPlatform, DbLike } from './types.ts';
@@ -35,6 +35,9 @@ export const BACKUP_TABLES = [
   'exam_files',
   'exam_splits',
   'exam_discursive_items',
+  'custom_exam_templates',
+  'custom_exam_template_versions',
+  'custom_syllabus_progress',
   'enem_years_config',
   'errors',
   'error_files',
@@ -64,6 +67,7 @@ export const BACKUP_TABLES = [
   'exam_question_supports',
   'exam_questions',
   'exam_question_jobs',
+  'monthly_recaps',
   'goals',
   'library_items',
   'activity_log',
@@ -258,23 +262,69 @@ export async function createBackupArchive(
     'data.json': sha256Hex(dataBytes),
   };
 
-  const zipEntries: Record<string, Uint8Array> = {
-    'manifest.json': manifestBytes,
-    'data.json': dataBytes,
-  };
+  let zipBytes: Uint8Array;
+  if (includeUploads && platform.listStoredFileNames) {
+    // Low-memory path: read, hash, and deflate ONE upload at a time.
+    const zipChunks: Uint8Array[] = [];
+    let zipTotalLen = 0;
+    const zip = new Zip((err, data) => {
+      if (err) throw err;
+      if (data && data.byteLength > 0) {
+        zipChunks.push(data);
+        zipTotalLen += data.byteLength;
+      }
+    });
+    const addEntry = (name: string, bytes: Uint8Array, level: 0 | 6 = 6) => {
+      const entry = new ZipDeflate(name, { level });
+      zip.add(entry);
+      entry.push(bytes, true);
+    };
 
-  if (includeUploads) {
-    const files = await platform.listStoredFiles();
-    for (const f of files) {
-      const entryName = `uploads/${f.name}`;
-      zipEntries[entryName] = f.data;
-      checksums[entryName] = sha256Hex(f.data);
+    addEntry('manifest.json', manifestBytes, 6);
+    addEntry('data.json', dataBytes, 6);
+
+    const names = await platform.listStoredFileNames();
+    for (const name of names) {
+      if (name.startsWith('.')) continue;
+      const fileData = await platform.readStoredFile(name);
+      if (!fileData) continue;
+      const entryName = `uploads/${name}`;
+      checksums[entryName] = sha256Hex(fileData);
+      // Skip re-deflating already-compressed media/archives for speed & low CPU.
+      const lower = name.toLowerCase();
+      const level: 0 | 6 = /\.(webp|jpe?g|png|pdf|zip|gz)$/i.test(lower) ? 0 : 6;
+      addEntry(entryName, fileData, level);
     }
+
+    addEntry('checksums.json', strToU8(JSON.stringify(checksums, null, 2)), 6);
+    zip.end();
+
+    zipBytes = new Uint8Array(zipTotalLen);
+    let offset = 0;
+    for (const c of zipChunks) {
+      zipBytes.set(c, offset);
+      offset += c.byteLength;
+    }
+  } else {
+    const zipEntries: Record<string, Uint8Array> = {
+      'manifest.json': manifestBytes,
+      'data.json': dataBytes,
+    };
+
+    if (includeUploads) {
+      const files = await platform.listStoredFiles();
+      for (const f of files) {
+        if (f.name.startsWith('.')) continue;
+        const entryName = `uploads/${f.name}`;
+        zipEntries[entryName] = f.data;
+        checksums[entryName] = sha256Hex(f.data);
+      }
+    }
+
+    zipEntries['checksums.json'] = strToU8(JSON.stringify(checksums, null, 2));
+    zipBytes = zipSync(zipEntries, { level: 6 });
   }
 
-  zipEntries['checksums.json'] = strToU8(JSON.stringify(checksums, null, 2));
-
-  const zipBytes = zipSync(zipEntries, { level: 6 });
   const targetPath = await platform.saveBackupArchive(backupDir, filename, zipBytes);
 
   const archiveHash = sha256Hex(zipBytes);
@@ -284,6 +334,13 @@ export async function createBackupArchive(
 
   if (kind !== 'pre_action') {
     db.prepare('UPDATE change_counter SET since_backup = 0, last_backup_at = ? WHERE id = 1').run(now);
+  }
+
+  // Cap retained automatic backups so the persistent disk never fills silently (manual backups are kept).
+  if (kind === 'pre_action') {
+    await pruneBackupsByKind(db, platform, backupDir, ['pre_action'], 3);
+  } else if (kind === 'auto' || kind === 'smart') {
+    await pruneBackupsByKind(db, platform, backupDir, ['auto', 'smart'], 5);
   }
 
   db.prepare('INSERT INTO activity_log (ts, entity, entity_id, action, summary) VALUES (?, ?, ?, ?, ?)').run(
@@ -304,6 +361,28 @@ export async function createBackupArchive(
     created_at: now,
     path: targetPath,
   };
+}
+
+async function pruneBackupsByKind(
+  db: DbLike,
+  platform: BackendPlatform,
+  backupDir: string,
+  kinds: string[],
+  keep: number
+): Promise<void> {
+  if (kinds.length === 0) return;
+  const placeholders = kinds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`SELECT id, filename FROM backups WHERE kind IN (${placeholders}) ORDER BY created_at DESC, id DESC`)
+    .all(...kinds) as Array<{ id: number; filename: string }>;
+  for (const stale of rows.slice(keep)) {
+    try {
+      await platform.deleteBackupArchive(backupDir, stale.filename);
+      db.prepare('DELETE FROM backups WHERE id = ?').run(stale.id);
+    } catch {
+      // Never fail backup creation due to cleanup error
+    }
+  }
 }
 
 export function parseAndVerifyBackupBytes(bytes: Uint8Array) {

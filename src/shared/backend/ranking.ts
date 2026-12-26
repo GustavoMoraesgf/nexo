@@ -1016,7 +1016,7 @@ export async function buildUsersRankingPayload(params: {
   const userRows = authDb
     .prepare(
       `SELECT * FROM users
-       WHERE deleted_at IS NULL
+       WHERE deleted_at IS NULL AND disabled_at IS NULL AND COALESCE(is_demo, 0) = 0
        ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC`
     )
     .all() as AuthUserRow[];

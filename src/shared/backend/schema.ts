@@ -1,6 +1,6 @@
 import type { DbLike } from './types.ts';
 
-export const SCHEMA_VERSION = 26;
+export const SCHEMA_VERSION = 30;
 
 export const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -1300,6 +1300,128 @@ export const MIGRATIONS: Array<{ version: number; sql: string }> = [
     sql: `
       ALTER TABLE exam_question_jobs ADD COLUMN expected_questions INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE exam_question_jobs ADD COLUMN progress_pct INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 27,
+    sql: `
+      CREATE TABLE IF NOT EXISTS monthly_recaps (
+        user_id INTEGER NOT NULL DEFAULT 0,
+        month TEXT NOT NULL,
+        json TEXT NOT NULL,
+        generated_at INTEGER NOT NULL,
+        seen_at INTEGER,
+        completed_at INTEGER,
+        PRIMARY KEY (user_id, month)
+      );
+      CREATE INDEX IF NOT EXISTS idx_monthly_recaps_month ON monthly_recaps(month DESC);
+      CREATE INDEX IF NOT EXISTS idx_study_sessions_started_at ON study_sessions(started_at);
+      CREATE INDEX IF NOT EXISTS idx_errors_created_at ON errors(created_at);
+      CREATE INDEX IF NOT EXISTS idx_book_highlights_created_at ON book_highlights(created_at);
+      CREATE INDEX IF NOT EXISTS idx_repertoires_created_at ON repertoires(created_at);
+      CREATE INDEX IF NOT EXISTS idx_content_review_logs_date ON content_review_logs(reviewed_date);
+    `,
+  },
+  {
+    version: 28,
+    sql: `
+      ALTER TABLE running_timer ADD COLUMN last_heartbeat_at INTEGER;
+      ALTER TABLE running_timer ADD COLUMN disconnected_at INTEGER;
+    `,
+  },
+  {
+    version: 29,
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_essay_files_essay ON essay_files(essay_id);
+      CREATE INDEX IF NOT EXISTS idx_exam_files_exam ON exam_files(exam_id);
+      CREATE INDEX IF NOT EXISTS idx_exam_blocks_exam ON exam_blocks(exam_id);
+      CREATE INDEX IF NOT EXISTS idx_exam_splits_exam ON exam_splits(exam_id);
+      CREATE INDEX IF NOT EXISTS idx_exams_session ON exams(session_id);
+      CREATE INDEX IF NOT EXISTS idx_study_sessions_book ON study_sessions(book_id);
+      CREATE INDEX IF NOT EXISTS idx_tasks_subject ON tasks(subject_id);
+      CREATE INDEX IF NOT EXISTS idx_task_occurrences_task ON task_occurrences(task_id);
+      CREATE INDEX IF NOT EXISTS idx_essays_grader ON essays(grader_id);
+      CREATE INDEX IF NOT EXISTS idx_books_subject ON books(subject_id);
+      CREATE INDEX IF NOT EXISTS idx_axis_topics_axis ON axis_topics(axis_id);
+      CREATE INDEX IF NOT EXISTS idx_repertoire_reviews_rep ON repertoire_reviews(repertoire_id);
+      CREATE INDEX IF NOT EXISTS idx_essay_repertoires_essay ON essay_repertoires(essay_id);
+      CREATE INDEX IF NOT EXISTS idx_essay_repertoires_rep ON essay_repertoires(repertoire_id);
+      CREATE INDEX IF NOT EXISTS idx_reading_session_details_session ON reading_session_details(session_id);
+      CREATE INDEX IF NOT EXISTS idx_reading_session_details_book ON reading_session_details(book_id);
+      CREATE INDEX IF NOT EXISTS idx_flashcard_decks_subject ON flashcard_decks(subject_id);
+    `,
+  },
+  {
+    version: 30,
+    sql: `
+      CREATE TABLE IF NOT EXISTS custom_exam_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        board_name TEXT,
+        institution TEXT,
+        role_or_course TEXT,
+        color TEXT NOT NULL DEFAULT '#8B5CF6',
+        icon TEXT NOT NULL DEFAULT 'graduation-cap',
+        favorite INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        current_version INTEGER NOT NULL DEFAULT 1,
+        primary_date TEXT,
+        total_questions INTEGER NOT NULL DEFAULT 0,
+        total_duration_min INTEGER NOT NULL DEFAULT 0,
+        total_max_score REAL NOT NULL DEFAULT 0,
+        deleted_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_custom_exam_templates_archived ON custom_exam_templates(archived, deleted_at);
+      CREATE INDEX IF NOT EXISTS idx_custom_exam_templates_fav ON custom_exam_templates(favorite);
+
+      CREATE TABLE IF NOT EXISTS custom_exam_template_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        template_id INTEGER NOT NULL REFERENCES custom_exam_templates(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        blueprint_json TEXT NOT NULL,
+        note TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE(template_id, version)
+      );
+      CREATE INDEX IF NOT EXISTS idx_custom_exam_versions_template ON custom_exam_template_versions(template_id, version DESC);
+
+      CREATE TABLE IF NOT EXISTS custom_syllabus_progress (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        template_id INTEGER NOT NULL REFERENCES custom_exam_templates(id) ON DELETE CASCADE,
+        topic_id TEXT NOT NULL,
+        studied INTEGER NOT NULL DEFAULT 0,
+        reviewed INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(template_id, topic_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_custom_syllabus_template ON custom_syllabus_progress(template_id);
+
+      ALTER TABLE exams ADD COLUMN custom_template_id INTEGER;
+      ALTER TABLE exams ADD COLUMN custom_template_version INTEGER;
+      ALTER TABLE exams ADD COLUMN custom_snapshot_json TEXT;
+      ALTER TABLE exams ADD COLUMN custom_phase_key TEXT;
+      ALTER TABLE exams ADD COLUMN custom_official_stage TEXT;
+      ALTER TABLE exams ADD COLUMN custom_prelim_answers_json TEXT;
+      ALTER TABLE exams ADD COLUMN custom_score_json TEXT;
+      ALTER TABLE exams ADD COLUMN custom_goal_json TEXT;
+      CREATE INDEX IF NOT EXISTS idx_exams_custom_template ON exams(custom_template_id);
+
+      ALTER TABLE exam_blocks ADD COLUMN custom_section_id TEXT;
+      ALTER TABLE exam_blocks ADD COLUMN wrong_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE exam_blocks ADD COLUMN score_obtained REAL;
+      ALTER TABLE exam_blocks ADD COLUMN score_max REAL;
+      ALTER TABLE exam_blocks ADD COLUMN section_meta_json TEXT;
+
+      ALTER TABLE essays ADD COLUMN custom_template_id INTEGER;
+      ALTER TABLE essays ADD COLUMN custom_essay_slot_id TEXT;
+      ALTER TABLE essays ADD COLUMN is_ai_estimate INTEGER NOT NULL DEFAULT 0;
+
+      ALTER TABLE errors ADD COLUMN custom_template_id INTEGER;
+      ALTER TABLE errors ADD COLUMN custom_section_id TEXT;
+      ALTER TABLE errors ADD COLUMN custom_topic_id TEXT;
     `,
   },
 ];

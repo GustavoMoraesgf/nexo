@@ -57,14 +57,41 @@ import { LiquidSelect } from '../components/LiquidSelect';
 import { SegmentedPills, SpringModal, TactileBackButton } from '../components/MotionPrimitives';
 import { IOS_ICON_SPRING, IOS_ROUTE_EASE } from '../components/motionConfig';
 import { useAppStore } from '../stores/useAppStore';
+import { useNoiseStore } from '../stores/useNoiseStore';
+import { NoiseTriggerButton } from '../components/NoiseTriggerButton';
 import { BoardBadge, BoardRubricDetail } from '../components/BoardEssayRubricFields';
-import { StandardEssayModal } from '../components/StandardEssayModal';
 import { ExamDiagnosticsOverview, ExamPostDiagnosticsCard } from '../components/ExamDiagnosticsPanel';
-import { FuvestFinalScoreCalculator } from '../components/FuvestFinalScoreCalculator';
 import { FuvestDiscursiveEditor } from '../components/FuvestDiscursiveEditor';
 import { MentorCorrectionCard } from '../components/mentor/MentorCorrectionCard';
-import { QuestionBankPanel } from '../components/QuestionBankPanel';
-import { MentorCorrectionWizard } from '../components/mentor/MentorCorrectionWizard';
+
+const StandardEssayModal = React.lazy(() =>
+  import('../components/StandardEssayModal').then((m) => ({ default: m.StandardEssayModal }))
+);
+const FuvestFinalScoreCalculator = React.lazy(() =>
+  import('../components/FuvestFinalScoreCalculator').then((m) => ({ default: m.FuvestFinalScoreCalculator }))
+);
+const QuestionBankPanel = React.lazy(() =>
+  import('../components/QuestionBankPanel').then((m) => ({ default: m.QuestionBankPanel }))
+);
+const MentorCorrectionWizard = React.lazy(() =>
+  import('../components/mentor/MentorCorrectionWizard').then((m) => ({ default: m.MentorCorrectionWizard }))
+);
+const CustomExamGallery = React.lazy(() =>
+  import('../components/customExams/CustomExamGallery').then((m) => ({ default: m.CustomExamGallery }))
+);
+const CustomExamCreatorModal = React.lazy(() =>
+  import('../components/customExams/CustomExamCreatorModal').then((m) => ({ default: m.CustomExamCreatorModal }))
+);
+const CustomExamWorkspace = React.lazy(() =>
+  import('../components/customExams/CustomExamWorkspace').then((m) => ({ default: m.CustomExamWorkspace }))
+);
+import type {
+  CustomExamBlueprint,
+  CustomExamTemplate,
+  CustomPastGroup,
+  CustomStarterPreset,
+} from '../shared/customExam';
+import type { Subject } from '../shared/types';
 import {
   ALL_EXAM_BLOCK_META,
   COMPETENCIES,
@@ -271,6 +298,11 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
   // Full-Screen Exam Chronometer
   const [chronoExam, setChronoExam] = useState<Exam | null>(null);
+  const { setExamModeActive } = useNoiseStore();
+  useEffect(() => {
+    setExamModeActive(Boolean(chronoExam));
+    return () => setExamModeActive(false);
+  }, [chronoExam, setExamModeActive]);
   const [chronoMode, setChronoMode] = useState<'progressive' | 'countdown'>('countdown');
   const [chronoTargetSec, setChronoTargetSec] = useState(5 * 3600 + 1800);
   const [chronoStartedAtMs, setChronoStartedAtMs] = useState<number>(() => Date.now());
@@ -305,6 +337,106 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
   // Mentor de Correção Wizard
   const [mentorWizardExamId, setMentorWizardExamId] = useState<number | null>(null);
+
+  // Modelos Personalizados (lazy loaded)
+  const [customTemplates, setCustomTemplates] = useState<CustomExamTemplate[]>([]);
+  const [customPastGroups, setCustomPastGroups] = useState<CustomPastGroup[]>([]);
+  const [customSubjects, setCustomSubjects] = useState<Subject[]>([]);
+  const [customLoading, setCustomLoading] = useState(false);
+  const [customShowArchived, setCustomShowArchived] = useState(false);
+  const [customCreatorOpen, setCustomCreatorOpen] = useState(false);
+  const [customEditingTpl, setCustomEditingTpl] = useState<CustomExamTemplate | null>(null);
+  const [customInitPreset, setCustomInitPreset] = useState<{
+    title: string;
+    color: string;
+    icon: string;
+    board_name: string;
+    blueprint: CustomExamBlueprint;
+  } | null>(null);
+
+  const loadCustomTemplates = async (includeArchived = customShowArchived) => {
+    setCustomLoading(true);
+    try {
+      const [tpls, past, subs] = await Promise.all([
+        api.get<CustomExamTemplate[]>(`/custom-exams/templates${includeArchived ? '?archived=1' : ''}`),
+        api.get<CustomPastGroup[]>('/custom-exams/past'),
+        api.get<Subject[]>('/subjects'),
+      ]);
+      setCustomTemplates(tpls);
+      setCustomPastGroups(past);
+      setCustomSubjects(subs);
+    } catch {
+      // ignore offline transient errors
+    } finally {
+      setCustomLoading(false);
+    }
+  };
+
+  const handleUseCustomTemplate = async (tpl: CustomExamTemplate, kind: 'simulado' | 'past') => {
+    try {
+      const res = await api.post<{ id: number }>(`/custom-exams/templates/${tpl.id}/create-exam`, {
+        kind,
+        name: kind === 'past' ? `${tpl.name} (${new Date().getFullYear()})` : `${tpl.name} — Tentativa`,
+        date: todayIso,
+      });
+      setWizardOpen(false);
+      pushToast({ message: `"${tpl.name}" pronto para responder!`, tone: 'success' });
+      bumpData();
+      navigate(`/simulados/${res.id}`);
+    } catch (err: any) {
+      pushToast({ message: err?.message || 'Erro ao criar prova a partir do modelo.', tone: 'error' });
+    }
+  };
+
+  const handleToggleFavCustom = async (tpl: CustomExamTemplate) => {
+    await api.patch(`/custom-exams/templates/${tpl.id}/favorite`, { favorite: tpl.favorite !== 1 });
+    void loadCustomTemplates();
+  };
+
+  const handleToggleArchiveCustom = async (tpl: CustomExamTemplate) => {
+    await api.patch(`/custom-exams/templates/${tpl.id}/archive`, { archived: tpl.archived !== 1 });
+    pushToast({ message: tpl.archived ? 'Modelo reativado.' : 'Modelo arquivado.', tone: 'info' });
+    void loadCustomTemplates();
+  };
+
+  const handleDuplicateCustom = async (tpl: CustomExamTemplate) => {
+    await api.post(`/custom-exams/templates/${tpl.id}/duplicate`, {});
+    pushToast({ message: 'Modelo duplicado!', tone: 'success' });
+    void loadCustomTemplates();
+  };
+
+  const handleDeleteCustom = async (tpl: CustomExamTemplate) => {
+    await api.del(`/custom-exams/templates/${tpl.id}`);
+    pushToast({ message: 'Modelo movido para a Lixeira.', tone: 'info' });
+    void loadCustomTemplates();
+  };
+
+  const openCustomCreatorNew = () => {
+    setCustomEditingTpl(null);
+    setCustomInitPreset(null);
+    setCustomCreatorOpen(true);
+    if (customSubjects.length === 0) void loadCustomTemplates();
+  };
+
+  const openCustomCreatorPreset = (preset: CustomStarterPreset) => {
+    setCustomEditingTpl(null);
+    setCustomInitPreset({
+      title: preset.title,
+      color: preset.color,
+      icon: preset.icon,
+      board_name: preset.board_name,
+      blueprint: preset.blueprint(),
+    });
+    setCustomCreatorOpen(true);
+    if (customSubjects.length === 0) void loadCustomTemplates();
+  };
+
+  const openCustomCreatorEdit = (tpl: CustomExamTemplate) => {
+    setCustomInitPreset(null);
+    setCustomEditingTpl(tpl);
+    setCustomCreatorOpen(true);
+    if (customSubjects.length === 0) void loadCustomTemplates();
+  };
 
   const loadAll = () => {
     Promise.all([
@@ -349,8 +481,40 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
       if (prefill?.date && /^\d{4}-\d{2}-\d{2}$/.test(prefill.date)) setWizDate(prefill.date);
     };
     window.addEventListener('enemhub:new-exam', onNewExam);
-    return () => window.removeEventListener('enemhub:new-exam', onNewExam);
+    const onCustomCreate = () => openCustomCreatorNew();
+    window.addEventListener('enemhub:custom-exam-create', onCustomCreate);
+    return () => {
+      window.removeEventListener('enemhub:new-exam', onNewExam);
+      window.removeEventListener('enemhub:custom-exam-create', onCustomCreate);
+    };
   }, [sessions, selectedSessionId]);
+
+  // Open custom gallery or creator when deep-linked from Global Search (?customTemplate=ID)
+  useEffect(() => {
+    const [, qs = ''] = route.split('?');
+    if (!qs) return;
+    const params = new URLSearchParams(qs);
+    const tplId = Number(params.get('customTemplate'));
+    if (tplId > 0) {
+      setWizBoard('CUSTOM');
+      setWizardOpen(true);
+      void loadCustomTemplates().then(() => {
+        api
+          .get<{ template: CustomExamTemplate }>(`/custom-exams/templates/${tplId}`)
+          .then((res) => {
+            if (res?.template) openCustomCreatorEdit(res.template);
+          })
+          .catch(() => {});
+      });
+    }
+  }, [route]);
+
+  // Refresh custom templates when Personalizado tab is active
+  useEffect(() => {
+    if ((wizardOpen && wizBoard === 'CUSTOM') || (mode === 'enem' && pastBoard === 'CUSTOM')) {
+      void loadCustomTemplates(customShowArchived);
+    }
+  }, [wizardOpen, wizBoard, mode, pastBoard, customShowArchived]);
 
   // Sync deep route /simulados/:id or /enem?board=...
   useEffect(() => {
@@ -920,11 +1084,15 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
   // ---------------- FULL-SCREEN EXAM CHRONOMETER + MENTOR WIZARD (PORTALED) ----------------
   const chronoOverlay = (
     <>
-      <MentorCorrectionWizard
-        open={mentorWizardExamId !== null}
-        examId={mentorWizardExamId}
-        onClose={() => setMentorWizardExamId(null)}
-      />
+      {mentorWizardExamId !== null && (
+        <React.Suspense fallback={null}>
+          <MentorCorrectionWizard
+            open={true}
+            examId={mentorWizardExamId}
+            onClose={() => setMentorWizardExamId(null)}
+          />
+        </React.Suspense>
+      )}
       {typeof document !== 'undefined' && chronoExam
         ? createPortal(
           <AnimatePresence>
@@ -964,6 +1132,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      <NoiseTriggerButton label="Ruídos" />
                       <button
                         type="button"
                         onClick={() => setChronoMode(chronoMode === 'countdown' ? 'progressive' : 'countdown')}
@@ -1173,7 +1342,29 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
     </>
   );
 
-  // ---------------- PROVAS ANTERIORES VIEW (ENEM · UNIRV · UFG · FUVEST) ----------------
+  const customCreatorModalNode = (
+    <React.Suspense fallback={null}>
+      <CustomExamCreatorModal
+        open={customCreatorOpen}
+        onClose={() => setCustomCreatorOpen(false)}
+        subjects={customSubjects}
+        initialTemplate={customEditingTpl}
+        initialPreset={customInitPreset}
+        onSaved={(saved, action) => {
+          setCustomCreatorOpen(false);
+          pushToast({ message: `Modelo "${saved.name}" salvo (v${saved.current_version})!`, tone: 'success' });
+          void loadCustomTemplates(customShowArchived);
+          if (action === 'simulado') {
+            void handleUseCustomTemplate(saved, 'simulado');
+          } else if (action === 'past') {
+            void handleUseCustomTemplate(saved, 'past');
+          }
+        }}
+      />
+    </React.Suspense>
+  );
+
+  // ---------------- PROVAS ANTERIORES VIEW (ENEM · UNIRV · UFG · FUVEST · PERSONALIZADO) ----------------
   if (
     mode === 'enem' ||
     selectedEnemKey !== null ||
@@ -1373,7 +1564,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         ? 'UniRV Medicina — Provas Anteriores'
                         : pastBoard === 'UFG'
                           ? 'UFG Vestibular — Provas Anteriores'
-                          : 'FUVEST — Provas Anteriores'}
+                          : pastBoard === 'CUSTOM'
+                            ? 'Provas Personalizadas — Modelos & Histórico'
+                            : 'FUVEST — Provas Anteriores'}
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {pastBoard === 'ENEM'
@@ -1382,7 +1575,9 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         ? 'Múltipla escolha (50q) ou Caderno V/F (18 questões · 72 itens) · 9 disciplinas + Redação ANEXO III (0–8,0 pts)'
                         : pastBoard === 'UFG'
                           ? 'Matutino (24q Linguagens + Redação 0–24,0) & Vespertino (72q Mat + Nat + Hum)'
-                          : '1ª Fase (80/90q Conhecimentos Gerais) + 2ª Fase Dia 1 (Português/Linguagens + Redação /50) + Dia 2 (discursivas) · Nota final /1000'}
+                          : pastBoard === 'CUSTOM'
+                            ? 'Use seus modelos salvos para registrar provas antigas organizadas por banca e ano'
+                            : '1ª Fase (80/90q Conhecimentos Gerais) + 2ª Fase Dia 1 (Português/Linguagens + Redação /50) + Dia 2 (discursivas) · Nota final /1000'}
                   </p>
                 </div>
 
@@ -1398,6 +1593,7 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         { value: 'UNIRV' as ExamBoard, label: 'UniRV' },
                         { value: 'UFG' as ExamBoard, label: 'UFG' },
                         { value: 'FUVEST' as ExamBoard, label: 'FUVEST' },
+                        { value: 'CUSTOM' as ExamBoard, label: 'Personalizado' },
                       ]}
                     />
                   </div>
@@ -1425,6 +1621,14 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                         <Plus className="w-4 h-4" /> Adicionar edição
                       </button>
                     </>
+                  ) : pastBoard === 'CUSTOM' ? (
+                    <button
+                      type="button"
+                      onClick={openCustomCreatorNew}
+                      className="px-4 py-2 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4" /> Criar modelo
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -1686,8 +1890,46 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                     </div>
                   )}
 
-                  <FuvestFinalScoreCalculator editions={fuvestEditions} />
+                  <React.Suspense fallback={null}>
+                    <FuvestFinalScoreCalculator editions={fuvestEditions} />
+                  </React.Suspense>
                 </div>
+              )}
+
+              {pastBoard === 'CUSTOM' && (
+                <React.Suspense fallback={null}>
+                  <CustomExamGallery
+                    templates={customTemplates}
+                    loading={customLoading}
+                    mode="past"
+                    pastGroups={customPastGroups}
+                    showArchived={customShowArchived}
+                    onRefreshShowArchived={setCustomShowArchived}
+                    onCreateNew={openCustomCreatorNew}
+                    onStartFromPreset={openCustomCreatorPreset}
+                    onUseTemplate={(tpl) => void handleUseCustomTemplate(tpl, 'past')}
+                    onEditTemplate={openCustomCreatorEdit}
+                    onDuplicateTemplate={(tpl) => void handleDuplicateCustom(tpl)}
+                    onToggleFavorite={(tpl) => void handleToggleFavCustom(tpl)}
+                    onToggleArchive={(tpl) => void handleToggleArchiveCustom(tpl)}
+                    onDeleteTemplate={(tpl) => void handleDeleteCustom(tpl)}
+                    onOpenExam={(examId) => navigate(`/simulados/${examId}`)}
+                    onImported={() => void loadCustomTemplates(customShowArchived)}
+                    onReviewEditalDraft={(draft) => {
+                      openCustomCreatorPreset({
+                        id: 'edital_import',
+                        title: draft.name || 'Modelo do edital',
+                        subtitle: '',
+                        badge: 'Edital',
+                        color: draft.color,
+                        icon: 'landmark',
+                        board_name: draft.board_name,
+                        blueprint: () => draft.blueprint,
+                      });
+                    }}
+                  />
+                  {customCreatorModalNode}
+                </React.Suspense>
               )}
 
               {pastBoard === 'ENEM' && (
@@ -2321,34 +2563,38 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         )}
         </AnimatePresence>
 
-        <StandardEssayModal
-          open={Boolean(examEssayModal.open && examEssayModal.exam)}
-          examContext={examEssayModal.exam}
-          editingEssay={examEssayModal.editingEssay}
-          graders={graders}
-          axes={axes}
-          repertoires={repertoires}
-          onGraderCreated={(c) => setGraders((prev) => [c, ...prev])}
-          onFilesChanged={async () => {
-            if (examEssayModal.editingEssay?.id) {
-              try {
-                const updated = await api.get<Essay>(`/essays/${examEssayModal.editingEssay.id}`);
-                setExamEssayModal((prev) => (prev.open ? { ...prev, editingEssay: updated } : prev));
-              } catch {
-                // ignore
-              }
-            }
-            loadAll();
-          }}
-          onSaved={async () => {
-            if (selectedExam?.id === examEssayModal.exam?.id && examEssayModal.exam?.id) {
-              const refreshed = await api.get<Exam>(`/exams/${examEssayModal.exam.id}`);
-              setSelectedExam(refreshed);
-            }
-            loadAll();
-          }}
-          onClose={() => setExamEssayModal({ open: false, exam: null, editingEssay: null })}
-        />
+        {examEssayModal.open && examEssayModal.exam && (
+          <React.Suspense fallback={null}>
+            <StandardEssayModal
+              open={true}
+              examContext={examEssayModal.exam}
+              editingEssay={examEssayModal.editingEssay}
+              graders={graders}
+              axes={axes}
+              repertoires={repertoires}
+              onGraderCreated={(c) => setGraders((prev) => [c, ...prev])}
+              onFilesChanged={async () => {
+                if (examEssayModal.editingEssay?.id) {
+                  try {
+                    const updated = await api.get<Essay>(`/essays/${examEssayModal.editingEssay.id}`);
+                    setExamEssayModal((prev) => (prev.open ? { ...prev, editingEssay: updated } : prev));
+                  } catch {
+                    // ignore
+                  }
+                }
+                loadAll();
+              }}
+              onSaved={async () => {
+                if (selectedExam?.id === examEssayModal.exam?.id && examEssayModal.exam?.id) {
+                  const refreshed = await api.get<Exam>(`/exams/${examEssayModal.exam.id}`);
+                  setSelectedExam(refreshed);
+                }
+                loadAll();
+              }}
+              onClose={() => setExamEssayModal({ open: false, exam: null, editingEssay: null })}
+            />
+          </React.Suspense>
+        )}
 
         <EssayFileLightbox
           file={previewEssayFile}
@@ -2366,6 +2612,24 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
 
   // ---------------- SINGLE EXAM DETAIL VIEW (/simulados/:id) ----------------
   if (selectedExam) {
+    if (selectedExam.exam_board === 'CUSTOM') {
+      return (
+        <React.Suspense
+          fallback={
+            <div className="space-y-4">
+              <div className="h-14 rounded-2xl bg-[var(--surface-2)]/70 animate-pulse" />
+              <div className="h-64 rounded-2xl bg-[var(--surface-2)]/60 animate-pulse" />
+            </div>
+          }
+        >
+          <CustomExamWorkspace
+            examId={selectedExam.id}
+            onBack={() => navigate('/simulados')}
+            onDataChanged={bumpData}
+          />
+        </React.Suspense>
+      );
+    }
     return (
       <>
         <CustomExamDetailView
@@ -2420,38 +2684,42 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
             pushToast({ message: 'Simulado movido para a lixeira.', tone: 'info' });
           }}
           examEssayModal={
-            <StandardEssayModal
-              open={Boolean(examEssayModal.open && examEssayModal.exam)}
-              examContext={examEssayModal.exam}
-              editingEssay={examEssayModal.editingEssay}
-              graders={graders}
-              axes={axes}
-              repertoires={repertoires}
-              onGraderCreated={(c) => setGraders((prev) => [c, ...prev])}
-              onFilesChanged={async () => {
-                if (examEssayModal.editingEssay?.id) {
-                  try {
-                    const updated = await api.get<Essay>(`/essays/${examEssayModal.editingEssay.id}`);
-                    setExamEssayModal((prev) => (prev.open ? { ...prev, editingEssay: updated } : prev));
-                  } catch {
-                    // ignore
-                  }
-                }
-                if (selectedExam?.id) {
-                  const refreshed = await api.get<Exam>(`/exams/${selectedExam.id}`);
-                  setSelectedExam(refreshed);
-                }
-                loadAll();
-              }}
-              onSaved={async () => {
-                if (selectedExam?.id === examEssayModal.exam?.id && examEssayModal.exam?.id) {
-                  const refreshed = await api.get<Exam>(`/exams/${examEssayModal.exam.id}`);
-                  setSelectedExam(refreshed);
-                }
-                loadAll();
-              }}
-              onClose={() => setExamEssayModal({ open: false, exam: null, editingEssay: null })}
-            />
+            examEssayModal.open && examEssayModal.exam ? (
+              <React.Suspense fallback={null}>
+                <StandardEssayModal
+                  open={true}
+                  examContext={examEssayModal.exam}
+                  editingEssay={examEssayModal.editingEssay}
+                  graders={graders}
+                  axes={axes}
+                  repertoires={repertoires}
+                  onGraderCreated={(c) => setGraders((prev) => [c, ...prev])}
+                  onFilesChanged={async () => {
+                    if (examEssayModal.editingEssay?.id) {
+                      try {
+                        const updated = await api.get<Essay>(`/essays/${examEssayModal.editingEssay.id}`);
+                        setExamEssayModal((prev) => (prev.open ? { ...prev, editingEssay: updated } : prev));
+                      } catch {
+                        // ignore
+                      }
+                    }
+                    if (selectedExam?.id) {
+                      const refreshed = await api.get<Exam>(`/exams/${selectedExam.id}`);
+                      setSelectedExam(refreshed);
+                    }
+                    loadAll();
+                  }}
+                  onSaved={async () => {
+                    if (selectedExam?.id === examEssayModal.exam?.id && examEssayModal.exam?.id) {
+                      const refreshed = await api.get<Exam>(`/exams/${examEssayModal.exam.id}`);
+                      setSelectedExam(refreshed);
+                    }
+                    loadAll();
+                  }}
+                  onClose={() => setExamEssayModal({ open: false, exam: null, editingEssay: null })}
+                />
+              </React.Suspense>
+            ) : null
           }
         />
 
@@ -2693,11 +2961,13 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         onClose={() => setWizardOpen(false)}
         ariaLabel="Novo simulado"
         zIndexClass="z-[80]"
-        panelClassName="w-full max-w-lg rounded-[24px] liquid-modal p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
+        panelClassName={`w-full ${wizBoard === 'CUSTOM' ? 'max-w-3xl' : 'max-w-lg'} rounded-[24px] liquid-modal p-5 space-y-3.5 max-h-[92vh] overflow-y-auto`}
       >
         <div className="flex items-center justify-between">
           <div>
-            <span className="text-[11px] text-[var(--accent)] font-semibold">Passo {wizardStep} de 3</span>
+            <span className="text-[11px] text-[var(--accent)] font-semibold">
+              {wizBoard === 'CUSTOM' ? 'Modelos Personalizados' : `Passo ${wizardStep} de 3`}
+            </span>
             <h3 className="text-base font-display font-bold leading-tight">Novo simulado</h3>
           </div>
           <button type="button" aria-label="Fechar simulado" onClick={() => setWizardOpen(false)} className="p-1.5 rounded-full hover:bg-[var(--surface-2)]">
@@ -2717,8 +2987,8 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
               <div className="space-y-2.5">
                 <div>
                   <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Banca / Vestibular *</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {(['ENEM', 'UNIRV', 'UFG', 'FUVEST'] as ExamBoard[]).map((b) => {
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {(['ENEM', 'UNIRV', 'UFG', 'FUVEST', 'CUSTOM'] as ExamBoard[]).map((b) => {
                       const active = wizBoard === b;
                       const meta = EXAM_BOARD_META[b];
                       return (
@@ -2737,6 +3007,8 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                             } else if (b === 'UFG') {
                               setWizAreas(UFG_AREAS.map((a) => a.code));
                               setWizColor('#0EA5E9');
+                            } else if (b === 'CUSTOM') {
+                              setWizColor('#8B5CF6');
                             } else {
                               setWizFuvestPhase('fase1');
                               setWizFuvestFormat('v2027');
@@ -2750,13 +3022,51 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                               : 'bg-[var(--surface-2)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                           }`}
                         >
-                          <div className="text-xs font-bold leading-tight">{meta.short}</div>
-                          <div className="text-[10px] opacity-80">{meta.objectiveQuestions} q.</div>
+                          <div className="text-xs font-bold leading-tight truncate">{meta.short}</div>
+                          <div className="text-[10px] opacity-80">
+                            {b === 'CUSTOM' ? `${customTemplates.length} mod.` : `${meta.objectiveQuestions} q.`}
+                          </div>
                         </button>
                       );
                     })}
                   </div>
                 </div>
+
+                {wizBoard === 'CUSTOM' && (
+                  <React.Suspense fallback={<div className="text-xs text-[var(--text-tertiary)] py-6 text-center">Carregando modelos...</div>}>
+                    <CustomExamGallery
+                      templates={customTemplates}
+                      loading={customLoading}
+                      mode="simulados"
+                      showArchived={customShowArchived}
+                      onRefreshShowArchived={setCustomShowArchived}
+                      onCreateNew={openCustomCreatorNew}
+                      onStartFromPreset={openCustomCreatorPreset}
+                      onUseTemplate={(tpl) => void handleUseCustomTemplate(tpl, 'simulado')}
+                      onEditTemplate={openCustomCreatorEdit}
+                      onDuplicateTemplate={(tpl) => void handleDuplicateCustom(tpl)}
+                      onToggleFavorite={(tpl) => void handleToggleFavCustom(tpl)}
+                      onToggleArchive={(tpl) => void handleToggleArchiveCustom(tpl)}
+                      onDeleteTemplate={(tpl) => void handleDeleteCustom(tpl)}
+                      onImported={() => void loadCustomTemplates(customShowArchived)}
+                      onReviewEditalDraft={(draft) => {
+                        openCustomCreatorPreset({
+                          id: 'edital_import',
+                          title: draft.name || 'Modelo do edital',
+                          subtitle: '',
+                          badge: 'Edital',
+                          color: draft.color,
+                          icon: 'landmark',
+                          board_name: draft.board_name,
+                          blueprint: () => draft.blueprint,
+                        });
+                      }}
+                    />
+                  </React.Suspense>
+                )}
+
+                {wizBoard !== 'CUSTOM' && (
+                  <>
 
                 {wizBoard === 'FUVEST' && (
                   <div className="rounded-xl bg-[var(--surface-2)]/70 border border-[var(--border-hairline)] p-2.5 space-y-1.5">
@@ -2893,6 +3203,8 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
                   onChange={setWizColor}
                   presets={SUBJECT_COLOR_PALETTE.slice(0, 8)}
                 />
+                  </>
+                )}
               </div>
             )}
 
@@ -3317,12 +3629,12 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
         <div className="flex justify-between pt-2">
           <button
             type="button"
-            onClick={() => (wizardStep > 1 ? setWizardStep((s) => (s - 1) as 1 | 2 | 3) : setWizardOpen(false))}
+            onClick={() => (wizardStep > 1 && wizBoard !== 'CUSTOM' ? setWizardStep((s) => (s - 1) as 1 | 2 | 3) : setWizardOpen(false))}
             className="px-4 py-2 rounded-full text-xs border border-[var(--border-hairline)]"
           >
-            {wizardStep === 1 ? 'Cancelar' : 'Voltar'}
+            {wizardStep === 1 || wizBoard === 'CUSTOM' ? 'Fechar' : 'Voltar'}
           </button>
-          {wizardStep < 3 ? (
+          {wizBoard !== 'CUSTOM' && (wizardStep < 3 ? (
             <button
               type="button"
               disabled={
@@ -3343,9 +3655,10 @@ export function ExamsPage({ mode = 'simulados' }: { mode?: 'simulados' | 'enem' 
             >
               {wizSubmitting ? 'Criando...' : 'Criar simulado'}
             </button>
-          )}
+          ))}
         </div>
       </SpringModal>
+      {customCreatorModalNode}
       {chronoOverlay}
     </div>
   );
@@ -4591,13 +4904,16 @@ function GabaritoSheet({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setFullscreenOpen(false)}
-              className="px-3.5 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-semibold flex items-center gap-1.5 shrink-0"
-            >
-              <Minimize2 className="w-3.5 h-3.5" /> Minimizar
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <NoiseTriggerButton label="Ruídos" />
+              <button
+                type="button"
+                onClick={() => setFullscreenOpen(false)}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <Minimize2 className="w-3.5 h-3.5" /> Minimizar
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -5100,13 +5416,16 @@ function UniRvVfGabaritoSheet({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setFullscreenOpen(false)}
-              className="px-3.5 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-semibold flex items-center gap-1.5 shrink-0"
-            >
-              <Minimize2 className="w-3.5 h-3.5" /> Minimizar
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <NoiseTriggerButton label="Ruídos" />
+              <button
+                type="button"
+                onClick={() => setFullscreenOpen(false)}
+                className="px-3.5 py-1.5 rounded-full bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[var(--border-hairline)] text-xs font-semibold flex items-center gap-1.5 shrink-0"
+              >
+                <Minimize2 className="w-3.5 h-3.5" /> Minimizar
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -5808,6 +6127,7 @@ function CustomExamDetailView({
       </div>
 
       {isQuestionBankSupported && (
+        <React.Suspense fallback={null}>
         <QuestionBankPanel
           sectionId="simulado-question-bank-section"
           examId={exam.id}
@@ -5829,6 +6149,7 @@ function CustomExamDetailView({
           }}
           title="Banco de Questões deste Simulado"
         />
+        </React.Suspense>
       )}
 
       {examEssayModal}
@@ -6347,6 +6668,7 @@ function EnemYearDetailView({
           </div>
           </div>
 
+          <React.Suspense fallback={null}>
           <QuestionBankPanel
             sectionId="enem-question-bank-section"
             examId={currentExam.id}
@@ -6368,6 +6690,7 @@ function EnemYearDetailView({
             }}
             title={`Banco de Questões · ${editionTitle} · Dia ${activeDay}`}
           />
+          </React.Suspense>
           </motion.div>
         )}
       </AnimatePresence>

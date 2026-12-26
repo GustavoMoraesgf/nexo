@@ -24,9 +24,26 @@ import {
   type ResolvedAuthSession,
 } from '../../src/shared/backend/auth.ts';
 import { buildLiveStudyingPayload } from '../../src/shared/backend/liveStudying.ts';
+import { reconcileRunningTimer } from '../../src/shared/backend/timerGuard.ts';
+import {
+  countFileReferencesInDb,
+  enqueuePdfLosslessOptimization,
+  findExistingFileByHash,
+  recordFileHash,
+  removeFileHashByName,
+  runSerializedImageOptimization,
+  sha256Buffer,
+} from '../mediaOptimizer.ts';
 import { registerAuthRoutes, type AuthRouteRuntime } from '../../src/shared/backend/routes/authRoutes.ts';
 import { registerStudyAndPlanRoutes } from '../../src/shared/backend/routes/studyAndPlanRoutes.ts';
 import { registerExamsEssaysBackupRoutes } from '../../src/shared/backend/routes/examsEssaysBackupRoutes.ts';
+import { registerCustomExamRoutes } from '../../src/shared/backend/routes/customExamRoutes.ts';
+import {
+  estimateCustomEssayWithAi,
+  extractEditalBlueprint,
+  GeminiConfigError,
+} from '../geminiCustomExamService.ts';
+import type { CustomExamBlueprint } from '../../src/shared/customExam.ts';
 import { registerStatsRoutes } from '../../src/shared/backend/routes/statsRoutes.ts';
 import { registerYieldRoutes } from '../../src/shared/backend/routes/yieldRoutes.ts';
 import { registerReadingAndRepertoireRoutes } from '../../src/shared/backend/routes/readingAndRepertoireRoutes.ts';
@@ -39,6 +56,9 @@ import { registerWeeklyScheduleRoutes } from '../../src/shared/backend/routes/we
 import { registerMentorRoutes } from '../../src/shared/backend/routes/mentorRoutes.ts';
 import { registerQuestionStreakRoutes } from '../../src/shared/backend/routes/questionStreakRoutes.ts';
 import { registerQuestionBankRoutes } from '../../src/shared/backend/routes/questionBankRoutes.ts';
+import { registerRecapRoutes } from '../../src/shared/backend/routes/recapRoutes.ts';
+import { seedMonthlyRecapDemoData } from '../../src/shared/backend/seed.ts';
+import { getPreviousMonthKey, getSaoPauloTodayParts } from '../../src/shared/recap.ts';
 import { questionTranscribeQueue } from '../questionTranscribeQueue.ts';
 import { createNodeAuthCrypto } from '../authCrypto.ts';
 import {
@@ -99,7 +119,11 @@ function toAppResponse(res: express.Response): AppResponse {
   };
 }
 
-function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string): BackendPlatform {
+function createNodeBackendPlatform(
+  uploadsDir: string,
+  defaultBackupDir: string,
+  getDb?: () => DbLike
+): BackendPlatform {
   const resolvedDefaultBackupDir = path.resolve(defaultBackupDir);
 
   const safeBackupSubdir = (backupDir?: string) => {
@@ -144,7 +168,13 @@ function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string)
     },
     async saveUploadedFile(file, detectedMime) {
       fs.mkdirSync(uploadsDir, { recursive: true });
-      const ext =
+      const rawBytes =
+        file.buffer ?? (file.path && fs.existsSync(file.path) ? fs.readFileSync(file.path) : new Uint8Array());
+
+      // Optimize images (max 2000px long side -> legible WebP) sequentially before saving.
+      let finalBytes: Uint8Array = rawBytes;
+      let finalMime = detectedMime;
+      let ext =
         detectedMime === 'application/pdf'
           ? 'pdf'
           : detectedMime === 'image/png'
@@ -152,11 +182,33 @@ function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string)
             : detectedMime === 'image/webp'
               ? 'webp'
               : 'jpg';
+
+      if (detectedMime.startsWith('image/')) {
+        const opt = await runSerializedImageOptimization(rawBytes, detectedMime);
+        finalBytes = opt.data;
+        finalMime = opt.mime;
+        ext = opt.ext;
+      }
+
+      // Content-hash deduplication: reuse existing identical file instead of duplicating bytes.
+      const digest = sha256Buffer(finalBytes);
+      const existingName = findExistingFileByHash(uploadsDir, digest, ext);
+      if (existingName) {
+        const existingPath = path.join(uploadsDir, existingName);
+        return { storedName: existingName, size: fs.statSync(existingPath).size, mime: finalMime };
+      }
+
       const storedName = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
       const dest = path.join(uploadsDir, storedName);
-      const bytes = file.buffer ?? (file.path && fs.existsSync(file.path) ? fs.readFileSync(file.path) : new Uint8Array());
-      fs.writeFileSync(dest, bytes);
-      return { storedName, size: bytes.byteLength || file.size };
+      fs.writeFileSync(dest, finalBytes);
+      recordFileHash(uploadsDir, digest, storedName);
+
+      // Queue lossless PDF optimization in background (1 at a time, never blocks upload response).
+      if (finalMime === 'application/pdf' && getDb) {
+        enqueuePdfLosslessOptimization(getDb(), uploadsDir, storedName);
+      }
+
+      return { storedName, size: finalBytes.byteLength || file.size, mime: finalMime };
     },
     async readStoredFile(storedName) {
       const fullPath = safePathInDir(uploadsDir, storedName);
@@ -165,17 +217,34 @@ function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string)
     },
     async deleteStoredFile(storedName) {
       try {
-        const fullPath = safePathInDir(uploadsDir, storedName);
+        const clean = path.basename(storedName);
+        // Reference-safe deletion: keep shared deduplicated files while any DB row still uses them.
+        if (getDb && countFileReferencesInDb(getDb(), clean) > 0) {
+          return;
+        }
+        const fullPath = safePathInDir(uploadsDir, clean);
         if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+        removeFileHashByName(uploadsDir, clean);
       } catch {
         // Ignore cleanup failure
       }
+    },
+    async listStoredFileNames() {
+      if (!fs.existsSync(uploadsDir)) return [];
+      const names: string[] = [];
+      for (const name of fs.readdirSync(uploadsDir)) {
+        if (name.startsWith('.')) continue;
+        const full = path.join(uploadsDir, name);
+        if (fs.statSync(full).isFile()) names.push(name);
+      }
+      return names;
     },
     async listStoredFiles() {
       if (!fs.existsSync(uploadsDir)) return [];
       const entries = fs.readdirSync(uploadsDir);
       const result: Array<{ name: string; data: Uint8Array }> = [];
       for (const name of entries) {
+        if (name.startsWith('.')) continue;
         const full = path.join(uploadsDir, name);
         if (fs.statSync(full).isFile()) {
           result.push({ name, data: fs.readFileSync(full) });
@@ -186,6 +255,7 @@ function createNodeBackendPlatform(uploadsDir: string, defaultBackupDir: string)
     async clearStoredFiles() {
       if (!fs.existsSync(uploadsDir)) return;
       for (const name of fs.readdirSync(uploadsDir)) {
+        if (name.startsWith('.')) continue;
         const full = path.join(uploadsDir, name);
         if (fs.statSync(full).isFile()) fs.unlinkSync(full);
       }
@@ -299,7 +369,7 @@ export function createApiRouter(
 
   const authDbLike = authDb as unknown as DbLike;
   const mainDbLike = mainDb as unknown as DbLike;
-  const mainPlatform = createNodeBackendPlatform(paths.uploadsDir, paths.defaultBackupDir);
+  const mainPlatform = createNodeBackendPlatform(paths.uploadsDir, paths.defaultBackupDir, () => mainDbLike);
 
   const workspaces = new Map<string, WorkspaceEntry>([
     ['main', { db: mainDb, dbLike: mainDbLike, platform: mainPlatform, uploadsDir: paths.uploadsDir }],
@@ -310,10 +380,11 @@ export function createApiRouter(
     const existing = workspaces.get(dbKey);
     if (existing) return existing;
     const { db, wsPaths } = openUserWorkspaceDatabase(dbKey, paths, displayName);
+    const wsDbLike = db as unknown as DbLike;
     const entry: WorkspaceEntry = {
       db,
-      dbLike: db as unknown as DbLike,
-      platform: createNodeBackendPlatform(wsPaths.uploadsDir, wsPaths.defaultBackupDir),
+      dbLike: wsDbLike,
+      platform: createNodeBackendPlatform(wsPaths.uploadsDir, wsPaths.defaultBackupDir, () => wsDbLike),
       uploadsDir: wsPaths.uploadsDir,
     };
     workspaces.set(dbKey, entry);
@@ -620,6 +691,82 @@ export function createApiRouter(
 
   registerStudyAndPlanRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerExamsEssaysBackupRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerCustomExamRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+
+  // Server-side Gemini endpoints for Custom Exams (never persist automatically; key stays server-side)
+  api.post('/custom-exams/import-edital', upload.single('file'), async (req, res) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text : '';
+      const file = req.file;
+      if (!text.trim() && !file?.buffer?.byteLength) {
+        res.status(400).json({
+          error: { code: 'EMPTY_INPUT', message: 'Envie um arquivo PDF do edital ou cole o texto.' },
+        });
+        return;
+      }
+      if (file && file.mimetype !== 'application/pdf' && !file.originalname?.toLowerCase().endsWith('.pdf')) {
+        res.status(400).json({
+          error: { code: 'INVALID_FILE', message: 'Apenas arquivos PDF são suportados para leitura de edital.' },
+        });
+        return;
+      }
+      const extracted = await extractEditalBlueprint({
+        text: text.trim() || undefined,
+        pdfBytes: file?.buffer ? new Uint8Array(file.buffer) : undefined,
+        pdfMime: file?.mimetype,
+      });
+      res.json(extracted);
+    } catch (err) {
+      if (err instanceof GeminiConfigError) {
+        res.status(503).json({ error: { code: 'GEMINI_CONFIG_ERROR', message: err.message } });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Falha ao analisar edital com IA.';
+      res.status(500).json({ error: { code: 'EDITAL_PARSE_ERROR', message: msg } });
+    }
+  });
+
+  api.post('/custom-exams/exams/:examId/essays/:slotId/ai-grade', async (req, res) => {
+    try {
+      const examId = Number(req.params.examId);
+      const slotId = String(req.params.slotId || '');
+      const essayText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const theme = typeof req.body?.theme === 'string' ? req.body.theme.trim() : '';
+      const lineCount = typeof req.body?.line_count === 'number' ? req.body.line_count : null;
+
+      if (essayText.length < 30) {
+        res.status(400).json({
+          error: { code: 'TEXT_TOO_SHORT', message: 'Escreva ou cole o texto da redação (mínimo 30 caracteres) para estimar.' },
+        });
+        return;
+      }
+
+      const activeDb = getActiveDb();
+      const examRow = activeDb
+        .prepare('SELECT custom_snapshot_json FROM exams WHERE id = ? AND deleted_at IS NULL AND exam_board = ?')
+        .get(examId, 'CUSTOM') as { custom_snapshot_json?: string | null } | undefined;
+      if (!examRow?.custom_snapshot_json) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Prova personalizada não encontrada.' } });
+        return;
+      }
+      const bp = JSON.parse(String(examRow.custom_snapshot_json)) as CustomExamBlueprint;
+      const slot = bp.essay_slots.find((s) => s.id === slotId);
+      if (!slot) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Slot de redação não encontrado no modelo.' } });
+        return;
+      }
+      const result = await estimateCustomEssayWithAi({ slot, theme, essayText, lineCount });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof GeminiConfigError) {
+        res.status(503).json({ error: { code: 'GEMINI_CONFIG_ERROR', message: err.message } });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Falha ao gerar estimativa de redação.';
+      res.status(500).json({ error: { code: 'AI_ESSAY_ERROR', message: msg } });
+    }
+  });
+
   registerStatsRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerYieldRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerReadingAndRepertoireRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
@@ -632,8 +779,73 @@ export function createApiRouter(
   registerMentorRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerQuestionStreakRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
   registerQuestionBankRoutes(routerAdapter, scopedDbProxy, scopedPlatformProxy);
+  registerRecapRoutes(routerAdapter, {
+    authDb: authDbLike,
+    getCurrentAuth: resolveAuthFromAppReq,
+    getWorkspaceDbIfExists: authRuntime.getWorkspaceDbIfExists,
+  });
+
+  // Idempotent seed for test admin user `teste.retro` (hashed password, excluded from public ranking)
+  void (async () => {
+    try {
+      const existing = authDbLike
+        .prepare("SELECT id, db_key, password_hash FROM users WHERE LOWER(username) = 'teste.retro' LIMIT 1")
+        .get() as { id: number; db_key: string; password_hash: string | null } | undefined;
+      const now = Date.now();
+      let dbKey = existing?.db_key ?? 'user_teste_retro_demo';
+
+      if (!existing) {
+        const passwordHash = await authCrypto.hashPassword('Retro@2026');
+        authDbLike
+          .prepare(
+            `INSERT INTO users (username, display_name, role, avatar_color, bio, db_key, password_hash, encrypted_secret, is_demo, created_at, updated_at)
+             VALUES ('teste.retro', 'Teste Retrospectiva', 'admin', '#8B5CF6', 'Conta admin dedicada para testar a Retrospectiva Mensal', ?, ?, NULL, 1, ?, ?)`
+          )
+          .run(dbKey, passwordHash, now, now);
+      } else {
+        // Ensure is_demo flag & admin role remain set without overwriting a password changed by the user
+        if (!existing.password_hash) {
+          const passwordHash = await authCrypto.hashPassword('Retro@2026');
+          authDbLike
+            .prepare("UPDATE users SET password_hash = ?, is_demo = 1, role = 'admin', deleted_at = NULL, updated_at = ? WHERE id = ?")
+            .run(passwordHash, now, existing.id);
+        } else {
+          authDbLike
+            .prepare("UPDATE users SET is_demo = 1, role = 'admin', deleted_at = NULL WHERE id = ?")
+            .run(existing.id);
+        }
+      }
+
+      const demoWs = getOrOpenWorkspace(dbKey, 'Teste Retrospectiva');
+      const sp = getSaoPauloTodayParts(now);
+      const m1 = getPreviousMonthKey(sp.monthKey);
+      const m2 = getPreviousMonthKey(m1);
+      const m3 = getPreviousMonthKey(m2);
+      seedMonthlyRecapDemoData(demoWs.dbLike, [m3, m2, m1], now, false);
+    } catch (err) {
+      console.error('Aviso: falha ao semear conta teste.retro:', err);
+    }
+  })();
+
+  const timerSweepInterval = setInterval(() => {
+    const now = Date.now();
+    let changed = false;
+    for (const entry of workspaces.values()) {
+      try {
+        const res = reconcileRunningTimer(entry.dbLike, now);
+        if (res.autoStopped) changed = true;
+      } catch {
+        // Ignore sweep error on individual workspace
+      }
+    }
+    if (changed) {
+      void broadcastLiveStudying();
+    }
+  }, 15_000);
+  timerSweepInterval.unref?.();
 
   (api as express.Router & { closeWorkspaces?: () => void }).closeWorkspaces = () => {
+    clearInterval(timerSweepInterval);
     for (const sub of Array.from(liveStudyingSubscribers)) {
       clearInterval(sub.heartbeat);
       try {

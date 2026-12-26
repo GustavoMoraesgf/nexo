@@ -1,20 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
-  Timer,
-  CheckSquare,
-  Calendar,
-  CalendarRange,
-  FileText,
-  ClipboardCheck,
-  GraduationCap,
-  AlertCircle,
-  RotateCw,
-  Target,
-  BookMarked,
-  HardDrive,
-  Trash2,
-  Settings,
   ArrowUp,
   ArrowDown,
   Plus,
@@ -22,20 +8,6 @@ import {
   RotateCcw,
   Pencil,
   X,
-  BarChart3,
-  TrendingUp,
-  BookOpen,
-  Quote,
-  Library,
-  Award,
-  PieChart,
-  Hourglass,
-  Compass,
-  BrainCircuit,
-  Layers,
-  HelpCircle,
-  Sparkles,
-  Flame,
 } from 'lucide-react';
 import {
   ALL_APP_ROUTES_META,
@@ -47,38 +19,9 @@ import {
 import type { DockOrientation, QuickDockItem } from '../shared/types';
 import { useAppStore } from '../stores/useAppStore';
 import { SegmentedPills, SpringModal } from './MotionPrimitives';
+import { DOCK_ICON_MAP } from './dockIcons';
 
-export const DOCK_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
-  LayoutDashboard,
-  Timer,
-  CheckSquare,
-  Calendar,
-  CalendarRange,
-  FileText,
-  ClipboardCheck,
-  GraduationCap,
-  AlertCircle,
-  RotateCw,
-  Target,
-  BookMarked,
-  HardDrive,
-  Trash2,
-  Settings,
-  BarChart3,
-  TrendingUp,
-  BookOpen,
-  Quote,
-  Library,
-  Award,
-  PieChart,
-  Hourglass,
-  Compass,
-  BrainCircuit,
-  Layers,
-  HelpCircle,
-  Sparkles,
-  Flame,
-};
+export { DOCK_ICON_MAP };
 
 export function DockCustomizerModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { settings, updateSettings, pushToast } = useAppStore();

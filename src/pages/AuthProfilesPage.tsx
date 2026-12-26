@@ -11,6 +11,7 @@ import {
   Lock,
   LogIn,
   Moon,
+  RotateCcw,
   ShieldCheck,
   Sun,
   UserPlus,
@@ -58,10 +59,17 @@ export function AuthProfilesPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [disabledAccount, setDisabledAccount] = useState<{
+    username: string;
+    displayName: string;
+    disabledAt: number | null;
+    disabledReason: string | null;
+  } | null>(null);
 
   const switchMode = (next: AuthScreenMode) => {
     setMode(next);
     setErrorMsg(null);
+    setDisabledAccount(null);
     setShowPassword(false);
   };
 
@@ -75,6 +83,7 @@ export function AuthProfilesPage() {
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setDisabledAccount(null);
 
     const cleanedUser = normalizeUsername(loginUsername.replace(/^@+/, ''));
     if (cleanedUser.length < 2) {
@@ -105,7 +114,41 @@ export function AuthProfilesPage() {
         setErrorMsg(null);
         return;
       }
+      if (err instanceof ApiError && err.code === 'ACCOUNT_DISABLED') {
+        const rawErr = (err.payload as { error?: { details?: Record<string, unknown> } } | undefined)?.error?.details;
+        setDisabledAccount({
+          username: String(rawErr?.username || cleanedUser),
+          displayName: String(rawErr?.displayName || cleanedUser),
+          disabledAt: typeof rawErr?.disabledAt === 'number' ? rawErr.disabledAt : null,
+          disabledReason: typeof rawErr?.disabledReason === 'string' ? rawErr.disabledReason : null,
+        });
+        setErrorMsg(null);
+        return;
+      }
       setErrorMsg(err instanceof ApiError ? err.message : 'Usuário ou senha inválidos.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReactivateAccount = async () => {
+    if (!disabledAccount || !loginPassword) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const payload = await loginProfile({
+        username: disabledAccount.username,
+        password: loginPassword,
+        rememberDevice,
+        reactivate: true,
+      });
+      setDisabledAccount(null);
+      pushToast({
+        message: `Conta reativada! Bem-vindo de volta, ${payload.user?.display_name || disabledAccount.displayName}.`,
+        tone: 'success',
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Não foi possível reativar a conta agora.');
     } finally {
       setSubmitting(false);
     }
@@ -365,20 +408,62 @@ export function AuthProfilesPage() {
                   </span>
                 </label>
 
+                {disabledAccount && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl bg-[var(--accent-soft)]/70 border border-[var(--accent)]/40 p-4 space-y-3 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="font-display font-bold text-sm text-[var(--text-primary)] flex items-center gap-1.5">
+                        <RotateCcw className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                        <span>Reativar conta de {disabledAccount.displayName}?</span>
+                      </div>
+                      <p className="text-[11.5px] text-[var(--text-secondary)] leading-relaxed">
+                        Seu perfil <span className="font-mono">@{disabledAccount.username}</span> foi desativado
+                        {disabledAccount.disabledAt
+                          ? ` em ${new Intl.DateTimeFormat('pt-BR').format(new Date(disabledAccount.disabledAt))}`
+                          : ''}
+                        {disabledAccount.disabledReason ? ` (${disabledAccount.disabledReason})` : ''}. Seus estudos,
+                        redações e simulados continuam salvos intactos.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => void handleReactivateAccount()}
+                        className="flex-1 py-2 px-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:opacity-95 disabled:opacity-60 min-h-[38px]"
+                      >
+                        {submitting ? 'Reativando...' : 'Reativar minha conta'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => setDisabledAccount(null)}
+                        className="px-3.5 py-2 rounded-full border border-[var(--border-hairline)] text-xs font-medium hover:bg-[var(--surface-2)] min-h-[38px]"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {errorMsg && (
                   <div role="alert" className="rounded-xl bg-[var(--semantic-error)]/12 border border-[var(--semantic-error)]/40 px-3.5 py-2.5 text-xs text-[var(--semantic-error)] font-medium">
                     {errorMsg}
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-2.5 px-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity min-h-[44px]"
-                >
-                  <span>{submitting ? 'Entrando...' : 'Entrar'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {!disabledAccount && (
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-2.5 px-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-60 transition-opacity min-h-[44px]"
+                  >
+                    <span>{submitting ? 'Entrando...' : 'Entrar'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
               </form>
 
               <div className="pt-2 border-t border-[var(--border-hairline)]/60 text-center text-xs text-[var(--text-secondary)]">

@@ -3,6 +3,8 @@ import {
   AUTH_PROFILE_COLORS,
   buildUniqueDbKey,
   createSessionRecord,
+  getSaoPauloDateIso,
+  getSaoPauloDateIsoDaysAgo,
   normalizeIpAddress,
   normalizeUsername,
   parseDeviceType,
@@ -19,9 +21,13 @@ import { buildUsersRankingPayload } from '../ranking.ts';
 import { buildLiveStudyingPayload } from '../liveStudying.ts';
 import type { AppRequest, AppResponse, AppRouterLike, DbLike } from '../types.ts';
 import type {
+  AdminAuditLogItem,
   AdminFeedbacksPayload,
   AdminOnlineUserItem,
+  AdminRecentActivityItem,
+  AdminStatsPeriod,
   AdminTopVisitorItem,
+  AdminUserDailyPresencePoint,
   AdminUserRecord,
   AppSurveyAdminResponseItem,
   AppSurveyMyResponse,
@@ -108,6 +114,24 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       return null;
     }
     return resolved;
+  };
+
+  const logAdminAction = (
+    adminUserId: number | null,
+    targetUserId: number | null,
+    action: string,
+    details?: string | null
+  ): void => {
+    try {
+      authDb
+        .prepare(
+          `INSERT INTO admin_audit_logs (admin_user_id, target_user_id, action, details, created_at)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .run(adminUserId, targetUserId, action, details ? details.slice(0, 280) : null, Date.now());
+    } catch {
+      // ignore audit write errors so primary operation succeeds
+    }
   };
 
   type RawCountdownPresetRow = {
@@ -451,6 +475,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       username: z.string().trim().min(2, 'Informe o usuário').max(40).optional(),
       password: z.string().min(1, 'Informe a senha').max(128),
       rememberDevice: z.boolean().default(true),
+      reactivate: z.boolean().optional().default(false),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -460,7 +485,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       return;
     }
 
-    const { profileId, username, password, rememberDevice } = parsed.data;
+    const { profileId, username, password, rememberDevice, reactivate } = parsed.data;
     const normalizedLogin = username ? normalizeUsername(username.replace(/^@+/, '')) : '';
     if (!profileId && normalizedLogin.length < 2) {
       res.status(400).json({
@@ -503,6 +528,31 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     if (!ok) {
       res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Usuário ou senha inválidos.' } });
       return;
+    }
+
+    // Only disclose disabled status AFTER verifying credentials (prevents account enumeration)
+    if (user.disabled_at) {
+      if (!reactivate) {
+        res.status(403).json({
+          error: {
+            code: 'ACCOUNT_DISABLED',
+            message: 'Esta conta foi desativada por inatividade. Você pode reativá-la agora.',
+            details: {
+              disabledAt: Number(user.disabled_at),
+              disabledReason: user.disabled_reason || 'Inatividade',
+              displayName: user.display_name,
+              username: user.username,
+            },
+          },
+        });
+        return;
+      }
+      authDb
+        .prepare(
+          'UPDATE users SET disabled_at = NULL, disabled_reason = NULL, disabled_by_user_id = NULL, updated_at = ? WHERE id = ?'
+        )
+        .run(Date.now(), user.id);
+      logAdminAction(user.id, user.id, 'user_self_reactivated', `Conta @${user.username} reativada pelo próprio usuário`);
     }
 
     const meta = runtime.getClientMeta(req);
@@ -704,9 +754,54 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const deviceType = parseDeviceType(meta.userAgent ?? resolved.session.user_agent);
 
     const prevSessionSeenAt = Number(resolved.session.last_seen_at || 0);
+    const prevUserSeenAt = Number(resolved.user.last_seen_at || 0);
+    const todayIso = getSaoPauloDateIso(now);
+
     authDb
       .prepare('UPDATE auth_sessions SET last_seen_at = ?, ip_address = ?, device_label = ?, device_type = ? WHERE id = ?')
       .run(now, cleanIp, cleanDevice, deviceType, resolved.session.id);
+
+    const existingDaily = authDb
+      .prepare('SELECT open_count FROM user_presence_daily WHERE user_id = ? AND date_iso = ?')
+      .get(resolved.user.id, todayIso) as { open_count: number } | undefined;
+
+    const reopenedAfterIdle = prevUserSeenAt > 0 && now - prevUserSeenAt > 15 * 60_000;
+    const shouldCountOpen = Boolean(parsed.data.isVisit) || !existingDaily || reopenedAfterIdle;
+    const openInc = shouldCountOpen ? 1 : 0;
+    const deskOpenInc = shouldCountOpen && deviceType === 'desktop' ? 1 : 0;
+    const mobOpenInc = shouldCountOpen && deviceType === 'mobile' ? 1 : 0;
+
+    let addSec = 0;
+    if (!parsed.data.isVisit) {
+      const deltaMs = prevSessionSeenAt > 0 ? now - prevSessionSeenAt : 0;
+      addSec = deltaMs > 0 && deltaMs <= 120_000 ? Math.round(deltaMs / 1000) : 0;
+    }
+
+    authDb
+      .prepare(
+        `INSERT INTO user_presence_daily
+          (user_id, date_iso, open_count, desktop_open_count, mobile_open_count, site_time_sec, desktop_time_sec, mobile_time_sec, last_seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, date_iso) DO UPDATE SET
+           open_count = open_count + excluded.open_count,
+           desktop_open_count = desktop_open_count + excluded.desktop_open_count,
+           mobile_open_count = mobile_open_count + excluded.mobile_open_count,
+           site_time_sec = site_time_sec + excluded.site_time_sec,
+           desktop_time_sec = desktop_time_sec + excluded.desktop_time_sec,
+           mobile_time_sec = mobile_time_sec + excluded.mobile_time_sec,
+           last_seen_at = excluded.last_seen_at`
+      )
+      .run(
+        resolved.user.id,
+        todayIso,
+        openInc,
+        deskOpenInc,
+        mobOpenInc,
+        addSec,
+        deviceType === 'desktop' ? addSec : 0,
+        deviceType === 'mobile' ? addSec : 0,
+        now
+      );
 
     if (parsed.data.isVisit) {
       authDb
@@ -728,8 +823,6 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
           resolved.user.id
         );
     } else {
-      const deltaMs = prevSessionSeenAt > 0 ? now - prevSessionSeenAt : 0;
-      const addSec = deltaMs > 0 && deltaMs <= 120_000 ? Math.round(deltaMs / 1000) : 0;
       authDb
         .prepare(
           `UPDATE users
@@ -887,13 +980,23 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     const resolved = requireAdmin(req, res);
     if (!resolved) return;
 
+    const rawPeriod = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const period: AdminStatsPeriod = rawPeriod === '7d' || rawPeriod === '30d' ? rawPeriod : 'all';
+    const cutoffIso =
+      period === '7d'
+        ? getSaoPauloDateIsoDaysAgo(6)
+        : period === '30d'
+          ? getSaoPauloDateIsoDaysAgo(29)
+          : null;
+    const chartCutoffIso = getSaoPauloDateIsoDaysAgo(13);
+
     const now = Date.now();
     const ONLINE_WINDOW_MS = 90_000;
     const userRows = authDb
       .prepare(
         `SELECT * FROM users
          WHERE deleted_at IS NULL
-         ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC`
+         ORDER BY CASE WHEN disabled_at IS NOT NULL THEN 2 WHEN role = 'admin' THEN 0 ELSE 1 END, created_at ASC, id ASC`
       )
       .all() as AuthUserRow[];
 
@@ -912,40 +1015,181 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       sessionsByUser.set(s.user_id, arr);
     }
 
+    // Aggregate daily presence for the selected period + 14-day series per user
+    type DailyRow = {
+      user_id: number;
+      date_iso: string;
+      open_count: number;
+      desktop_open_count: number;
+      mobile_open_count: number;
+      site_time_sec: number;
+      desktop_time_sec: number;
+      mobile_time_sec: number;
+    };
+    const dailyRows = (
+      cutoffIso
+        ? authDb
+            .prepare(
+              `SELECT user_id, date_iso, open_count, desktop_open_count, mobile_open_count, site_time_sec, desktop_time_sec, mobile_time_sec
+               FROM user_presence_daily
+               WHERE date_iso >= ?`
+            )
+            .all(cutoffIso < chartCutoffIso ? cutoffIso : chartCutoffIso)
+        : authDb
+            .prepare(
+              `SELECT user_id, date_iso, open_count, desktop_open_count, mobile_open_count, site_time_sec, desktop_time_sec, mobile_time_sec
+               FROM user_presence_daily`
+            )
+            .all()
+    ) as DailyRow[];
+
+    const periodAggByUser = new Map<
+      number,
+      {
+        open_count: number;
+        desktop_open_count: number;
+        mobile_open_count: number;
+        site_time_sec: number;
+        desktop_time_sec: number;
+        mobile_time_sec: number;
+        active_days: number;
+      }
+    >();
+    const seriesByUser = new Map<number, AdminUserDailyPresencePoint[]>();
+
+    for (const row of dailyRows) {
+      const uid = Number(row.user_id);
+      if (!cutoffIso || row.date_iso >= cutoffIso) {
+        const cur = periodAggByUser.get(uid) || {
+          open_count: 0,
+          desktop_open_count: 0,
+          mobile_open_count: 0,
+          site_time_sec: 0,
+          desktop_time_sec: 0,
+          mobile_time_sec: 0,
+          active_days: 0,
+        };
+        cur.open_count += Number(row.open_count || 0);
+        cur.desktop_open_count += Number(row.desktop_open_count || 0);
+        cur.mobile_open_count += Number(row.mobile_open_count || 0);
+        cur.site_time_sec += Number(row.site_time_sec || 0);
+        cur.desktop_time_sec += Number(row.desktop_time_sec || 0);
+        cur.mobile_time_sec += Number(row.mobile_time_sec || 0);
+        if (Number(row.open_count || 0) > 0 || Number(row.site_time_sec || 0) > 0) {
+          cur.active_days += 1;
+        }
+        periodAggByUser.set(uid, cur);
+      }
+
+      if (row.date_iso >= chartCutoffIso) {
+        const list = seriesByUser.get(uid) || [];
+        list.push({
+          date_iso: row.date_iso,
+          open_count: Number(row.open_count || 0),
+          site_time_sec: Number(row.site_time_sec || 0),
+          desktop_time_sec: Number(row.desktop_time_sec || 0),
+          mobile_time_sec: Number(row.mobile_time_sec || 0),
+        });
+        seriesByUser.set(uid, list);
+      }
+    }
+
     const result: AdminUserRecord[] = [];
     const onlineNow: AdminOnlineUserItem[] = [];
     const topVisitors: AdminTopVisitorItem[] = [];
+    const recentActivity: AdminRecentActivityItem[] = [];
+
+    let activeUsersCount = 0;
+    let disabledUsersCount = 0;
+    let inactive30dCount = 0;
+    let periodSiteTimeSecSum = 0;
+    let periodOpenCountSum = 0;
+    let totalStudyHoursSum = 0;
+    let recentStudyHoursSum = 0;
+    let recentEssaysSum = 0;
+    let recentExamsSum = 0;
+    let recentQuestionsSum = 0;
 
     for (const u of userRows) {
       const wsDb = await runtime.getWorkspaceDbIfExists(u.db_key);
-      const stats = readWorkspaceSummaryStats(wsDb);
+      const stats = readWorkspaceSummaryStats(wsDb, cutoffIso);
       const uSessions = (sessionsByUser.get(u.id) || []).map((s) => toSessionInfo(s, resolved.session.id));
+      const isDisabled = Boolean(u.disabled_at);
+      const isDemoUser = Number(u.is_demo ?? 0) === 1;
 
-      const activeOnlineSessions = uSessions.filter((s) => now - Number(s.last_seen_at || 0) <= ONLINE_WINDOW_MS);
+      const activeOnlineSessions = isDisabled
+        ? []
+        : uSessions.filter((s) => now - Number(s.last_seen_at || 0) <= ONLINE_WINDOW_MS);
       const userLastSeen = u.last_seen_at ? Number(u.last_seen_at) : null;
       const maxSessionSeen = uSessions.reduce((m, s) => Math.max(m, Number(s.last_seen_at || 0)), 0);
-      const effectiveLastSeen = Math.max(userLastSeen ?? 0, maxSessionSeen) || null;
+      const effectiveLastSeen = Math.max(userLastSeen ?? 0, maxSessionSeen, Number(stats.lastActivityAt ?? 0)) || null;
+      const inactiveDays =
+        effectiveLastSeen !== null
+          ? Math.max(0, Math.floor((now - effectiveLastSeen) / 86_400_000))
+          : Math.max(0, Math.floor((now - Number(u.created_at || now)) / 86_400_000));
 
       const onlineDeviceTypesSet = new Set<'desktop' | 'mobile'>();
-      for (const s of activeOnlineSessions) {
-        onlineDeviceTypesSet.add(s.device_type === 'mobile' ? 'mobile' : 'desktop');
-      }
-      if (activeOnlineSessions.length === 0 && effectiveLastSeen && now - effectiveLastSeen <= ONLINE_WINDOW_MS) {
-        onlineDeviceTypesSet.add(u.last_device_type === 'mobile' ? 'mobile' : 'desktop');
+      if (!isDisabled) {
+        for (const s of activeOnlineSessions) {
+          onlineDeviceTypesSet.add(s.device_type === 'mobile' ? 'mobile' : 'desktop');
+        }
+        if (activeOnlineSessions.length === 0 && effectiveLastSeen && now - effectiveLastSeen <= ONLINE_WINDOW_MS) {
+          onlineDeviceTypesSet.add(u.last_device_type === 'mobile' ? 'mobile' : 'desktop');
+        }
       }
       const isOnline = onlineDeviceTypesSet.size > 0;
       const onlineDeviceTypes = Array.from(onlineDeviceTypesSet);
 
-      const accessCount = Math.max(0, Number(u.access_count ?? 0));
-      const desktopAccessCount = Math.max(0, Number(u.desktop_access_count ?? 0));
-      const mobileAccessCount = Math.max(0, Number(u.mobile_access_count ?? 0));
-      const totalSiteTimeSec = Math.max(0, Number(u.total_site_time_sec ?? 0));
+      const legacyAccessCount = Math.max(0, Number(u.access_count ?? 0));
+      const legacyDeskCount = Math.max(0, Number(u.desktop_access_count ?? 0));
+      const legacyMobCount = Math.max(0, Number(u.mobile_access_count ?? 0));
+      const legacySiteTimeSec = Math.max(0, Number(u.total_site_time_sec ?? 0));
+
+      const pAgg = periodAggByUser.get(u.id);
+      const periodOpenCount =
+        period === 'all'
+          ? Math.max(pAgg?.open_count ?? 0, legacyAccessCount)
+          : pAgg?.open_count ?? 0;
+      const periodDeskOpenCount =
+        period === 'all'
+          ? Math.max(pAgg?.desktop_open_count ?? 0, legacyDeskCount)
+          : pAgg?.desktop_open_count ?? 0;
+      const periodMobOpenCount =
+        period === 'all'
+          ? Math.max(pAgg?.mobile_open_count ?? 0, legacyMobCount)
+          : pAgg?.mobile_open_count ?? 0;
+      const periodSiteTimeSec =
+        period === 'all'
+          ? Math.max(pAgg?.site_time_sec ?? 0, legacySiteTimeSec)
+          : pAgg?.site_time_sec ?? 0;
+      const periodDeskTimeSec = pAgg?.desktop_time_sec ?? 0;
+      const periodMobTimeSec = pAgg?.mobile_time_sec ?? 0;
+      const periodActiveDays = pAgg?.active_days ?? (periodOpenCount > 0 ? 1 : 0);
+
       const lastDeviceType: 'desktop' | 'mobile' | null =
         u.last_device_type === 'mobile' || u.last_device_type === 'desktop'
           ? u.last_device_type
           : uSessions[0]?.device_type ?? null;
 
-      if (isOnline) {
+      if (isDisabled) {
+        disabledUsersCount += 1;
+      } else {
+        activeUsersCount += 1;
+        if (!isDemoUser && u.role !== 'admin' && inactiveDays >= 30) {
+          inactive30dCount += 1;
+        }
+        if (!isDemoUser) {
+          periodSiteTimeSecSum += periodSiteTimeSec;
+          periodOpenCountSum += periodOpenCount;
+          totalStudyHoursSum += stats.studyHours || 0;
+          recentStudyHoursSum += stats.recentStudyHours || 0;
+          recentEssaysSum += stats.recentEssaysCount || 0;
+          recentExamsSum += stats.recentExamsCount || 0;
+          recentQuestionsSum += stats.recentQuestionsCount || 0;
+        }
+      }
+
+      if (isOnline && !isDemoUser && !isDisabled) {
         onlineNow.push({
           user_id: u.id,
           username: u.username,
@@ -969,25 +1213,126 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
                   },
                 ],
           last_seen_at: effectiveLastSeen || now,
-          total_site_time_sec: totalSiteTimeSec,
+          total_site_time_sec: legacySiteTimeSec,
         });
       }
 
-      topVisitors.push({
-        user_id: u.id,
-        username: u.username,
-        display_name: u.display_name,
-        avatar_color: u.avatar_color,
-        avatar_url: u.avatar_url ?? null,
-        role: u.role,
-        access_count: accessCount,
-        desktop_access_count: desktopAccessCount,
-        mobile_access_count: mobileAccessCount,
-        total_site_time_sec: totalSiteTimeSec,
-        last_seen_at: effectiveLastSeen,
-        last_device_type: lastDeviceType,
-        is_online: isOnline,
-      });
+      if (!isDemoUser && !isDisabled) {
+        topVisitors.push({
+          user_id: u.id,
+          username: u.username,
+          display_name: u.display_name,
+          avatar_color: u.avatar_color,
+          avatar_url: u.avatar_url ?? null,
+          role: u.role,
+          access_count: periodOpenCount,
+          desktop_access_count: periodDeskOpenCount,
+          mobile_access_count: periodMobOpenCount,
+          open_count: periodOpenCount,
+          desktop_open_count: periodDeskOpenCount,
+          mobile_open_count: periodMobOpenCount,
+          total_site_time_sec: periodSiteTimeSec,
+          desktop_time_sec: periodDeskTimeSec,
+          mobile_time_sec: periodMobTimeSec,
+          active_days: periodActiveDays,
+          last_seen_at: effectiveLastSeen,
+          last_device_type: lastDeviceType,
+          is_online: isOnline,
+        });
+
+        // Collect lightweight recent activity feed across users (essays, exams, study sessions)
+        if (wsDb) {
+          try {
+            const essaysRows = wsDb
+              .prepare(
+                `SELECT id, theme, status, total, done_date, created_at
+                 FROM essays WHERE deleted_at IS NULL
+                 ORDER BY created_at DESC LIMIT 3`
+              )
+              .all() as Array<{
+              id: number;
+              theme: string;
+              status: string;
+              total: number | null;
+              done_date: string;
+              created_at: number;
+            }>;
+            for (const e of essaysRows) {
+              const scoreLabel = e.total !== null && e.total !== undefined ? `${e.total} pts` : e.status === 'waiting' ? 'aguardando correção' : 'rascunho';
+              recentActivity.push({
+                id: `essay-${u.id}-${e.id}`,
+                user_id: u.id,
+                username: u.username,
+                display_name: u.display_name,
+                avatar_color: u.avatar_color,
+                avatar_url: u.avatar_url ?? null,
+                kind: 'essay',
+                title: `Redação: ${(e.theme || 'Sem tema').slice(0, 64)}`,
+                detail: `${scoreLabel} · ${e.done_date}`,
+                timestamp: Number(e.created_at || 0),
+              });
+            }
+
+            const examsRows = wsDb
+              .prepare(
+                `SELECT id, name, date, status, updated_at
+                 FROM exams WHERE deleted_at IS NULL AND status != 'scheduled'
+                 ORDER BY updated_at DESC LIMIT 3`
+              )
+              .all() as Array<{ id: number; name: string; date: string; status: string; updated_at: number }>;
+            for (const ex of examsRows) {
+              recentActivity.push({
+                id: `exam-${u.id}-${ex.id}`,
+                user_id: u.id,
+                username: u.username,
+                display_name: u.display_name,
+                avatar_color: u.avatar_color,
+                avatar_url: u.avatar_url ?? null,
+                kind: 'exam',
+                title: `Simulado: ${(ex.name || 'Prova').slice(0, 64)}`,
+                detail: ex.date,
+                timestamp: Number(ex.updated_at || 0),
+              });
+            }
+
+            const sessRows = wsDb
+              .prepare(
+                `SELECT ss.id, ss.duration_sec, ss.study_day, ss.ended_at, s.name as subject_name
+                 FROM study_sessions ss
+                 LEFT JOIN subjects s ON s.id = ss.subject_id
+                 WHERE ss.deleted_at IS NULL
+                 ORDER BY ss.ended_at DESC LIMIT 2`
+              )
+              .all() as Array<{
+              id: number;
+              duration_sec: number;
+              study_day: string;
+              ended_at: number;
+              subject_name: string | null;
+            }>;
+            for (const ss of sessRows) {
+              const mins = Math.max(1, Math.round(Number(ss.duration_sec || 0) / 60));
+              const durLabel = mins >= 60 ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}min` : `${mins}min`;
+              recentActivity.push({
+                id: `session-${u.id}-${ss.id}`,
+                user_id: u.id,
+                username: u.username,
+                display_name: u.display_name,
+                avatar_color: u.avatar_color,
+                avatar_url: u.avatar_url ?? null,
+                kind: 'session',
+                title: `Estudou ${ss.subject_name || 'Disciplina'}`,
+                detail: `${durLabel} · ${ss.study_day}`,
+                timestamp: Number(ss.ended_at || 0),
+              });
+            }
+          } catch {
+            // ignore missing legacy workspace tables
+          }
+        }
+      }
+
+      const dailySeries = (seriesByUser.get(u.id) || []).sort((a, b) => a.date_iso.localeCompare(b.date_iso));
 
       result.push({
         id: u.id,
@@ -1005,29 +1350,114 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
         last_login_at: u.last_login_at,
         last_ip: u.last_ip,
         last_device: u.last_device,
-        access_count: accessCount,
-        desktop_access_count: desktopAccessCount,
-        mobile_access_count: mobileAccessCount,
-        total_site_time_sec: totalSiteTimeSec,
+        access_count: legacyAccessCount,
+        desktop_access_count: legacyDeskCount,
+        mobile_access_count: legacyMobCount,
+        total_site_time_sec: legacySiteTimeSec,
+        period_open_count: periodOpenCount,
+        period_desktop_open_count: periodDeskOpenCount,
+        period_mobile_open_count: periodMobOpenCount,
+        period_site_time_sec: periodSiteTimeSec,
+        period_active_days: periodActiveDays,
         last_seen_at: effectiveLastSeen,
         last_device_type: lastDeviceType,
         is_online: isOnline,
         online_device_types: onlineDeviceTypes,
+        disabled_at: u.disabled_at ?? null,
+        disabled_reason: u.disabled_reason ?? null,
+        inactive_days: inactiveDays,
+        daily_presence: dailySeries,
         sessions: uSessions,
         stats,
+        is_demo: isDemoUser ? 1 : 0,
       });
     }
 
+    // Include latest feedbacks in platform activity feed
+    try {
+      const fbRows = authDb
+        .prepare(
+          `SELECT f.id, f.user_id, f.title, f.category, f.created_at,
+                  u.username, u.display_name, u.avatar_color, u.avatar_url
+           FROM user_feedbacks f
+           JOIN users u ON u.id = f.user_id
+           WHERE u.deleted_at IS NULL AND u.disabled_at IS NULL AND COALESCE(u.is_demo, 0) = 0
+           ORDER BY f.created_at DESC LIMIT 6`
+        )
+        .all() as Array<{
+        id: number;
+        user_id: number;
+        title: string;
+        category: string;
+        created_at: number;
+        username: string;
+        display_name: string;
+        avatar_color: string;
+        avatar_url: string | null;
+      }>;
+      for (const fb of fbRows) {
+        recentActivity.push({
+          id: `fb-${fb.id}`,
+          user_id: fb.user_id,
+          username: fb.username,
+          display_name: fb.display_name,
+          avatar_color: fb.avatar_color,
+          avatar_url: fb.avatar_url,
+          kind: 'feedback',
+          title: `Feedback: ${(fb.title || 'Mensagem').slice(0, 64)}`,
+          detail: fb.category,
+          timestamp: Number(fb.created_at || 0),
+        });
+      }
+    } catch {
+      // ignore
+    }
+
+    const auditLogsRaw = authDb
+      .prepare(
+        `SELECT l.id, l.admin_user_id, l.target_user_id, l.action, l.details, l.created_at,
+                a.display_name as admin_display_name,
+                t.display_name as target_display_name
+         FROM admin_audit_logs l
+         LEFT JOIN users a ON a.id = l.admin_user_id
+         LEFT JOIN users t ON t.id = l.target_user_id
+         ORDER BY l.created_at DESC, l.id DESC
+         LIMIT 40`
+      )
+      .all() as AdminAuditLogItem[];
+
     onlineNow.sort((a, b) => b.last_seen_at - a.last_seen_at);
+    // Prioritize REAL time spent with profile open, then distinct opens
     topVisitors.sort(
       (a, b) =>
-        b.access_count - a.access_count ||
         Number(b.total_site_time_sec ?? 0) - Number(a.total_site_time_sec ?? 0) ||
+        Number(b.open_count ?? b.access_count) - Number(a.open_count ?? a.access_count) ||
         Number(b.is_online) - Number(a.is_online) ||
         (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0)
     );
+    recentActivity.sort((a, b) => b.timestamp - a.timestamp);
 
-    res.json({ users: result, onlineNow, topVisitors });
+    res.json({
+      users: result,
+      onlineNow,
+      topVisitors,
+      recentActivity: recentActivity.slice(0, 25),
+      auditLogs: auditLogsRaw,
+      period,
+      summary: {
+        activeUsersCount,
+        disabledUsersCount,
+        inactive30dCount,
+        onlineCount: onlineNow.length,
+        periodSiteTimeSec: periodSiteTimeSecSum,
+        periodOpenCount: periodOpenCountSum,
+        totalStudyHours: Number(totalStudyHoursSum.toFixed(1)),
+        recentStudyHours: Number(recentStudyHoursSum.toFixed(1)),
+        recentEssaysCount: recentEssaysSum,
+        recentExamsCount: recentExamsSum,
+        recentQuestionsCount: recentQuestionsSum,
+      },
+    });
   });
 
   router.post('/admin/users', async (req, res) => {
@@ -1096,6 +1526,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       await runtime.syncWorkspaceProfile(created);
     }
     await syncAllSyncedPresetsToWorkspace(created.db_key);
+    logAdminAction(resolved.user.id, created.id, 'user_created', `Perfil @${created.username} (${created.role}) criado`);
 
     res.status(201).json({
       id: created.id,
@@ -1201,6 +1632,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       await runtime.syncWorkspaceProfile(updated);
     }
     runtime.onUsersOrTimersChanged?.();
+    logAdminAction(resolved.user.id, targetId, 'user_updated', `Perfil @${updated.username} atualizado`);
 
     res.json({ ok: true, user: toAuthenticatedUser(updated, Boolean(getValidatedAdminPasscode(runtime))) });
   });
@@ -1235,6 +1667,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     authDb
       .prepare('UPDATE users SET password_hash = ?, encrypted_secret = ?, updated_at = ? WHERE id = ?')
       .run(nextHash, nextSecret, Date.now(), targetId);
+    logAdminAction(resolved.user.id, targetId, 'password_reset', `Senha de @${target.username} redefinida`);
 
     res.json({ ok: true, has_recoverable_secret: Boolean(nextSecret) });
   });
@@ -1324,9 +1757,135 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       .prepare('UPDATE users SET deleted_at = ?, username = ?, updated_at = ? WHERE id = ?')
       .run(now, freedUsername, now, targetId);
     authDb.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, targetId);
+    logAdminAction(resolved.user.id, targetId, 'user_deleted', `Perfil @${target.username} removido`);
     runtime.onUsersOrTimersChanged?.();
 
     res.json({ ok: true });
+  });
+
+  // Admin deactivates a ghost / inactive user (hides from ranking, live & active lists while preserving all data for reactivation)
+  router.post('/admin/users/:id/deactivate', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const targetId = Number(req.params.id);
+    if (targetId === resolved.user.id) {
+      res.status(400).json({ error: { code: 'SELF_DEACTIVATE', message: 'Você não pode desativar seu próprio perfil.' } });
+      return;
+    }
+
+    const target = authDb.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(targetId) as
+      | AuthUserRow
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Usuário não encontrado.' } });
+      return;
+    }
+
+    if (target.role === 'admin') {
+      const adminCount = Number(
+        (
+          authDb
+            .prepare("SELECT COUNT(*) as c FROM users WHERE role = 'admin' AND deleted_at IS NULL AND disabled_at IS NULL")
+            .get() as { c: number }
+        ).c
+      );
+      if (adminCount <= 1) {
+        res.status(400).json({ error: { code: 'LAST_ADMIN', message: 'Não é possível desativar o último administrador ativo.' } });
+        return;
+      }
+    }
+
+    const schema = z.object({
+      reason: z.string().trim().max(160).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    const reason = parsed.success && parsed.data.reason ? parsed.data.reason : 'Inatividade';
+    const now = Date.now();
+
+    authDb
+      .prepare('UPDATE users SET disabled_at = ?, disabled_reason = ?, disabled_by_user_id = ?, updated_at = ? WHERE id = ?')
+      .run(now, reason, resolved.user.id, now, targetId);
+    authDb.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, targetId);
+    logAdminAction(resolved.user.id, targetId, 'user_deactivated', `Conta @${target.username} desativada (${reason})`);
+    runtime.onUsersOrTimersChanged?.();
+
+    res.json({ ok: true, disabledAt: now, disabledReason: reason });
+  });
+
+  // Admin reactivates a previously deactivated user
+  router.post('/admin/users/:id/reactivate', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const targetId = Number(req.params.id);
+    const target = authDb.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(targetId) as
+      | AuthUserRow
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Usuário não encontrado.' } });
+      return;
+    }
+
+    authDb
+      .prepare('UPDATE users SET disabled_at = NULL, disabled_reason = NULL, disabled_by_user_id = NULL, updated_at = ? WHERE id = ?')
+      .run(Date.now(), targetId);
+    logAdminAction(resolved.user.id, targetId, 'user_reactivated', `Conta @${target.username} reativada pelo admin`);
+    runtime.onUsersOrTimersChanged?.();
+
+    res.json({ ok: true });
+  });
+
+  // Admin bulk-deactivates inactive non-admin accounts
+  router.post('/admin/users/bulk-deactivate', (req, res) => {
+    const resolved = requireAdmin(req, res);
+    if (!resolved) return;
+
+    const schema = z.object({
+      userIds: z.array(z.number().int().positive()).min(1).max(200),
+      reason: z.string().trim().max(160).optional(),
+    });
+    const parsed = schema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: 'Selecione ao menos um usuário válido.' } });
+      return;
+    }
+
+    const reason = parsed.data.reason || 'Inatividade (lote)';
+    const now = Date.now();
+    const deactivatedIds: number[] = [];
+    const skippedIds: number[] = [];
+
+    for (const id of Array.from(new Set(parsed.data.userIds))) {
+      if (id === resolved.user.id) {
+        skippedIds.push(id);
+        continue;
+      }
+      const target = authDb
+        .prepare('SELECT id, username, role, disabled_at FROM users WHERE id = ? AND deleted_at IS NULL')
+        .get(id) as { id: number; username: string; role: string; disabled_at: number | null } | undefined;
+      if (!target || target.role === 'admin' || target.disabled_at) {
+        skippedIds.push(id);
+        continue;
+      }
+      authDb
+        .prepare('UPDATE users SET disabled_at = ?, disabled_reason = ?, disabled_by_user_id = ?, updated_at = ? WHERE id = ?')
+        .run(now, reason, resolved.user.id, now, id);
+      authDb.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').run(now, id);
+      deactivatedIds.push(id);
+    }
+
+    if (deactivatedIds.length > 0) {
+      logAdminAction(
+        resolved.user.id,
+        null,
+        'user_bulk_deactivated',
+        `${deactivatedIds.length} conta(s) desativada(s) em lote (${reason})`
+      );
+      runtime.onUsersOrTimersChanged?.();
+    }
+
+    res.json({ ok: true, deactivatedCount: deactivatedIds.length, deactivatedIds, skippedIds });
   });
 
   // Admin revokes any device session across any user
@@ -1344,6 +1903,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     }
 
     authDb.prepare('UPDATE auth_sessions SET revoked_at = ? WHERE id = ?').run(Date.now(), sessionId);
+    logAdminAction(resolved.user.id, target.user_id, 'session_revoked', `Sessão #${sessionId} encerrada`);
     const revokedCurrent = sessionId === resolved.session.id;
     if (revokedCurrent) {
       await runtime.onSessionCleared(req, res);
@@ -1374,11 +1934,11 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
       return;
     }
 
-    const target = authDb.prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL').get(targetId) as
-      | AuthUserRow
-      | undefined;
+    const target = authDb
+      .prepare('SELECT * FROM users WHERE id = ? AND deleted_at IS NULL AND disabled_at IS NULL')
+      .get(targetId) as AuthUserRow | undefined;
     if (!target) {
-      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Usuário não encontrado.' } });
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Usuário não encontrado ou desativado.' } });
       return;
     }
 
@@ -1593,7 +2153,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
     now: number;
   }) => {
     const admins = authDb
-      .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL")
+      .prepare("SELECT id FROM users WHERE role = 'admin' AND deleted_at IS NULL AND disabled_at IS NULL")
       .all() as Array<{ id: number }>;
     const insertNotif = authDb.prepare(
       `INSERT INTO feedback_notifications
@@ -1627,7 +2187,7 @@ export function registerAuthRoutes(router: AppRouterLike, runtime: AuthRouteRunt
   }) => {
     if (opts.recipientUserId === opts.actorUserId) return;
     const recipient = authDb
-      .prepare('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL')
+      .prepare('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL AND disabled_at IS NULL')
       .get(opts.recipientUserId) as { id: number } | undefined;
     if (!recipient) return;
 

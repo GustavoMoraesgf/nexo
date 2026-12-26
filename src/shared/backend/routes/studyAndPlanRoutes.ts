@@ -36,6 +36,16 @@ import { buildReadingStatsData } from './readingAndRepertoireRoutes.ts';
 import { computeWorkspaceGamification } from '../gamificationReader.ts';
 import { ALL_SYLLABUS_TOPICS } from '../../syllabusData.ts';
 import { buildQuestionBankStats } from './questionBankRoutes.ts';
+import {
+  AUTO_STOP_NOTICE_KEY,
+  finalizeRunningTimerRecord,
+  formatTimerAutoStopMessage,
+  readAndClearTimerAutoStopNotice,
+  readTimerGraceState,
+  reconcileRunningTimer,
+  writeTimerGraceState,
+  type FinalizeReadingOpts,
+} from '../timerGuard.ts';
 
 const TOPIC_TITLE_BY_KEY = new Map(ALL_SYLLABUS_TOPICS.map((t) => [t.key, t.title]));
 
@@ -213,7 +223,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     };
     const obj: Record<string, unknown> = { ...defaults };
     for (const r of rows) {
-      if (r.key === 'continuousGraceState') continue;
+      if (r.key === 'continuousGraceState' || r.key === AUTO_STOP_NOTICE_KEY) continue;
       obj[r.key] = parseJsonSafe(r.value, r.value);
     }
     const cycles = db.prepare('SELECT * FROM cycles WHERE deleted_at IS NULL ORDER BY active DESC, id DESC').all();
@@ -341,6 +351,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         essays: [],
         exams: [],
         exam_sessions: [],
+        custom_templates: [],
         tasks: [],
         events: [],
         ddays: [],
@@ -822,11 +833,35 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         };
       });
 
+    const customTemplatesAll = db
+      .prepare(
+        `SELECT id, name, board_name, institution, role_or_course, color, icon, total_questions
+         FROM custom_exam_templates
+         WHERE deleted_at IS NULL AND archived = 0
+         ORDER BY favorite DESC, updated_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    const custom_templates = customTemplatesAll
+      .filter((t) =>
+        matchesSearch([t.name, t.board_name, t.institution, t.role_or_course], qNorm, tokens)
+      )
+      .slice(0, MAX_PER_GROUP)
+      .map((t) => ({
+        id: Number(t.id),
+        name: String(t.name),
+        board_name: t.board_name ? String(t.board_name) : null,
+        institution: t.institution ? String(t.institution) : null,
+        color: String(t.color || '#8B5CF6'),
+        icon: String(t.icon || 'graduation-cap'),
+        total_questions: Number(t.total_questions ?? 0),
+      }));
+
     res.json({
       subjects,
       essays,
       exams,
       exam_sessions,
+      custom_templates,
       tasks,
       events,
       ddays,
@@ -863,6 +898,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     library_items: { table: 'library_items', labelCol: 'title', typeLabel: 'Biblioteca' },
     exam_questions: { table: 'exam_questions', labelCol: 'statement', typeLabel: 'Questão transcrita' },
     practice_files: { table: 'practice_files', labelCol: 'title', typeLabel: 'Lista/arquivo de questões' },
+    custom_exam_templates: { table: 'custom_exam_templates', labelCol: 'name', typeLabel: 'Modelo personalizado' },
   };
 
   router.get('/trash', (_req, res) => {
@@ -1052,28 +1088,11 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
 
   // Running Timer & 3-minute continuous session grace window
   function readGraceState(now: number): ContinuousGraceState | null {
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'continuousGraceState'").get() as
-      | { value: string }
-      | undefined;
-    if (!row) return null;
-    const parsed = parseJsonSafe<ContinuousGraceState | null>(row.value, null);
-    if (!parsed || typeof parsed.expiresAt !== 'number' || typeof parsed.accumulatedSec !== 'number') {
-      return null;
-    }
-    if (parsed.expiresAt <= now || parsed.accumulatedSec <= 0) {
-      return null;
-    }
-    return parsed;
+    return readTimerGraceState(db, now);
   }
 
   function writeGraceState(state: ContinuousGraceState | null, now: number) {
-    if (!state) {
-      db.prepare("DELETE FROM settings WHERE key = 'continuousGraceState'").run();
-      return;
-    }
-    db.prepare(
-      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
-    ).run('continuousGraceState', JSON.stringify(state), now);
+    writeTimerGraceState(db, state, now);
   }
 
   function getActiveTimerPayload() {
@@ -1094,187 +1113,69 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     now: number,
     note?: string,
     completeTask?: boolean,
-    readingOpts?: {
-      bookEndPage?: number | null;
-      bookMedium?: ReadingMedium | null;
-      bookFocus?: number | null;
-      bookPlace?: string | null;
-      bookNote?: string | null;
-      bookHighlight?: string | null;
-      saveToReadingSession?: boolean;
-    }
+    readingOpts?: FinalizeReadingOpts,
+    autoOpts?: { skipGrace?: boolean; reason?: 'logout'; recordNotice?: boolean }
   ) {
-    const rt = db.prepare('SELECT * FROM running_timer WHERE id = 1').get() as
-      | {
-          subject_id: number;
-          book_id: number | null;
-          task_id: number | null;
-          syllabus_key?: string | null;
-          started_at: number;
-          paused_total_sec: number;
-          paused_at: number | null;
-          continuous_base_sec?: number;
-        }
-      | undefined;
-    if (!rt) return { savedIds: [], discarded: false, continuousGrace: readGraceState(now) };
-
-    const effectiveEnd = rt.paused_at ?? now;
-    const rollover = getRollover();
-    const segments = splitSessionAcrossRollover(rt.started_at, effectiveEnd, rollover, rt.paused_total_sec);
-    const existingBase = Math.max(0, Number(rt.continuous_base_sec ?? 0));
-
-    db.prepare('DELETE FROM running_timer WHERE id = 1').run();
-
-    if (segments.length === 0) {
-      let grace: ContinuousGraceState | null = null;
-      if (existingBase > 0) {
-        grace = {
-          accumulatedSec: existingBase,
-          expiresAt: now + TIMER_GRACE_PERIOD_MS,
-          lastSubjectName: null,
-          updatedAt: now,
-        };
-        writeGraceState(grace, now);
-      }
-      return { savedIds: [], discarded: true, continuousGrace: grace };
-    }
-
-    const effectiveNote = readingOpts?.bookNote?.trim() ? readingOpts.bookNote.trim() : (note ?? null);
-    const savedIds: number[] = [];
-    const insertStmt = db.prepare(
-      'INSERT INTO study_sessions (subject_id, book_id, task_id, syllabus_key, started_at, ended_at, duration_sec, study_day, note, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    for (const seg of segments) {
-      const info = insertStmt.run(
-        rt.subject_id,
-        rt.book_id,
-        rt.task_id,
-        rt.syllabus_key ?? null,
-        seg.startedAt,
-        seg.endedAt,
-        seg.durationSec,
-        seg.studyDay,
-        effectiveNote,
-        'timer',
-        now,
-        now
-      );
-      savedIds.push(Number(info.lastInsertRowid));
-    }
-
-    if (rt.book_id && savedIds.length > 0 && readingOpts?.saveToReadingSession !== false) {
-      const bookRow = db
-        .prepare('SELECT id, title, current_page, total_pages, status, medium FROM books WHERE id = ? AND deleted_at IS NULL')
-        .get(rt.book_id) as
-        | { id: number; title: string; current_page: number; total_pages: number; status: string; medium: string | null }
-        | undefined;
-
-      if (bookRow) {
-        const countsForStudyGoal = getSettingValue<boolean>(db, 'readingCountsTowardStudyGoal', true) ? 1 : 0;
-        const startPage = Math.max(0, Number(bookRow.current_page ?? 0));
-        const endPageRaw = readingOpts?.bookEndPage;
-        const endPage =
-          typeof endPageRaw === 'number' && Number.isFinite(endPageRaw)
-            ? Math.max(0, Math.min(Math.max(1, Number(bookRow.total_pages)), Math.round(endPageRaw)))
-            : startPage;
-        const pagesRead = Math.max(0, endPage - startPage);
-        const medium = (readingOpts?.bookMedium || bookRow.medium || 'fisico') as ReadingMedium;
-        const primarySessionId = savedIds[0];
-
-        const insDetail = db.prepare(
-          `INSERT OR REPLACE INTO reading_session_details
-           (session_id, book_id, start_page, end_page, pages_read, medium, focus_rating, place, counts_for_study_goal, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        );
-        savedIds.forEach((sid, idx) => {
-          insDetail.run(
-            sid,
-            bookRow.id,
-            idx === 0 ? startPage : endPage,
-            endPage,
-            idx === 0 ? pagesRead : 0,
-            medium,
-            readingOpts?.bookFocus ?? null,
-            readingOpts?.bookPlace?.trim() || null,
-            countsForStudyGoal,
-            now
-          );
-        });
-
-        if (endPage !== startPage || readingOpts?.bookEndPage !== undefined) {
-          const nextStatus =
-            endPage >= Number(bookRow.total_pages)
-              ? 'done'
-              : bookRow.status === 'want'
-                ? 'reading'
-                : bookRow.status;
-          db.prepare('UPDATE books SET current_page = ?, status = ?, medium = COALESCE(?, medium), updated_at = ? WHERE id = ?').run(
-            endPage,
-            nextStatus,
-            readingOpts?.bookMedium ?? null,
-            now,
-            bookRow.id
-          );
-          if (pagesRead !== 0) {
-            db.prepare(
-              'INSERT INTO book_progress_events (book_id, event_date, from_page, to_page, delta_pages, medium, session_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            ).run(
-              bookRow.id,
-              segments[0].studyDay,
-              startPage,
-              endPage,
-              pagesRead,
-              medium,
-              primarySessionId,
-              effectiveNote || 'Sessão cronometrada de leitura',
-              now
-            );
-          }
-        }
-
-        if (readingOpts?.bookHighlight && readingOpts.bookHighlight.trim().length >= 3) {
-          db.prepare(
-            'INSERT INTO book_highlights (book_id, page, quote, comment, tags_json, axes_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          ).run(
-            bookRow.id,
-            endPage > 0 ? endPage : null,
-            readingOpts.bookHighlight.trim(),
-            effectiveNote,
-            '[]',
-            '[]',
-            now,
-            now
-          );
-        }
-      }
-    }
-
-    if (completeTask && rt.task_id) {
-      db.prepare('UPDATE tasks SET done = 1, done_at = ?, updated_at = ? WHERE id = ?').run(now, now, rt.task_id);
-    }
-
-    const sub = db.prepare('SELECT name FROM subjects WHERE id = ?').get(rt.subject_id) as { name: string } | undefined;
-    const totalSec = segments.reduce((a, b) => a + b.durationSec, 0);
-    const min = Math.round(totalSec / 60);
-    logActivity(db, 'study_session', savedIds[0], 'create', `Sessão de ${sub?.name ?? 'Estudo'} (${min} min) registrada pelo timer`);
-
-    const grace: ContinuousGraceState = {
-      accumulatedSec: existingBase + totalSec,
-      expiresAt: now + TIMER_GRACE_PERIOD_MS,
-      lastSubjectName: sub?.name ?? null,
-      updatedAt: now,
-    };
-    writeGraceState(grace, now);
-
-    return { savedIds, discarded: false, totalSec, continuousGrace: grace };
+    return finalizeRunningTimerRecord(db, now, note, completeTask, readingOpts, autoOpts);
   }
 
   router.get('/timer', (_req, res) => {
+    const recon = reconcileRunningTimer(db, Date.now());
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+    }
     res.json(getActiveTimerPayload());
   });
 
+  router.get('/timer/notice', (_req, res) => {
+    const recon = reconcileRunningTimer(db, Date.now());
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+    }
+    const notice = readAndClearTimerAutoStopNotice(db) ?? recon.notice ?? null;
+    res.json({ notice });
+  });
+
+  router.post('/timer/heartbeat', (_req, res) => {
+    const now = Date.now();
+    const recon = reconcileRunningTimer(db, now);
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+      res.json({ timer: null, autoStopped: true, notice: readAndClearTimerAutoStopNotice(db) ?? recon.notice });
+      return;
+    }
+    const rt = db.prepare('SELECT paused_at FROM running_timer WHERE id = 1').get() as
+      | { paused_at: number | null }
+      | undefined;
+    if (rt && rt.paused_at === null) {
+      db.prepare('UPDATE running_timer SET last_heartbeat_at = ?, disconnected_at = NULL WHERE id = 1').run(now);
+    }
+    res.json({ timer: getActiveTimerPayload(), autoStopped: false, notice: null });
+  });
+
+  router.post('/timer/disconnect', (_req, res) => {
+    const now = Date.now();
+    const recon = reconcileRunningTimer(db, now);
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+      res.json({ ok: true, autoStopped: true });
+      return;
+    }
+    // Only running (non-paused) timers auto-stop on tab/window close.
+    // Paused timers stay paused only until the study day rolls over.
+    db.prepare(
+      'UPDATE running_timer SET disconnected_at = COALESCE(disconnected_at, ?) WHERE id = 1 AND paused_at IS NULL'
+    ).run(now);
+    res.json({ ok: true, autoStopped: false });
+  });
+
   router.get('/timer/grace', (_req, res) => {
-    res.json(readGraceState(Date.now()));
+    const now = Date.now();
+    const recon = reconcileRunningTimer(db, now);
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+    }
+    res.json(readGraceState(now));
   });
 
   router.post('/timer/grace/reset', (_req, res) => {
@@ -1324,6 +1225,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
     }
 
     const tx = db.transaction(() => {
+      reconcileRunningTimer(db, now);
       const existing = db.prepare('SELECT * FROM running_timer WHERE id = 1').get();
       let previousResult: unknown = null;
       if (existing) {
@@ -1335,7 +1237,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       writeGraceState(null, now);
 
       db.prepare(
-        'INSERT INTO running_timer (id, subject_id, book_id, task_id, syllabus_key, started_at, paused_total_sec, paused_at, mode, pomodoro_state, continuous_base_sec, updated_at) VALUES (1, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)'
+        'INSERT INTO running_timer (id, subject_id, book_id, task_id, syllabus_key, started_at, paused_total_sec, paused_at, mode, pomodoro_state, continuous_base_sec, last_heartbeat_at, disconnected_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, NULL, ?)'
       ).run(
         effectiveSubjectId,
         d.book_id ?? null,
@@ -1345,6 +1247,7 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
         d.mode,
         d.mode === 'pomodoro' ? 'focus' : null,
         inheritedBaseSec,
+        now,
         now
       );
       return { previousResult, resumedFromGrace, continuousBaseSec: inheritedBaseSec };
@@ -1360,20 +1263,51 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
   });
 
   router.post('/timer/pause', (_req, res) => {
+    const now = Date.now();
+    const recon = reconcileRunningTimer(db, now);
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+      const notice = readAndClearTimerAutoStopNotice(db) ?? recon.notice;
+      res.status(409).json({
+        error: {
+          code: 'TIMER_EXPIRED',
+          message: notice ? formatTimerAutoStopMessage(notice) : 'Timer encerrado automaticamente.',
+        },
+        notice,
+      });
+      return;
+    }
     const rt = db.prepare('SELECT * FROM running_timer WHERE id = 1').get() as { paused_at: number | null } | undefined;
     if (!rt) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Nenhum timer ativo' } });
       return;
     }
     if (rt.paused_at === null) {
-      const now = Date.now();
-      db.prepare('UPDATE running_timer SET paused_at = ?, updated_at = ? WHERE id = 1').run(now, now);
+      db.prepare('UPDATE running_timer SET paused_at = ?, last_heartbeat_at = ?, disconnected_at = NULL, updated_at = ? WHERE id = 1').run(
+        now,
+        now,
+        now
+      );
       platform.onTimerChanged?.();
     }
     res.json(getActiveTimerPayload());
   });
 
   router.post('/timer/resume', (_req, res) => {
+    const now = Date.now();
+    const recon = reconcileRunningTimer(db, now);
+    if (recon.autoStopped) {
+      platform.onTimerChanged?.();
+      const notice = readAndClearTimerAutoStopNotice(db) ?? recon.notice;
+      res.status(409).json({
+        error: {
+          code: 'TIMER_EXPIRED',
+          message: notice ? formatTimerAutoStopMessage(notice) : 'Timer pausado expirou na virada do dia.',
+        },
+        notice,
+      });
+      return;
+    }
     const rt = db.prepare('SELECT * FROM running_timer WHERE id = 1').get() as
       | { paused_at: number | null; paused_total_sec: number }
       | undefined;
@@ -1382,12 +1316,10 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       return;
     }
     if (rt.paused_at !== null) {
-      const now = Date.now();
       const extraPaused = Math.max(0, Math.floor((now - rt.paused_at) / 1000));
-      db.prepare('UPDATE running_timer SET paused_total_sec = paused_total_sec + ?, paused_at = NULL, updated_at = ? WHERE id = 1').run(
-        extraPaused,
-        now
-      );
+      db.prepare(
+        'UPDATE running_timer SET paused_total_sec = paused_total_sec + ?, paused_at = NULL, last_heartbeat_at = ?, disconnected_at = NULL, updated_at = ? WHERE id = 1'
+      ).run(extraPaused, now, now);
       platform.onTimerChanged?.();
     }
     res.json(getActiveTimerPayload());
@@ -1424,12 +1356,23 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
       Number.isFinite(parsedQuestionsDone) && parsedQuestionsDone > 0 && parsedQuestionsDone <= 5000
         ? parsedQuestionsDone
         : 0;
+    const isLogoutStop = body.reason === 'logout';
     const now = Date.now();
     const beforeMilestones = buildMilestoneSummary();
     const beforeGam = buildGamificationSummary();
     const beforeSet = new Set(beforeMilestones.unlockedIds);
     const beforeAchSet = new Set(beforeGam.achievements.filter((a) => a.unlocked).map((a) => a.id));
     const tx = db.transaction(() => {
+      const recon = reconcileRunningTimer(db, now);
+      if (recon.autoStopped) {
+        return {
+          savedIds: [],
+          discarded: recon.notice?.discarded ?? false,
+          totalSec: recon.notice?.totalSec ?? 0,
+          continuousGrace: null,
+          autoStopped: true,
+        };
+      }
       if (taskId) {
         db.prepare('UPDATE running_timer SET task_id = ? WHERE id = 1').run(taskId);
       }
@@ -1444,7 +1387,13 @@ export function registerStudyAndPlanRoutes(router: AppRouterLike, db: DbLike, pl
           }
         }
       }
-      return finalizeRunningTimer(now, note, completeTask, readingOpts);
+      return finalizeRunningTimer(
+        now,
+        note,
+        completeTask,
+        readingOpts,
+        isLogoutStop ? { skipGrace: true, reason: 'logout', recordNotice: true } : undefined
+      );
     });
     const result = tx();
 

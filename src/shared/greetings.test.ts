@@ -532,3 +532,72 @@ test('all 33 weighted categories exist with salutation priority and every phrase
     }
   }
 });
+
+test('Brazilian holidays, once-per-user New Year 2027 (Jan 1-15), ENEM (Jan 18), and SiSU (Jan 19) work cleanly', () => {
+  const storage = createMemoryStorage();
+
+  // User 1 visits for the first time on Jan 8, 2027 -> still gets Happy New Year 2027
+  const nyUser1First = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2027-01-08' },
+    { agora: new Date(2027, 0, 8, 9, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(nyUser1First, /Feliz (Ano Novo|2027)/i);
+  assert.match(nyUser1First, /Gustavo/);
+
+  // User 1 visits again later the same day -> no longer shows New Year
+  const nyUser1Second = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2027-01-08' },
+    { agora: new Date(2027, 0, 8, 10, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.doesNotMatch(nyUser1Second, /Feliz (Ano Novo|2027)/i);
+
+  // User 2 visits for the first time on Jan 13, 2027 -> still sees New Year 2027 once
+  const nyUser2First = saudacao(
+    { userId: 2, studentName: 'Ana', todayIso: '2027-01-13' },
+    { agora: new Date(2027, 0, 13, 14, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(nyUser2First, /Feliz (Ano Novo|2027)/i);
+  assert.match(nyUser2First, /Ana/);
+
+  // After Jan 15 (e.g. Jan 16) -> normal greeting even for a brand new user
+  const jan16 = saudacao(
+    { userId: 3, studentName: 'Lucas', todayIso: '2027-01-16' },
+    { agora: new Date(2027, 0, 16, 10, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.doesNotMatch(jan16, /Feliz (Ano Novo|2027)/i);
+
+  // Jan 18 -> ENEM results day
+  const enemDay = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2027-01-18' },
+    { agora: new Date(2027, 0, 18, 9, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(enemDay, /ENEM/i);
+
+  // Jan 19 -> SiSU partials / enrollment day
+  const sisuDay = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2027-01-19' },
+    { agora: new Date(2027, 0, 19, 9, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(sisuDay, /SiSU/i);
+
+  // Fixed & movable holidays
+  const christmas = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2026-12-25' },
+    { agora: new Date(2026, 11, 25, 10, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(christmas, /Natal/i);
+
+  const halloween = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2026-10-31' },
+    { agora: new Date(2026, 9, 31, 20, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(halloween, /Halloween/i);
+
+  // Easter 2027 falls on March 28, 2027
+  const easter2027 = saudacao(
+    { userId: 1, studentName: 'Gustavo', todayIso: '2027-03-28' },
+    { agora: new Date(2027, 2, 28, 10, 0, 0), storage, minIntervalMin: 0 }
+  );
+  assert.match(easter2027, /Páscoa/i);
+});
+
